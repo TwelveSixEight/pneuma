@@ -7,6 +7,7 @@ import { ProListener, DeepgramListener, AssemblyAIListener, LISTENERS } from './
 import { searchAll, searchSongs, warmUp } from './lookup.js';
 import { icon, paintIcons } from './icons.js';
 import { enhanceSelects } from './dropdown.js';
+import { focusVoice } from './voice.js';
 import { initScreens } from './screens.js';
 import './layout.js'; // resizable / collapsible panels
 
@@ -661,7 +662,7 @@ function showError(msg) {
 
 // Two ears: the pro listener (Whisper via OpenRouter, or a live listener) writes the transcript and feeds the AI;
 // Chrome's free recognizer runs alongside only to catch spoken references ("John 3:16") instantly.
-let pro = null;
+let pro = null, voice = null;
 const liveKind = () => LISTENERS[$('listener').value]?.kind;
 const dgMode = () => liveKind() === 'deepgram' && ai.hasDeepgram;
 const asMode = () => liveKind() === 'assemblyai' && ai.hasAssembly;
@@ -691,7 +692,15 @@ async function startListening() {
     return;
   }
   listening = true;
-  startMeter(stream);
+  startMeter(stream); // the meter watches the raw feed, so clipping is still caught
+  // the listener hears a cleaned copy (keyboard filtered out); the raw input itself is left alone for Audacity
+  let heard = stream;
+  if ((liveMode() || proMode()) && $('voiceFocus').checked) {
+    try { voice = await focusVoice(stream); heard = voice.stream; } catch (err) {
+      voice = null;
+      notice(`Voice focus couldn’t start (${String(err.message).slice(0, 80)}), listening to the plain feed.`);
+    }
+  }
   if ($('listener').value === 'deepgram' && !ai.hasDeepgram) {
     showError('Deepgram has no key yet: add DEEPGRAM_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.');
   }
@@ -706,7 +715,7 @@ async function startListening() {
       onStatus: () => setStatus('Listening · Deepgram live', true),
       onError: (msg) => setStatus(`Listening · Deepgram: ${msg.slice(0, 80)}`, true),
     });
-    try { await pro.start(stream); } catch (err) { showError(`Couldn’t start Deepgram: ${err.message}`); stopListening(); return; }
+    try { await pro.start(heard); } catch (err) { showError(`Couldn’t start Deepgram: ${err.message}`); stopListening(); return; }
   } else if (asMode()) {
     // AssemblyAI live: words arrive as they're spoken, so no Chrome helper is needed
     pro = new AssemblyAIListener({
@@ -715,7 +724,7 @@ async function startListening() {
       onStatus: () => setStatus('Listening · AssemblyAI live', true),
       onError: (msg) => setStatus(`Listening · AssemblyAI: ${msg.slice(0, 80)}`, true),
     });
-    try { await pro.start(stream); } catch (err) { showError(`Couldn’t start AssemblyAI: ${err.message}`); stopListening(); return; }
+    try { await pro.start(heard); } catch (err) { showError(`Couldn’t start AssemblyAI: ${err.message}`); stopListening(); return; }
   } else if (proMode()) {
     const L = LISTENERS[$('listener').value];
     pro = new ProListener({
@@ -725,7 +734,7 @@ async function startListening() {
       onStatus: (lat) => setStatus(`Listening · ${L.label.replace('Listener: ', '').replace(/ \(.*/, '')} · ${lat}`, true),
       onError: (msg) => setStatus(`Listening · speech service hiccup: ${msg.slice(0, 80)}`, true),
     });
-    try { await pro.start(stream); } catch (err) { showError(`Couldn’t start the listener: ${err.message}`); stopListening(); return; }
+    try { await pro.start(heard); } catch (err) { showError(`Couldn’t start the listener: ${err.message}`); stopListening(); return; }
   }
   if (liveMode() || (IOS && proMode())) { /* Deepgram/AssemblyAI live, or iPad: the listener alone */ } else if (SR) startChrome(); else if (!proMode()) { showError(SR_ERRORS['service-not-allowed']); stopListening(); return; }
   setMic(true);
@@ -757,6 +766,11 @@ async function fillInputs() {
   for (const [v, t] of opts) sel.add(new Option(t, v));
   sel.value = opts.some(([v]) => v === saved) ? saved : '';
 }
+try { $('voiceFocus').checked = localStorage.getItem('pneuma-voice-focus') !== 'off'; } catch {}
+$('voiceFocus').onchange = () => {
+  try { localStorage.setItem('pneuma-voice-focus', $('voiceFocus').checked ? 'on' : 'off'); } catch {}
+  if (listening) { stopListening(); startListening(); }
+};
 $('audioIn').onchange = () => {
   try { localStorage.setItem('pneuma-audio-in', $('audioIn').value); } catch {}
   if (listening) { stopListening(); startListening(); }
@@ -810,6 +824,8 @@ function stopListening() {
   rec = null;
   pro?.stop();
   pro = null;
+  voice?.stop();
+  voice = null;
   stopMeter();
   setInterim('');
   setMic(false);

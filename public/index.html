@@ -60,6 +60,8 @@
       <select id="listener" title="What turns speech into text. Whisper/AssemblyAI handle background music far better than Chrome."></select></label>
     <label class="field"><span><i data-icon="mic" data-size="14"></i>Audio input</span>
       <select id="audioIn" title="Where the sermon audio comes from. A feed from the mixer is clearer than the laptop mic hearing the speakers."><option value="">System default</option></select></label>
+    <label class="switch field-switch" title="Cleans Pneuma's copy of the audio (trims the keyboard's bass and highs, removes hiss, hum and room noise) before the listener hears it. Audacity's recording is not affected. Turn off if words start getting dropped. Not used with the Chrome-only listener.">
+      <input type="checkbox" id="voiceFocus" checked><span class="track"></span>Voice focus (cut background noise)</label>
     <label class="field"><span><i data-icon="mic" data-size="14"></i>Accent</span>
       <select id="lang" title="Accent / language for speech recognition">
         <option value="en-US">English (US)</option><option value="en-GB">English (UK)</option>
