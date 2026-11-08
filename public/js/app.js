@@ -675,7 +675,17 @@ async function startListening() {
   let stream;
   try {
     // no echo cancellation / noise suppression: they mangle a voice over music; the speech model copes better
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+    const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: true };
+    const want = $('audioIn').value;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: want ? { ...audio, deviceId: { exact: want } } : audio });
+    } catch (err) {
+      if (!want || err.name === 'NotAllowedError') throw err;
+      // the chosen input was unplugged: keep the service going on the default one
+      stream = await navigator.mediaDevices.getUserMedia({ audio });
+      notice('The chosen audio input isn’t connected, so Pneuma is using the system default. Check the mixer cable.');
+    }
+    fillInputs(); // labels only appear once the mic is allowed
   } catch (err) {
     showError(err.name === 'NotAllowedError' ? SR_ERRORS['not-allowed'] : `Couldn’t open the microphone: ${err.message}`);
     return;
@@ -720,7 +730,39 @@ async function startListening() {
   if (liveMode() || (IOS && proMode())) { /* Deepgram/AssemblyAI live, or iPad: the listener alone */ } else if (SR) startChrome(); else if (!proMode()) { showError(SR_ERRORS['service-not-allowed']); stopListening(); return; }
   setMic(true);
   setStatus('Listening', true);
+  // Chrome's own recognizer can't be pointed at a device: it always hears the system default input
+  if (rec && $('audioIn').value && $('audioIn').value !== defaultInputId) {
+    notice('Chrome’s instant reference catching still uses the system default input. Set the mixer as the default input in Sound settings too.');
+  }
 }
+
+/* ---------------- audio input picker (mixer feed vs laptop mic) ---------------- */
+let defaultInputId = '';
+async function fillInputs() {
+  let devs = [];
+  try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput'); } catch { return; }
+  const sel = $('audioIn');
+  let saved = '';
+  try { saved = localStorage.getItem('pneuma-audio-in') || ''; } catch {}
+  const def = devs.find((d) => d.deviceId === 'default');
+  // "Default - Built-in Audio": the real device behind the default entry
+  defaultInputId = def ? (devs.find((d) => d.deviceId !== 'default' && d.groupId === def.groupId && def.label.includes(d.label))?.deviceId || '') : '';
+  const real = devs.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+  const opts = [['', def?.label ? `System default (${def.label.replace(/^Default\s*-\s*/, '')})` : 'System default'],
+    ...real.map((d, i) => [d.deviceId, d.label || `Input ${i + 1}`])];
+  const sig = JSON.stringify(opts);
+  if (sel.dataset.sig === sig) return;
+  sel.dataset.sig = sig;
+  sel.innerHTML = '';
+  for (const [v, t] of opts) sel.add(new Option(t, v));
+  sel.value = opts.some(([v]) => v === saved) ? saved : '';
+}
+$('audioIn').onchange = () => {
+  try { localStorage.setItem('pneuma-audio-in', $('audioIn').value); } catch {}
+  if (listening) { stopListening(); startListening(); }
+};
+navigator.mediaDevices?.addEventListener?.('devicechange', fillInputs);
+fillInputs();
 
 function startChrome() {
   const assist = proMode(); // in pro mode Chrome is only a fast helper: never stops listening, never writes the transcript
@@ -782,13 +824,23 @@ function startMeter(stream) {
   an.fftSize = 512;
   ctx.createMediaStreamSource(stream).connect(an);
   const buf = new Uint8Array(an.fftSize);
-  meter = { stream, ctx, raf: 0 };
+  meter = { stream, ctx, raf: 0, clips: [], warnedAt: -Infinity };
   $('meter').hidden = false;
   const tick = () => {
     an.getByteTimeDomainData(buf);
     let peak = 0;
     for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
     $('meterBar').style.width = Math.min(100, (peak / 128) * 160) + '%';
+    // a mixer into the laptop's mic jack is easily too hot: distorted audio is misheard, so warn when it keeps clipping
+    const now = performance.now();
+    if (peak >= 126) meter.clips.push(now);
+    meter.clips = meter.clips.filter((t) => now - t < 3000);
+    const hot = meter.clips.length > 20;
+    $('meter').classList.toggle('clip', hot);
+    if (hot && now - meter.warnedAt > 60000) {
+      meter.warnedAt = now;
+      notice('The audio is too loud and distorting. Turn down the mixer’s output to the laptop (or the input level in Sound settings).');
+    }
     meter.raf = requestAnimationFrame(tick);
   };
   tick();
