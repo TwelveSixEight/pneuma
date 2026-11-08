@@ -1,11 +1,13 @@
 import { BOOKS, loadData, versePayload, strongsPayload, refLabel, verseCount, chapterCount, strongsEntry, verseText, loadTags, verseWords, wordVersePayload, meaningsOf, findWord } from './bible.js';
-import { detectReferences, detectStrongs, NEXT_RE, normalize } from './detect.js';
+import { detectReferences, detectStrongs, NEXT_RE, normalize, bookCue } from './detect.js';
 import { decide, ENGINES, onScreenWords } from './ai.js';
 import { buildSearchIndex, spokenTokens } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor } from './versions.js';
 import { ProListener, DeepgramListener, AssemblyAIListener, LISTENERS } from './listener.js';
 import { searchAll, searchSongs, warmUp } from './lookup.js';
 import { icon, paintIcons } from './icons.js';
+import { enhanceSelects } from './dropdown.js';
+import { initScreens } from './screens.js';
 import './layout.js'; // resizable / collapsible panels
 
 const $ = (id) => document.getElementById(id);
@@ -21,7 +23,12 @@ const state = {
   items: [],         // detected queue
   shown: new Map(),  // verses put on screen this sermon → times (helps find the main text)
   recentBooks: [],   // books shown in the last 20 minutes (to tell "John 1" from "1 John 1")
+  cue: null,         // { book, at }: "come to Hebrews" with the chapter not heard yet
 };
+const CUE_MS = 90000;
+const activeCue = () => (state.cue && Date.now() - state.cue.at < CUE_MS ? state.cue : null);
+// what bare "verse 4" / "chapter 10" calls refer to: the book he just sent everyone to, else the passage being preached
+const callCtx = () => { const c = activeCue(); return c ? { book: c.book, ch: null, v1: null } : state.ctx; };
 
 /* ---------------- session persistence (survive an accidental refresh mid-sermon) ---------------- */
 const SESSION_KEY = 'pneuma-session2';
@@ -59,6 +66,21 @@ function loadSession() {
   }
   renderQueue();
 }
+// wipe the session (transcript, detected list, history, projector screen) for a fresh start
+const EMPTY_TRANSCRIPT = $('transcript').innerHTML, EMPTY_QUEUE = $('queue').innerHTML;
+$('clearBtn').onclick = () => {
+  Object.assign(state, { live: null, blank: false, ctx: null, cue: null, items: [], recentBooks: [] });
+  state.recent = new Map(); state.shown = new Map(); state.word = null;
+  showSeq++; shownPayload = null; // the version-rewritten copy of the slide is what the TVs were still being sent
+  lastWordBase = null;
+  ai.finals = [];
+  transcript.innerHTML = EMPTY_TRANSCRIPT;
+  if (version.temp) setVersion(version.base, { reshow: false });
+  try { localStorage.removeItem(SESSION_KEY); } catch {}
+  showError('');
+  broadcast();
+  renderQueue();
+};
 window.addEventListener('beforeunload', saveSession);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveSession(); });
 setInterval(saveSession, 3000); // belt and suspenders: a crash/power loss skips beforeunload
@@ -69,6 +91,9 @@ const isVerseLike = (p) => p?.type === 'verse' || p?.type === 'wordverse';
 // anchor=false: an AI guess from a paraphrase. It goes on screen but doesn't change the passage being preached,
 // so a look-alike verse elsewhere (Revelation 3:20) can't pull "verse 3" / "chapter 5" away from the announced book.
 function show(payload, anchor = true) {
+  // a verse in the book he just sent everyone to is the new passage, however it was found
+  if (isVerseLike(payload) && activeCue()?.book === payload.ref?.book) anchor = true;
+  if (isVerseLike(payload) && anchor) state.cue = null;
   state.live = payload;
   state.blank = false;
   if (isVerseLike(payload) && (anchor || !state.ctx)) state.ctx = state.word && payload.type === 'wordverse' ? state.word.base : payload.ref;
@@ -106,7 +131,7 @@ function show(payload, anchor = true) {
 }
 // What the projector shows: the live slide, re-worded in the chosen version (state.live itself stays KJV, which
 // detection, follow-along and the AI work from).
-const version = { key: 'KJV' };
+const version = { key: 'KJV', base: 'KJV', temp: false, askedAt: 0 };
 let showSeq = 0, shownPayload = null;
 function broadcast() {
   const payload = { ...(state.blank ? { blank: true } : (shownPayload || state.live || { blank: true })), theme: service.theme, font: service.font };
@@ -274,8 +299,10 @@ function followAlong(text) {
 
 function handleText(text, { interim = false, fresh = text } = {}) {
   if (!interim) { askedVersion(fresh); trySwap(text); } // includes the end of the previous piece: "…here it means" | "even"
+  const cue = bookCue(fresh);
+  if (cue !== null && cue !== state.ctx?.book && cue !== activeCue()?.book) state.cue = { book: cue, at: Date.now() };
   let items = [];
-  for (const r of detectReferences(text, state.ctx)) {
+  for (const r of detectReferences(text, callCtx())) {
     // "next verse" left over from the previous piece must not move the screen again
     if (r.heard === 'next verse' && !NEXT_RE.test(normalize(fresh))) continue;
     items.push({ kind: 'verse', ...r, ref: fixJohn(r.ref, r.heard) });
@@ -336,8 +363,10 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
     const confident = it.confidence === 'high' || (it.kind === 'verse' && it.confidence === 'medium');
     const holding = ['song', 'offering', 'logo'].includes(state.live?.type) && !state.blank; // operator's slide stays up
     if ($('auto').checked && allowAuto && !autoDone && confident && !holding) {
+      // "42 to 45" is up and he says "42" again: keep the range. It doesn't use up this breath's auto-project:
+      // the end of the last sentence ("…John 3:16") is read again with the next one ("now Romans 8:28").
+      if (it.kind === 'verse' && insideLive(it.ref)) continue;
       autoDone = true;
-      if (it.kind === 'verse' && insideLive(it.ref)) continue; // "42 to 45" is up and he says "42" again: keep the range
       project(it, { auto: true });
       onProject();
       autoDone = true;
@@ -371,7 +400,8 @@ function aiWindow(interimText = '') {
   return {
     latest: latest.join(' ').trim(),
     context: earlier.slice(0, earlier.length - Math.max(0, used)).slice(-40).join(' ').trim(),
-    passage: state.ctx ? refLabel({ book: state.ctx.book, ch: state.ctx.ch, v1: state.ctx.v1 }) : '',
+    passage: activeCue() ? `${BOOKS[activeCue().book]} (he just sent the congregation there; chapter not heard yet)`
+      : state.ctx ? refLabel({ book: state.ctx.book, ch: state.ctx.ch, v1: state.ctx.v1 }) : '',
     next: nextVerses(),
     liveRef: liveVerse(),
     liveWords: liveWordList(),
@@ -426,7 +456,7 @@ async function runAI({ win, seq }) {
   const onScreen = liveLabel(), ctx = state.ctx;
   try {
     await Promise.all(engines.map(async (k) => {
-      try { handleAIResult(await decide(k, win, onScreen, ctx, { fallback: engines.length === 1 }), seq, k); }
+      try { handleAIResult(await decide(k, win, onScreen, ctx, { fallback: engines.length === 1 }), seq, k, win); }
       catch (err) { setAIStatus(`AI error (${k}): ${err.message.slice(0, 110)}`, true); }
     }));
   } finally {
@@ -435,12 +465,14 @@ async function runAI({ win, seq }) {
   }
 }
 
-function handleAIResult(r, seq, engineKey) {
+function handleAIResult(r, seq, engineKey, win = null) {
     if (r && !r.skipped) {
       const tag = (c) => (c >= AUTO_AT ? 'high' : c >= LIST_AT ? 'low' : null);
       const items = [];
       // books the preacher actually named (in the AI's cleaned-up reading of his words)
-      const named = new Set(detectReferences(r.meant || '').map((x) => x.ref.book));
+      const named = new Set(detectReferences(r.meant || '').filter((x) => !x.passing).map((x) => x.ref.book));
+      // books he only listed in passing ("Leviticus 4, 5, 6 on to 21"): the AI may still tidy that into "Leviticus 4:6"
+      const passing = new Set(win ? detectReferences(win.latest).filter((x) => x.passing).map((x) => x.ref.book) : []);
       // several verses in one stretch of speech: newest first, so the last one mentioned is what goes on screen
       for (const v of [...(r.verses || (r.verse ? [r.verse] : []))].reverse()) {
         v.ref = fixJohn(v.ref, r.meant || '');
@@ -452,7 +484,8 @@ function handleAIResult(r, seq, engineKey) {
         // Jev only matches words; it can't tell he announced another book, so a borderline cross-book pick waits
         // in the list — but once it's this sure (quoting-ness × choice already folds both in), trust it like any other.
         if (engineKey === 'jev' && state.ctx && v.ref.book !== state.ctx.book && v.confidence < JEV_CROSS_BOOK_AT) c = 'low';
-        items.push({ kind: 'verse', ref: v.ref, confidence: c, anchor: named.has(v.ref.book), heard: `AI ${Math.round(v.confidence * 100)}%` });
+        if (passing.has(v.ref.book)) c = 'low';
+        items.push({ kind: 'verse', ref: v.ref, confidence: c, anchor: named.has(v.ref.book) || activeCue()?.book === v.ref.book, heard: `AI ${Math.round(v.confidence * 100)}%${c === 'low' && passing.has(v.ref.book) ? ' (in passing)' : ''}` });
       }
       // "here kai means even": the AI heard which meaning he gave the word on screen
       if (r.swap && state.live?.type === 'wordverse' && (!r.word || r.word.id === state.word?.id)) {
@@ -491,8 +524,8 @@ function onInterimForAI(text) {
 }
 
 function project(it, { auto = false } = {}) {
-  // a version the pastor asked for is temporary: the next auto-detected verse goes back to KJV
-  if (auto && it.kind === 'verse' && version.temp) setVersion('KJV', { reshow: false });
+  // a version the pastor asked for is temporary: a verse said in the same breath uses it, the next one goes back to KJV
+  if (auto && it.kind === 'verse' && version.temp && Date.now() - version.askedAt > 8000) setVersion(version.base, { reshow: false });
   if (it.kind === 'strongs' && wordMode.inVerse && !it.asCard) {
     const base = liveVerse();
     if (base && verseHas(base, it.id)) return showWord(base, it.id, { said: it.said || ai.finals.slice(-2).join(' ') });
@@ -526,7 +559,7 @@ function cardHTML(it, i) {
 
 function renderQueue() {
   const q = $('queue');
-  if (state.items.length) q.innerHTML = state.items.map(cardHTML).join('');
+  q.innerHTML = state.items.length ? state.items.map(cardHTML).join('') : EMPTY_QUEUE;
   renderSearch();
   saveSession();
 }
@@ -602,15 +635,15 @@ function askedVersion(text) {
     notice(`Pastor asked for ${abbr}, but it isn't available here${why}. Still showing ${VERSIONS.get(version.key)?.abbr}.`);
     return;
   }
-  if (key === version.key && version.temp) return;
+  if (key === version.key) { if (version.temp) version.askedAt = Date.now(); return; }
   setVersion(key, { temp: true });
-  notice(`Switched to ${VERSIONS.get(key).abbr} for now (back to KJV on the next verse).`);
 }
 function setVersion(key, { temp = false, reshow = true } = {}) {
   version.key = key;
   version.temp = temp;
+  if (temp) version.askedAt = Date.now();
+  else { version.base = key; try { localStorage.setItem('pneuma-version', key); } catch {} } // only manual picks are remembered
   if ($('version')) $('version').value = key;
-  try { localStorage.setItem('pneuma-version', key); } catch {}
   preload(key);
   if (reshow && state.live && !state.blank) show(state.live, false); // re-show what's up in the new version
 }
@@ -1059,29 +1092,8 @@ async function loadService() {
 loadService();
 
 /* ---------------- buttons & keys ---------------- */
-// "Show on TVs": find every screen plugged into this laptop (HDMI TVs) and put a full-screen slide window on each.
-// Uses Chrome's window management permission (asked once). Without it, opens one window to drag onto the TV.
-$('openDisplay').onclick = async () => {
-  if ('getScreenDetails' in window) {
-    try {
-      const details = await window.getScreenDetails();
-      const tvs = details.screens.filter((sc) => sc !== details.currentScreen);
-      if (tvs.length) {
-        tvs.forEach((sc, i) => {
-          const where = `left=${sc.availLeft},top=${sc.availTop},width=${sc.availWidth},height=${sc.availHeight}`;
-          window.open(`display.html?tv=${i + 1}`, `pneuma-tv-${i + 1}`, `popup,${where},fullscreen`);
-        });
-        notice(`Slides opened on ${tvs.length} TV${tvs.length > 1 ? 's' : ''}. If one isn't full screen, double-click it.`);
-        return;
-      }
-      notice('No TV found. Plug in the HDMI cable and set the display to Extend (not mirror), then click again.');
-      return;
-    } catch {
-      // permission refused or not supported: fall back to a normal window
-    }
-  }
-  window.open('display.html', 'pneuma-projector', 'width=1280,height=720');
-};
+// "Show on TVs": screen picker (js/screens.js)
+initScreens({ button: $('openDisplay'), pop: $('screensPop'), notice });
 $('blankBtn').onclick = () => { state.blank = !state.blank; broadcast(); renderQueue(); };
 $('prevBtn').onclick = () => step(-1);
 $('wordViewBtn').onclick = toggleWordView;
@@ -1103,7 +1115,7 @@ document.addEventListener('keydown', (e) => {
 // settings popover (listener, accent, AI)
 $('settingsBtn').onclick = (e) => { e.stopPropagation(); const p = $('settings'); p.hidden = !p.hidden; $('settingsBtn').setAttribute('aria-expanded', String(!p.hidden)); };
 document.addEventListener('pointerdown', (e) => {
-  if (!$('settings').hidden && !e.target.closest('#settings, #settingsBtn')) { $('settings').hidden = true; $('settingsBtn').setAttribute('aria-expanded', 'false'); }
+  if (!$('settings').hidden && !e.target.closest('#settings, #settingsBtn, .dd-menu')) { $('settings').hidden = true; $('settingsBtn').setAttribute('aria-expanded', 'false'); }
 });
 
 // scale the 1600×900 preview iframe to the panel
@@ -1128,10 +1140,11 @@ function fillVersions() {
   for (const v of VERSIONS.values()) sel.add(new Option(`${v.abbr} · ${v.name}${v.kind === 'yv' ? ' (YouVersion)' : ''}`, v.key));
   sel.value = VERSIONS.has(version.key) ? version.key : 'KJV';
 }
-try { version.key = localStorage.getItem('pneuma-version') || 'KJV'; } catch {}
+try { version.key = version.base = localStorage.getItem('pneuma-version') || 'KJV'; } catch {}
 fillVersions();
 preload(version.key);
 $('version').onchange = () => { showError(''); setVersion($('version').value); };
+enhanceSelects();
 
 // AI engine picker (remembered per computer)
 for (const [k, e] of Object.entries(ENGINES)) $('engine').add(new Option(`AI: ${e.label}`, k));

@@ -65,6 +65,33 @@ const CHV_RE = new RegExp(String.raw`(?<!verse\s)\b(\d{1,3})\s+verse\s+(\d{1,3})
 const VERSE_RE = new RegExp(String.raw`\b(?:verse|v)\s+(\d+)${RANGE}\b`, 'g');
 export const NEXT_RE = /\b(next verse|following verse|verse after that|next slide|(?:turn|move|go|push) (?:the verse |it |the slide )?forward)\b/;
 
+// "come to Hebrews", "turn with me to the book of Hebrews" with the chapter not said (or lost by the listener):
+// he is sending everyone to a new book, so bare "verse 4" calls after it no longer belong to the old passage.
+const CUE_RE = new RegExp(String.raw`\b(?:come|turn|go|open|flip|move|look|let's go|lets go)\s+(?:back\s+|over\s+|quickly\s+|with me\s+)*(?:to|at|in|into)\s+(?:the\s+)?(book\s+of\s+|epistle\s+(?:to\s+the\s+|of\s+)|letter\s+(?:to\s+the\s+|of\s+))?(${BOOK_RE})\b(?!\s+(?:chapter\s+)?\d)`, 'g');
+function cueIn(t) {
+  let last = null;
+  for (const m of t.matchAll(CUE_RE)) {
+    const book = ALIASES.get(m[2]);
+    // "go to Acts", "look at Job" could be ordinary English: only trust those with "the book of"
+    if (AMBIGUOUS.has(BOOKS[book]) && !m[1]) continue;
+    last = { book, index: m.index + m[0].length };
+  }
+  return last;
+}
+/** Book the preacher just sent the congregation to without a chapter number, or null */
+export function bookCue(text) { return cueIn(normalize(text))?.book ?? null; }
+
+// "Leviticus 4, 5, 6 on to 21", "Leviticus 4 to 21": chapters listed while making a point, not a passage to read
+function isSurvey(ref, after) {
+  if (ref.v1 && !ref.v2 && ref.v1 === ref.ch + 1) {
+    const next = after.match(/^\s*(\d+)/);
+    if (next && +next[1] === ref.v1 + 1) return true;             // 4 5 6
+    if (/^\s*(?:on to|onto|onwards|and so on)\b/.test(after)) return true; // 4 5 on to 21
+  }
+  if (!ref.v1) return /^\s*(?:\d+\s+)*(?:on to|onto|onwards|through to|to|through|till|until)\s+(?:chapter\s+)?\d+/.test(after);
+  return false;
+}
+
 function validate(book, ch, v1, v2) {
   if (!ch || ch > chapterCount(book)) return null;
   const max = verseCount(book, ch);
@@ -99,32 +126,46 @@ export function detectReferences(text, ctx = null) {
     if (!ref) continue;
     let confidence = ref.v1 ? 'high' : 'medium';
     if (!ref.v1 && AMBIGUOUS.has(BOOKS[book])) confidence = 'low';
+    // a survey of chapters waits in the Detected list for the operator instead of going on screen
+    if (isSurvey(ref, t.slice(m.index + m[0].length))) {
+      found.push({ ref, confidence: 'low', heard: `${m[0]} (in passing)`, passing: true });
+      continue;
+    }
     found.push({ ref, confidence, heard: m[0] });
   }
   // blank out matched spans so contextual patterns don't re-match them
   t = t.replace(REF_RE, (s) => ' '.repeat(s.length));
   // "John 1 … from the verse 1 through to the verse 9": a chapter named in this same breath is the context for the
   // verse numbers that follow it, not whatever was on screen before
-  const named = found.filter((f) => !f.ref.v1).pop();
+  const named = found.filter((f) => !f.ref.v1 && !f.passing).pop();
   if (named) ctx = { book: named.ref.book, ch: named.ref.ch, v1: null };
-  if (ctx) {
+  // "come to Hebrews … from the verse 1": verse calls after the cue belong to Hebrews (chapter still unknown,
+  // so they wait), not to the passage before it
+  const cue = cueIn(t);
+  const cueCtx = cue && !found.some((f) => f.ref.book === cue.book) && ctx?.book !== cue.book ? { book: cue.book, ch: null, v1: null } : null;
+  const at = (i) => (cueCtx && i >= cue.index ? cueCtx : ctx);
+  if (ctx || cueCtx) {
     for (const m of t.matchAll(CH_RE)) {
-      const ref = validate(ctx.book, +m[1], m[2] ? +m[2] : null, m[3] ? +m[3] : null);
+      const c = at(m.index);
+      const ref = c && validate(c.book, +m[1], m[2] ? +m[2] : null, m[3] ? +m[3] : null);
       if (ref) found.push({ ref, confidence: ref.v1 ? 'high' : 'medium', heard: m[0] });
     }
     t = t.replace(CH_RE, (s) => ' '.repeat(s.length));
     // "61 verse 5" with the book said earlier: chapter 61 of the current book
     for (const m of t.matchAll(CHV_RE)) {
-      const ref = validate(ctx.book, +m[1], +m[2], m[3] ? +m[3] : null);
+      const c = at(m.index);
+      const ref = c && validate(c.book, +m[1], +m[2], m[3] ? +m[3] : null);
       if (ref) found.push({ ref, confidence: 'high', heard: m[0] });
     }
     t = t.replace(CHV_RE, (s) => ' '.repeat(s.length));
     for (const m of t.matchAll(VERSE_RE)) {
-      let ref = validate(ctx.book, ctx.ch, +m[1], m[2] ? +m[2] : null);
-      if (!ref && +m[1] >= 20 && +m[1] <= 99) ref = validate(ctx.book, ctx.ch, 10 + Math.floor(+m[1] / 10), null);
+      const c = at(m.index);
+      if (!c) continue;
+      let ref = validate(c.book, c.ch, +m[1], m[2] ? +m[2] : null);
+      if (!ref && +m[1] >= 20 && +m[1] <= 99) ref = validate(c.book, c.ch, 10 + Math.floor(+m[1] / 10), null);
       if (ref) found.push({ ref, confidence: ref.v1 === +m[1] ? 'high' : 'medium', heard: m[0] });
     }
-    if (NEXT_RE.test(t) && ctx.v1) {
+    if (ctx && !cueCtx && NEXT_RE.test(t) && ctx.v1) {
       const ref = validate(ctx.book, ctx.ch, (ctx.v2 || ctx.v1) + 1, null);
       if (ref) found.push({ ref, confidence: 'high', heard: 'next verse' });
     }

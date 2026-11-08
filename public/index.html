@@ -39,17 +39,20 @@
 
   <div class="controls">
     <label class="select" title="Bible version on the projector. Verse detection always works from the KJV underneath.">
-      <i data-icon="book" data-size="16"></i><select id="version"></select>
+      <i data-icon="book" data-size="16"></i><select id="version" data-short></select>
     </label>
     <label class="switch" title="Put confident matches on screen automatically">
       <input type="checkbox" id="auto" checked><span class="track"></span>Auto
     </label>
     <span class="sep"></span>
-    <button id="openDisplay" class="icon-btn" title="Show on TVs: finds the TVs plugged into this laptop and shows the slides full screen on each"><i data-icon="tv"></i></button>
+    <button id="openDisplay" class="icon-btn" title="Show on TVs: pick which screens show the slides" aria-expanded="false"><i data-icon="tv"></i></button>
+    <button id="clearBtn" class="icon-btn" title="Clear session: transcript, detected list and screen"><i data-icon="trash"></i></button>
     <button id="blankBtn" class="icon-btn" title="Blank screen (B)"><i data-icon="blank"></i></button>
     <button id="settingsBtn" class="icon-btn" title="Listening & AI settings" aria-expanded="false"><i data-icon="settings"></i></button>
     <button id="micBtn" class="primary" disabled><i data-icon="mic"></i><span>Start listening</span></button>
   </div>
+
+  <div id="screensPop" class="pop" hidden></div>
 
   <div id="settings" class="pop" hidden>
     <div class="pop-title">Settings</div>

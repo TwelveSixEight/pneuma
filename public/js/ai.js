@@ -185,6 +185,15 @@ preached to resolve misheard book names and quotes, then decide:
   for "knocking" when Song of Solomon 5 was announced).
 - Preachers often keep reading or retelling the verses after the one on screen. If "Just said" reads, paraphrases
   or narrates one of the "Next verses", return that verse so the screen moves along with him.
+- Passing mentions are not verses. While building an argument, preachers name books and chapters to survey or
+  summarise ("he taught them from Leviticus 4, 5, 6 on to 21, going to Exodus, coming to Isaiah and Jeremiah",
+  "from Genesis to Malachi", "Paul says it somewhere in Romans"). Return nothing for those, even when numbers were
+  heard, and don't turn a list of chapters ("Leviticus 4 5 6") into a verse ("Leviticus 4:6"). Return a verse only
+  when he quotes or reads it, calls its number for the screen, or sends the congregation to it ("turn to",
+  "come to", "look at", "it says"). The passage he sends them to is the one to show, not the books he listed on
+  the way there.
+- If "Passage being preached" says he just sent the congregation to a book without a chapter, the verses he
+  quotes or calls out next are in that book.
 - confidences 0-1. Be strict: general talk about God, greetings and stories are not verses. A vague mention
   ("a word Paul used in Ephesians") is not enough for a confident answer.
 The KJV search hints below may help but may be wrong or irrelevant.`;
