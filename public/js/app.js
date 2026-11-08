@@ -381,7 +381,7 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
 }
 
 /* ---------------- AI step (quotes, paraphrases, word studies) ---------------- */
-const ai = { inFlight: 0, queue: [], seq: 0, lastProjectedSeq: 0, finals: [], interimCount: 0, hasKey: false, alt: [] };
+const ai = { inFlight: 0, queue: [], seq: 0, lastProjectedSeq: 0, finals: [], words: 0, checkedAt: 0, hasKey: false, alt: [] };
 const CHROME_FRESH_MS = 8000; // Chrome heard something this recently: it's the transcript, Whisper is the second opinion
 let chromeHeardAt = 0;
 const AI_MAX_PARALLEL = 3;
@@ -393,16 +393,17 @@ const JEV_CROSS_BOOK_AT = 0.7; // Jev naming a different book is only trusted st
 // latest = what was just said (search runs on this); context = the sentences before it
 // The listener sends short pieces (fast), but a quote is often split across two of them, so the AI always reads
 // the last two pieces together ("in Isaiah 61 it says the spirit of the Lord is upon" + "me… to preach the gospel").
+// A sliding window over the speech, not over the listener's pieces: Chrome hands over whole paragraphs, and a
+// paragraph can hold four quotes ("David will say… Job will say… Joshua… Jeremiah…"). Looking at only its end missed
+// the rest, so every check reads just the last ~35 words, and checks run every ~15 words (see AI_STEP).
+const AI_WINDOW = 35, AI_CONTEXT = 40, AI_STEP = 15;
 function aiWindow(interimText = '') {
-  const pieces = interimText.trim() ? [...ai.finals, interimText.trim()] : [...ai.finals];
-  const recent = pieces.slice(-2).join(' ').split(/\s+/);
-  const earlier = pieces.slice(0, -2).join(' ').split(/\s+/);
-  let latest = recent;
-  if (latest.length < 12) latest = [...earlier.slice(-(12 - latest.length)), ...latest]; // still too short alone
-  const used = latest.length - recent.length;
+  const words = [...ai.finals, interimText.trim()].join(' ').split(/\s+/).filter(Boolean);
+  const latest = words.slice(-AI_WINDOW);
+  const earlier = words.slice(0, -AI_WINDOW);
   return {
     latest: latest.join(' ').trim(),
-    context: earlier.slice(0, earlier.length - Math.max(0, used)).slice(-40).join(' ').trim(),
+    context: earlier.slice(-AI_CONTEXT).join(' ').trim(),
     passage: activeCue() ? `${BOOKS[activeCue().book]} (he just sent the congregation there; chapter not heard yet)`
       : state.ctx ? refLabel({ book: state.ctx.book, ch: state.ctx.ch, v1: state.ctx.v1 }) : '',
     next: nextVerses(),
@@ -450,7 +451,7 @@ function scheduleAI(win, { final = false } = {}) {
   if ($('engine').value === 'off' || !ai.hasKey) return;
   const job = { win, seq: ++ai.seq };
   if (ai.inFlight < AI_MAX_PARALLEL) runAI(job);
-  else if (final) ai.queue.push(job);
+  else if (final) { ai.queue.push(job); ai.queue = ai.queue.slice(-3); } // never fall far behind the pastor
 }
 async function runAI({ win, seq }) {
   ai.inFlight++;
@@ -518,14 +519,17 @@ function onFinal(text) {
   tail = text.trim().split(/\s+/).slice(-4).join(' ');
   ai.finals.push(text);
   ai.finals = ai.finals.slice(-12);
-  ai.interimCount = 0;
-  scheduleAI(aiWindow(), { final: true });
+  ai.words += countWords(text);
+  // the end of the piece: check whatever the mid-speech checks haven't covered yet
+  if (ai.words - ai.checkedAt >= 4 || ai.words < AI_STEP) { ai.checkedAt = ai.words; scheduleAI(aiWindow(), { final: true }); }
 }
-// Mid-sentence: ask the AI again every ~6 new words so quotes go up before the sentence ends
+// Mid-speech: check every ~15 new words, so each quote in a long paragraph gets looked at while it's being said.
+// These checks are queued, never dropped: skipping one could skip a whole quote.
 function onInterimForAI(text) {
-  const n = text.trim().split(/\s+/).length;
-  if (n - ai.interimCount >= 6) { ai.interimCount = n; scheduleAI(aiWindow(text)); }
+  const total = ai.words + countWords(text);
+  if (total - ai.checkedAt >= AI_STEP) { ai.checkedAt = total; scheduleAI(aiWindow(text), { final: true }); }
 }
+const countWords = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
 
 function project(it, { auto = false } = {}) {
   // a version the pastor asked for is temporary: a verse said in the same breath uses it, the next one goes back to KJV
@@ -1075,8 +1079,19 @@ document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#omni')
 $('simForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const t = $('simInput').value.trim();
-  if (t) onFinal(t);
   $('simInput').value = '';
+  if (!t) return;
+  if (!t.startsWith('~')) { onFinal(t); return; }
+  // "~ a long paragraph": replay it the way Chrome hears live speech, word by word (~3 words a second), then final
+  const w = t.slice(1).trim().split(/\s+/);
+  let i = 0;
+  const tick = setInterval(() => {
+    i++;
+    const text = w.slice(0, i).join(' ');
+    if (i < w.length) { setInterim(text); handleInterim(text); onInterimForAI(text); return; }
+    clearInterval(tick);
+    clearTimeout(interimTimer); setInterim(''); onFinal(text);
+  }, 330);
 });
 
 /* ---------------- service slides, songs, theme ---------------- */
