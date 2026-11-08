@@ -364,6 +364,13 @@ export default {
     const path = url.pathname;
     const pin = (env.PNEUMA_PIN || "").trim();
 
+    // Always HTTPS: the PIN cookie is Secure, so http:// would loop on the login page.
+    if (url.protocol === "http:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
+      const httpsUrl = new URL(request.url);
+      httpsUrl.protocol = "https:";
+      return Response.redirect(httpsUrl.toString(), 308);
+    }
+
     // PIN gate
     if (pin) {
       if (path === "/pin") return handlePin(request, env, url);
