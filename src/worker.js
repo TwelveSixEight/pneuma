@@ -68,18 +68,102 @@ async function isAuthed(request, env) {
   return diff === 0;
 }
 
-const PIN_PAGE = (msg = "", next = "/") => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pneuma</title><style>body{font:18px system-ui;background:#0e1116;color:#e6e8eb;display:grid;place-items:center;height:100vh;margin:0}
-form{display:grid;gap:12px;text-align:center}input{font-size:28px;padding:10px;width:8em;text-align:center;border-radius:10px;border:1px solid #333;background:#161b22;color:#fff}
-button{font-size:20px;padding:10px;border-radius:10px;border:0;background:#e8c07a}p{color:#f88}</style></head>
-<body><form method="post" action="/pin"><div>Pneuma</div><input name="pin" inputmode="numeric" autocomplete="one-time-code" placeholder="PIN" autofocus>
-<input type="hidden" name="next" value="${escapeHtml(next)}"><button>Open</button><p>${escapeHtml(msg)}</p>
-<small style="color:#888">Ask the person who set up Pneuma for the PIN.</small></form></body></html>`;
+const PIN_PAGE = (msg = "", next = "/") => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Pneuma — Enter PIN</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+:root{--bg:#0f0f10;--panel:#18181a;--raise:#202023;--hover:#26262a;--line:#2c2c30;--line-2:#3a3a40;--fg:#f4f4f5;--fg-2:#c8c8cd;--muted:#85858d;--blue:#0d99ff;--purple:#9b6bff;--green:#14ae5c;--red:#f24822;--r:2px;--mono:'JetBrains Mono',ui-monospace,monospace}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;display:grid;place-items:center;padding:40px 20px;background:var(--bg);color:var(--fg);font:13px/1.45 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;background-image:linear-gradient(rgba(255,255,255,.03) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.03) 1px,transparent 1px);background-size:24px 24px}
+.frame{position:relative;width:min(420px,100%);margin:12px;padding:9px;border:1px solid rgba(13,153,255,.55)}
+.frame-label{position:absolute;left:8px;top:-22px;font:500 10px/1 var(--mono);letter-spacing:.08em;color:var(--blue);text-transform:lowercase;white-space:nowrap}
+.h{position:absolute;width:8px;height:8px;background:#fff;border:1px solid var(--blue)}
+.h.tl{left:-4px;top:-4px}.h.tr{right:-4px;top:-4px}.h.bl{left:-4px;bottom:-4px}.h.br{right:-4px;bottom:-4px}
+.card{background:var(--panel);border:1px solid var(--line);box-shadow:6px 6px 0 rgba(0,0,0,.45);padding:26px 26px 20px}
+.brand{display:flex;align-items:center;gap:9px;margin-bottom:24px}
+.logo{display:grid;grid-template-columns:9px 9px;gap:2px;transition:transform .4s cubic-bezier(.5,1.8,.5,1)}
+.brand:hover .logo{transform:rotate(90deg)}
+.logo i{width:9px;height:9px;display:block}
+.logo i:nth-child(1){background:var(--red)}
+.logo i:nth-child(2){background:var(--purple);border-radius:0 9px 0 0}
+.logo i:nth-child(3){background:var(--blue);border-radius:0 0 0 9px}
+.logo i:nth-child(4){background:var(--green);border-radius:50%}
+.brand b{font-weight:600;font-size:13px;letter-spacing:-.01em}
+.tag{margin-left:auto;font:500 9px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);border:1px solid var(--line);padding:4px 6px}
+h1{margin:0 0 7px;font-size:25px;line-height:1.15;font-weight:700;letter-spacing:-.025em}
+.sub{margin:0 0 22px;max-width:33ch;color:var(--muted);font-size:12.5px;line-height:1.5}
+.lbl{display:block;margin:0 0 7px;font:500 10px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--fg-2)}
+.field{position:relative}
+input{width:100%;padding:14px 46px 14px 16px;background:var(--raise);border:1px solid var(--line);border-radius:var(--r);color:var(--fg);font:500 24px/1 var(--mono);letter-spacing:.42em;caret-color:var(--blue);transition:border-color .12s,background .12s}
+input::placeholder{color:#5c5c64}
+input:hover{border-color:var(--line-2)}
+input:focus{outline:none;border-color:var(--line-2);background:#1c1c20}
+input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.enter{position:absolute;right:12px;top:50%;transform:translateY(-50%);padding:3px 6px;border:1px solid var(--line-2);border-bottom-width:2px;border-radius:var(--r);background:var(--panel);color:var(--muted);font:500 11px/1 var(--mono)}
+.err{min-height:16px;margin:8px 0 0;display:flex;align-items:center;gap:7px;font-size:12px;line-height:1.35;color:var(--red)}
+.err:not(:empty)::before{content:'';width:6px;height:6px;flex:none;background:var(--red)}
+.primary{margin-top:6px;width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;background:var(--blue);border:1px solid var(--blue);border-radius:var(--r);color:#fff;font:600 13px/1 Inter,system-ui,sans-serif;cursor:pointer;box-shadow:2px 2px 0 #075a99;transition:background .12s,transform .08s,box-shadow .08s}
+.primary:hover{background:#2aa6ff}
+.primary:active{transform:translate(1px,1px);box-shadow:1px 1px 0 #075a99}
+.primary:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.primary .arw{font:500 15px/1 var(--mono)}
+.foot{margin-top:18px;padding-top:13px;border-top:1px solid var(--line);display:flex;align-items:center;gap:7px;font:500 10px/1.4 var(--mono);letter-spacing:.02em;color:var(--muted)}
+.foot .dot{width:6px;height:6px;flex:none;background:var(--green)}
+.card.bad{animation:shake .32s ease-in-out}
+@keyframes shake{20%,60%{transform:translateX(-3px)}40%,80%{transform:translateX(3px)}}
+@media (max-width:420px){.frame{margin:6px}.card{padding:20px 18px 16px}h1{font-size:22px}.sub{margin-bottom:18px}input{font-size:21px;letter-spacing:.32em}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<form class="frame" method="post" action="/pin" novalidate>
+  <span class="frame-label">pneuma / sign in</span>
+  <span class="h tl"></span><span class="h tr"></span><span class="h bl"></span><span class="h br"></span>
+  <div class="card${msg ? " bad" : ""}">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <b>Pneuma</b>
+      <span class="tag">PIN</span>
+    </div>
+    <h1>Enter the PIN</h1>
+    <p class="sub">This device is opening the service console. Enter the PIN to continue.</p>
+    <label class="lbl" for="pin">Access code</label>
+    <div class="field">
+      <input id="pin" name="pin" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" placeholder="••••••" autofocus autocapitalize="off" spellcheck="false" aria-describedby="err">
+      <span class="enter" aria-hidden="true">↵</span>
+    </div>
+    <p id="err" class="err" role="alert">${escapeHtml(msg)}</p>
+    <input type="hidden" name="next" value="${escapeHtml(next)}">
+    <button class="primary" type="submit">Open console <span class="arw" aria-hidden="true">→</span></button>
+    <div class="foot"><span class="dot"></span>Keys stay on the server · Pneuma</div>
+  </div>
+</form>
+<script>
+  const form = document.querySelector('form'), pin = document.getElementById('pin');
+  pin.addEventListener('input', () => {
+    const digits = pin.value.replace(/\\D/g, '');
+    if (digits !== pin.value) pin.value = digits;
+  });
+  form.addEventListener('submit', (e) => { if (!pin.value) { e.preventDefault(); pin.focus(); } });
+</script>
+</body>
+</html>`;
 
-function safeNext(raw) {
+const safeNext = (raw) => {
   const s = String(raw || "/");
   return s.startsWith("/") && !s.startsWith("//") ? s : "/";
-}
+};
+
+const redirect = (location, status = 302) =>
+  new Response(null, { status, headers: { Location: location, "Cache-Control": "no-store" } });
 
 async function handlePin(request, env, url) {
   if (request.method === "POST") {
@@ -101,7 +185,7 @@ async function handlePin(request, env, url) {
         status: 303,
         headers: {
           Location: next,
-          "Set-Cookie": `pn_pin=${token}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict`,
+          "Set-Cookie": `pn_pin=${token}; Path=/; Max-Age=2592000; HttpOnly;${env.ENVIRONMENT === "development" ? "" : " Secure"}; SameSite=Strict`,
           "Cache-Control": "no-store",
         },
       });
@@ -363,12 +447,11 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     const pin = (env.PNEUMA_PIN || "").trim();
+    const dev = env.ENVIRONMENT === "development";
 
-    // Always HTTPS: the PIN cookie is Secure, so http:// would loop on the login page.
-    if (url.protocol === "http:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
-      const httpsUrl = new URL(request.url);
-      httpsUrl.protocol = "https:";
-      return Response.redirect(httpsUrl.toString(), 308);
+    // Always HTTPS in production: the PIN cookie is Secure, so plain http would loop on the login page.
+    if (!dev && url.protocol === "http:") {
+      return redirect(`https://${url.host}${path}${url.search}`, 308);
     }
 
     // PIN gate
@@ -376,10 +459,10 @@ export default {
       if (path === "/pin") return handlePin(request, env, url);
       if (!(await isAuthed(request, env))) {
         if (path.startsWith("/api/")) return json({ error: "Enter the PIN first (reload the page)." }, 401);
-        return Response.redirect(`${url.origin}/pin?next=${encodeURIComponent(path + url.search)}`, 302);
+        return redirect(`/pin?next=${encodeURIComponent(path + url.search)}`, 302);
       }
     } else if (path === "/pin") {
-      return Response.redirect(`${url.origin}/`, 302);
+      return redirect("/", 302);
     }
 
     // API

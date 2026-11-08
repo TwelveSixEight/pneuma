@@ -20,6 +20,10 @@ run_worker_first = true
 html_handling = "none"
 not_found_handling = "none"
 
+[vars]
+# Overridden to "development" in .dev.vars so local http works.
+ENVIRONMENT = "production"
+
 # Projector relay: one Durable Object holds the SSE subscribers and broadcasts each slide.
 [[durable_objects.bindings]]
 name = "DISPLAY"

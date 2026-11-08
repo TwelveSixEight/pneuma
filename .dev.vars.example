@@ -6,3 +6,5 @@ YOUVERSION_API_KEY=
 NLT_API_KEY=
 # Leave empty for local dev to skip the PIN gate.
 PNEUMA_PIN=
+
+ENVIRONMENT=development
