@@ -1,0 +1,8 @@
+# Copy to .dev.vars for local `wrangler dev`. Never commit real values.
+OPENROUTER_API_KEY=
+DEEPGRAM_API_KEY=
+ASSEMBLYAI_API_KEY=
+YOUVERSION_API_KEY=
+NLT_API_KEY=
+# Leave empty for local dev to skip the PIN gate.
+PNEUMA_PIN=

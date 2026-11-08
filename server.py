@@ -28,6 +28,7 @@ import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+PUBLIC = os.path.join(ROOT, "public")  # the web app itself (also what Cloudflare serves)
 PORT = int(os.environ.get("PORT", "8765"))
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 SYSTEMONE_URL = "https://openrouter.ai/api/v1/systemone"
@@ -63,7 +64,7 @@ def read_key():
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=ROOT, **kwargs)
+        super().__init__(*args, directory=PUBLIC, **kwargs)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")  # always load the latest app code
@@ -159,7 +160,7 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/api/display/stream":
             return self.display_stream()
         real = os.path.realpath(self.translate_path(self.path))
-        parts = os.path.relpath(real, ROOT).split(os.sep)
+        parts = os.path.relpath(real, PUBLIC).split(os.sep)
         if any(p.startswith(".") and p != "." for p in parts) or real.endswith(".py"):
             return self.send_json(404, {"error": "not found"})  # never serve .env, .claude or source
         if self.path == "/api/status":

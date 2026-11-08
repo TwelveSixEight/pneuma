@@ -1,0 +1,14 @@
+{
+  "name": "pneuma",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Pneuma — scripture projection that follows the sermon.",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.158.0"
+  }
+}

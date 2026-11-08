@@ -7,6 +7,7 @@ Each show becomes { name, category, parts: [{ group, lines: [...] }] } in the sh
 import glob, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PUBLIC = os.path.join(ROOT, "public")
 
 
 def slide_lines(slide):
@@ -48,8 +49,8 @@ def convert(path):
 
 if __name__ == "__main__":
     shows = [convert(p) for p in sorted(glob.glob(os.path.join(sys.argv[1], "*.show")))]
-    os.makedirs(os.path.join(ROOT, "media"), exist_ok=True)
-    with open(os.path.join(ROOT, "media", "songs.json"), "w", encoding="utf-8") as f:
+    os.makedirs(os.path.join(PUBLIC, "media"), exist_ok=True)
+    with open(os.path.join(PUBLIC, "media", "songs.json"), "w", encoding="utf-8") as f:
         json.dump(shows, f, ensure_ascii=False, indent=1)
     for s in shows:
         print(f"{s['name']:32} {s['category']:13} {len(s['parts'])} parts  | " + " / ".join(" ".join(p["lines"])[:40] for p in s["parts"][:2]))

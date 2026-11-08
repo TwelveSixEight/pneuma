@@ -26,6 +26,16 @@ The laptop runs the server (it keeps the keys); the iPad does the listening, the
 - Nobody else on the church Wi-Fi can use your keys: every device except the laptop needs the PIN
   (`PNEUMA_PIN` in `.env`; change it there and restart to lock out old devices).
 
+## Hosted version (Cloudflare)
+The public copy lives at **https://pneuma.twelvesixeight.com**. It is a Cloudflare Worker (`src/worker.js`) serving the
+static app in `public/`; the API mirrors `server.py`, and the projector relay runs on a Durable Object.
+- Deploy: `npm run deploy` (or `npx wrangler deploy`).
+- Local dev: `npm run dev` — reads `.dev.vars`. Leave `PNEUMA_PIN` empty there to skip the PIN gate.
+- Secrets (set once with `npx wrangler secret put NAME`): `OPENROUTER_API_KEY`, `DEEPGRAM_API_KEY`,
+  `ASSEMBLYAI_API_KEY`, `YOUVERSION_API_KEY`, optional `NLT_API_KEY`, and `PNEUMA_PIN`.
+- When `PNEUMA_PIN` is set, the whole site asks for the PIN once per device (30-day cookie) so a public URL
+  can never spend your API credit.
+
 ## What it picks up
 - **References:** "John 3:16", "John three sixteen", "Romans chapter eight verse twenty-eight", "First Corinthians 13 4 through 7", "Psalm one hundred and nineteen verse one hundred and five"
 - **Context:** "verse 18", "chapter 5 verse 3", "the next verse"
@@ -78,13 +88,13 @@ underneath; the version only changes what the projector shows.
 
 ## Service slides, songs and themes
 The **Service** buttons put up Welcome, Praise, Worship, Prayer, Testimony and Offering (with the MoMo number) slides,
-and **Logo** shows the church logo. They come from `media/church.json`, so edit the wording there.
+and **Logo** shows the church logo. They come from `public/media/church.json`, so edit the wording there.
 **Songs** lists the songs imported from FreeShow: click one, then use ← → (or the part buttons) to move through it.
 While a song, the offering slide or the logo is up, detected verses wait in the Detected list instead of replacing it.
 **🌙 Dark / ☀️ Light** (or T) switches the look of everything on the TVs.
 The font on the TVs (Newsreader, Thasadith or Instrument Serif) is under **Settings → Slide font** in the console.
 Re-import songs after editing them in FreeShow: `python3 tools/import_freeshow.py ~/Downloads/FreeShow/Shows`.
-The `media/` folder (logo, backgrounds, songs, church details) stays on this computer and is not part of the code.
+The `public/media/` folder (logo, backgrounds, songs, church details) stays on this computer and is not part of the code.
 
 ## Keys
 ← / → step through verses · **B** blank the screen · **/** or **Ctrl+K** jump to the search bar
@@ -101,5 +111,5 @@ One box at the top finds everything; ↑ ↓ pick a result, Enter puts it on scr
 ## Notes
 - Chrome's speech recognition is free but needs an internet connection.
 - The Bible text is the KJV and the lexicon is Strong's (1890). Both are public domain.
-- Which Greek/Hebrew word stands behind each English word comes from the KJV with Strong's numbers (eBible.org / CrossWire, public domain): `data/tags.json`, rebuilt with `python3 tools/build_tags.py <eng-kjv2006_usfm folder>`.
-- The numbered word meanings come from STEPBible.org's brief lexicons (abridged Brown-Driver-Briggs for Hebrew, Abbott-Smith for Greek), CC BY 4.0. The projector card credits them. To rebuild `data/lexicon.json`, download TBESH and TBESG from github.com/STEPBible/STEPBible-Data and run `python3 tools/build_lexicon.py TBESH.txt TBESG.txt`. NIV, ESV and NKJV are copyrighted and need a license before you can project them.
+- Which Greek/Hebrew word stands behind each English word comes from the KJV with Strong's numbers (eBible.org / CrossWire, public domain): `public/data/tags.json`, rebuilt with `python3 tools/build_tags.py <eng-kjv2006_usfm folder>`.
+- The numbered word meanings come from STEPBible.org's brief lexicons (abridged Brown-Driver-Briggs for Hebrew, Abbott-Smith for Greek), CC BY 4.0. The projector card credits them. To rebuild `public/data/lexicon.json`, download TBESH and TBESG from github.com/STEPBible/STEPBible-Data and run `python3 tools/build_lexicon.py TBESH.txt TBESG.txt`. NIV, ESV and NKJV are copyrighted and need a license before you can project them.

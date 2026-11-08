@@ -11,6 +11,7 @@ empty when the word has no tag ("the", "of" in most places). A phrase ("only beg
 import glob, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PUBLIC = os.path.join(ROOT, "public")
 WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)*")
 TAG = re.compile(r'\\\+?w ([^|\\]*)\|strong="([HG])(\d+)[a-zA-Z]?"\\\+?w\*')
 
@@ -58,7 +59,7 @@ def align(ours, tagged):
 
 
 if __name__ == "__main__":
-    kjv = json.load(open(os.path.join(ROOT, "data", "kjv.json"), encoding="utf-8"))
+    kjv = json.load(open(os.path.join(PUBLIC, "data", "kjv.json"), encoding="utf-8"))
     files = sorted(f for f in glob.glob(os.path.join(sys.argv[1], "*.usfm")) if re.match(r"\d\d-", os.path.basename(f)))
     assert len(files) == 66, f"expected 66 books, found {len(files)}"
     tags, total, matched, tagged_words = [], 0, 0, 0
@@ -76,6 +77,6 @@ if __name__ == "__main__":
                 ch.append(",".join(nums).rstrip(","))
             book.append(ch)
         tags.append(book)
-    with open(os.path.join(ROOT, "data", "tags.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(PUBLIC, "data", "tags.json"), "w", encoding="utf-8") as f:
         json.dump(tags, f, separators=(",", ":"))
     print(f"{total} words, {matched} lined up ({100 * matched / total:.1f}%), {tagged_words} carry a Strong's number")

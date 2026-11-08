@@ -8,6 +8,7 @@ Usage: python3 tools/build_lexicon.py TBESH.txt TBESG.txt
 import html, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PUBLIC = os.path.join(ROOT, "public")
 MAX_LINES, MAX_CHARS = 6, 110
 
 
@@ -145,9 +146,9 @@ def load(path, parse):
 
 if __name__ == "__main__":
     lex = {**load(sys.argv[1], hebrew), **load(sys.argv[2], greek)}
-    with open(os.path.join(ROOT, "data", "strongs.json"), encoding="utf-8") as f:
+    with open(os.path.join(PUBLIC, "data", "strongs.json"), encoding="utf-8") as f:
         known = json.load(f)
     lex = {k: v for k, v in lex.items() if k in known}
-    with open(os.path.join(ROOT, "data", "lexicon.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(PUBLIC, "data", "lexicon.json"), "w", encoding="utf-8") as f:
         json.dump(lex, f, ensure_ascii=False, separators=(",", ":"))
     print(f"{len(lex)} entries ({sum(k[0] == 'H' for k in lex)} Hebrew, {sum(k[0] == 'G' for k in lex)} Greek)")

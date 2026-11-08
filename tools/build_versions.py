@@ -11,10 +11,11 @@ chapter/verse layout (a verse a version leaves out stays "").
 import json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PUBLIC = os.path.join(ROOT, "public")
 
 
 def build(rows, name, abbr):
-    kjv = json.load(open(os.path.join(ROOT, "data", "kjv.json"), encoding="utf-8"))
+    kjv = json.load(open(os.path.join(PUBLIC, "data", "kjv.json"), encoding="utf-8"))
     out = [{"n": b["n"], "c": [[""] * len(ch) for ch in b["c"]]} for b in kjv]
     order, filled, extra = [], 0, 0
     for book, c, v, text in rows:
@@ -30,7 +31,7 @@ def build(rows, name, abbr):
         else:
             extra += 1  # versification differs from the KJV (rare): skipped
     total = sum(len(ch) for b in out for ch in b["c"])
-    path = os.path.join(ROOT, "data", "versions", f"{abbr.lower()}.json")
+    path = os.path.join(PUBLIC, "data", "versions", f"{abbr.lower()}.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"abbr": abbr, "name": name, "books": out}, f, ensure_ascii=False, separators=(",", ":"))

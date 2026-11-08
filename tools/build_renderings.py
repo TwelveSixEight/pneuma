@@ -11,14 +11,15 @@ import json, os, re
 from collections import Counter, defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PUBLIC = os.path.join(ROOT, "public")
 WORD = re.compile(r"[A-Za-z]+(?:['’][A-Za-z]+)*")  # same split as tools/build_tags.py and js/bible.js
 # a phrase tag often swallows these ("the world", "shall come"): trim them off the ends of multi-word phrases
 EDGE = set("the a an of to and unto his her their its it that which shall will be is was were he she they them him "
            "me my thy thee thou ye you your our us we i in on with by for from as did do doth hath have had not".split())
 
 def main():
-    kjv = json.load(open(os.path.join(ROOT, "data/kjv.json"), encoding="utf-8"))
-    tags = json.load(open(os.path.join(ROOT, "data/tags.json"), encoding="utf-8"))
+    kjv = json.load(open(os.path.join(PUBLIC, "data/kjv.json"), encoding="utf-8"))
+    tags = json.load(open(os.path.join(PUBLIC, "data/tags.json"), encoding="utf-8"))
     counts = defaultdict(Counter)
     for b, book in enumerate(kjv):
         L = "H" if b < 39 else "G"
@@ -50,7 +51,7 @@ def main():
         keep = [[w, k] for w, k in cnt.most_common(8) if k >= 2 or total < 6]
         if keep:
             out[sid] = keep
-    path = os.path.join(ROOT, "data/renderings.json")
+    path = os.path.join(PUBLIC, "data/renderings.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
     print(f"{len(out)} words → {path} ({os.path.getsize(path) // 1024} KB)")
