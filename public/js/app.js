@@ -381,7 +381,9 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
 }
 
 /* ---------------- AI step (quotes, paraphrases, word studies) ---------------- */
-const ai = { inFlight: 0, queue: [], seq: 0, lastProjectedSeq: 0, finals: [], interimCount: 0, hasKey: false };
+const ai = { inFlight: 0, queue: [], seq: 0, lastProjectedSeq: 0, finals: [], interimCount: 0, hasKey: false, alt: [] };
+const CHROME_FRESH_MS = 8000; // Chrome heard something this recently: it's the transcript, Whisper is the second opinion
+let chromeHeardAt = 0;
 const AI_MAX_PARALLEL = 3;
 const AUTO_AT = 0.6;  // AI at least this sure → straight on screen
 const LIST_AT = 0.4;
@@ -405,6 +407,7 @@ function aiWindow(interimText = '') {
       : state.ctx ? refLabel({ book: state.ctx.book, ch: state.ctx.ch, v1: state.ctx.v1 }) : '',
     next: nextVerses(),
     liveRef: liveVerse(),
+    alt: ai.alt.filter((x) => Date.now() - x.at < 20000).map((x) => x.t).join(' '),
     liveWords: liveWordList(),
   };
 }
@@ -730,7 +733,16 @@ async function startListening() {
     pro = new ProListener({
       model: L.model,
       provider: L.provider,
-      onText: (t) => { if (!gotSpeech) { gotSpeech = true; } onFinal(t); },
+      onText: (t) => {
+        if (!gotSpeech) { gotSpeech = true; }
+        // Chrome is hearing the speech: it writes the transcript, and Whisper's version of the same words goes to the AI
+        // as a second opinion (and still catches a reference Chrome missed). Chrome gone quiet (loud music): Whisper takes over.
+        if (rec && Date.now() - chromeHeardAt < CHROME_FRESH_MS) {
+          ai.alt.push({ t, at: Date.now() });
+          ai.alt = ai.alt.slice(-4);
+          handleText(t);
+        } else onFinal(t);
+      },
       onStatus: (lat) => setStatus(`Listening · ${L.label.replace('Listener: ', '').replace(/ \(.*/, '')} · ${lat}`, true),
       onError: (msg) => setStatus(`Listening · speech service hiccup: ${msg.slice(0, 80)}`, true),
     });
@@ -779,7 +791,9 @@ navigator.mediaDevices?.addEventListener?.('devicechange', fillInputs);
 fillInputs();
 
 function startChrome() {
-  const assist = proMode(); // in pro mode Chrome is only a fast helper: never stops listening, never writes the transcript
+  // With Whisper on, Chrome is the main ear (its text is usually closer to what was said) but never stops the listening:
+  // Whisper keeps running underneath and fills in whenever Chrome goes quiet.
+  const assist = proMode();
   rec = new SR();
   rec.lang = $('lang').value;
   rec.continuous = true;
@@ -792,11 +806,11 @@ function startChrome() {
       if (r.isFinal) {
         clearTimeout(interimTimer);
         const t = r[0].transcript.trim();
-        if (t) assist ? handleText(t) : onFinal(t); // assist: rules only (free, instant)
+        if (t) { chromeHeardAt = Date.now(); onFinal(t); }
       } else interim += r[0].transcript;
     }
     setInterim(interim);
-    if (interim.trim()) { handleInterim(interim); if (!assist) onInterimForAI(interim); }
+    if (interim.trim()) { chromeHeardAt = Date.now(); handleInterim(interim); onInterimForAI(interim); }
   };
   rec.onerror = (e) => {
     if (e.error === 'no-speech' || e.error === 'aborted') return; // harmless; onend restarts

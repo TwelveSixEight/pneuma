@@ -165,6 +165,8 @@ often mishears Bible words ("brethren" → "brain drill", "law" → "Lord", "sta
 "verse ten" → "the West End", "verse fourteen" → "verse forty-four", "the verse three" → "the best three",
 "the verse one" → "Defense 1"). The number in "1 John", "2 Corinthians" etc. is often lost: "John 1" while 1 John is
 being preached means 1 John 1.
+Sometimes a second recognizer's version of the same speech is given too: the two make different mistakes, so where
+they differ use whichever makes sense (names of books, numbers and quoted words often survive in only one of them).
 First work out what the preacher actually said in "Just said" ("Earlier" is only context), using the passage being
 preached to resolve misheard book names and quotes, then decide:
 - verses: each Bible verse quoted, paraphrased or referred to in "Just said", as "Book C:V" (KJV numbering), in the
@@ -201,7 +203,8 @@ The KJV search hints below may help but may be wrong or irrelevant.`;
 Currently on screen: ${onScreen || 'nothing'}
 Next verses: ${win.next || '(none)'}
 Earlier: "${win.context}"
-Just said: "${win.latest}"
+Just said: "${win.latest}"${win.alt ? `
+Second recognizer (Whisper) heard around the same time: "${win.alt}"` : ''}
 KJV search hints: ${cands.verses.map((v) => v.key).join(', ') || '(none)'}
 Strong's hints: ${cands.words.map((w) => `${w.key} ${w.e.x}`).join(', ') || '(none)'}${win.liveWords ? `
 Original words in the verse on screen: ${win.liveWords}` : ''}`;
