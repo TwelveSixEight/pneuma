@@ -4,8 +4,7 @@
 .dev.vars
 .certs/
 
-# Big / machine-specific media (deployed, but not committed)
-public/media/
+# Test recordings (not deployed)
 testclips/
 
 # Python
