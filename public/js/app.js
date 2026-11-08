@@ -338,7 +338,7 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
     if ($('auto').checked && allowAuto && !autoDone && confident && !holding) {
       autoDone = true;
       if (it.kind === 'verse' && insideLive(it.ref)) continue; // "42 to 45" is up and he says "42" again: keep the range
-      project(it);
+      project(it, { auto: true });
       onProject();
       autoDone = true;
     }
@@ -490,7 +490,9 @@ function onInterimForAI(text) {
   if (n - ai.interimCount >= 6) { ai.interimCount = n; scheduleAI(aiWindow(text)); }
 }
 
-function project(it) {
+function project(it, { auto = false } = {}) {
+  // a version the pastor asked for is temporary: the next auto-detected verse goes back to KJV
+  if (auto && it.kind === 'verse' && version.temp) setVersion('KJV', { reshow: false });
   if (it.kind === 'strongs' && wordMode.inVerse && !it.asCard) {
     const base = liveVerse();
     if (base && verseHas(base, it.id)) return showWord(base, it.id, { said: it.said || ai.finals.slice(-2).join(' ') });
@@ -587,7 +589,7 @@ const SR_ERRORS = {
   'language-not-supported': 'That accent/language isn’t supported. Pick English (US) or English (UK).',
 };
 
-// "give it to me in NLT": switch the projector's version (before projecting a verse said in the same breath)
+// "give it to me in NLT": switch the projector's version for that moment, then go back to KJV for the next verse.
 let lastAsk = { abbr: '', at: 0 };
 function askedVersion(text) {
   const abbr = spokenVersion(text);
@@ -600,16 +602,17 @@ function askedVersion(text) {
     notice(`Pastor asked for ${abbr}, but it isn't available here${why}. Still showing ${VERSIONS.get(version.key)?.abbr}.`);
     return;
   }
-  if (key === version.key) return;
-  setVersion(key);
-  notice(`Switched to ${VERSIONS.get(key).abbr} because the pastor asked for it.`);
+  if (key === version.key && version.temp) return;
+  setVersion(key, { temp: true });
+  notice(`Switched to ${VERSIONS.get(key).abbr} for now (back to KJV on the next verse).`);
 }
-function setVersion(key) {
+function setVersion(key, { temp = false, reshow = true } = {}) {
   version.key = key;
-  $('version').value = key;
+  version.temp = temp;
+  if ($('version')) $('version').value = key;
   try { localStorage.setItem('pneuma-version', key); } catch {}
   preload(key);
-  if (state.live && !state.blank) show(state.live, false); // re-show what's up in the new version
+  if (reshow && state.live && !state.blank) show(state.live, false); // re-show what's up in the new version
 }
 let noticeTimer = null;
 function notice(msg) {
