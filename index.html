@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pneuma</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=GFS+Didot&family=Frank+Ruhl+Libre:wght@500&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="css/console.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <b>Pneuma</b>
+    <span id="status" class="status">Loading…</span>
+    <span id="meter" class="meter" hidden title="Microphone level"><span id="meterBar"></span></span>
+  </div>
+
+  <div class="omni" id="omni">
+    <form id="searchForm" class="omni-box" autocomplete="off">
+      <i data-icon="search"></i>
+      <input id="searchInput" placeholder="Search verses, words, Hebrew & Greek, songs…" spellcheck="false" aria-label="Search">
+      <button type="button" id="searchClear" class="omni-clear" title="Clear" hidden><i data-icon="close" data-size="14"></i></button>
+      <kbd>/</kbd>
+    </form>
+    <div id="omniPanel" class="omni-panel" hidden>
+      <div class="omni-tabs" id="omniTabs" role="tablist">
+        <button type="button" data-f="all" class="on">All</button>
+        <button type="button" data-f="verse"><i data-icon="book" data-size="14"></i>Verses</button>
+        <button type="button" data-f="word"><i data-icon="translate" data-size="14"></i>Hebrew & Greek</button>
+        <button type="button" data-f="song"><i data-icon="music" data-size="14"></i>Songs & slides</button>
+      </div>
+      <div id="searchResults" class="omni-results"></div>
+      <div class="omni-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> project</span><span><kbd>tab</kbd> filter</span><span><kbd>esc</kbd> close</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <label class="select" title="Bible version on the projector. Verse detection always works from the KJV underneath.">
+      <i data-icon="book" data-size="16"></i><select id="version"></select>
+    </label>
+    <label class="switch" title="Put confident matches on screen automatically">
+      <input type="checkbox" id="auto" checked><span class="track"></span>Auto
+    </label>
+    <span class="sep"></span>
+    <button id="openDisplay" class="icon-btn" title="Show on TVs: finds the TVs plugged into this laptop and shows the slides full screen on each"><i data-icon="tv"></i></button>
+    <button id="blankBtn" class="icon-btn" title="Blank screen (B)"><i data-icon="blank"></i></button>
+    <button id="settingsBtn" class="icon-btn" title="Listening & AI settings" aria-expanded="false"><i data-icon="settings"></i></button>
+    <button id="micBtn" class="primary" disabled><i data-icon="mic"></i><span>Start listening</span></button>
+  </div>
+
+  <div id="settings" class="pop" hidden>
+    <div class="pop-title">Settings</div>
+    <label class="field"><span><i data-icon="wave2" data-size="14"></i>Listener</span>
+      <select id="listener" title="What turns speech into text. Whisper/AssemblyAI handle background music far better than Chrome."></select></label>
+    <label class="field"><span><i data-icon="mic" data-size="14"></i>Accent</span>
+      <select id="lang" title="Accent / language for speech recognition">
+        <option value="en-US">English (US)</option><option value="en-GB">English (UK)</option>
+        <option value="en-NG">English (Nigeria)</option><option value="en-GH">English (Ghana)</option>
+        <option value="en-KE">English (Kenya)</option><option value="en-ZA">English (South Africa)</option>
+        <option value="en-IN">English (India)</option><option value="en-AU">English (Australia)</option>
+      </select></label>
+    <label class="field"><span><i data-icon="ai" data-size="14"></i>AI</span>
+      <select id="engine" title="AI that catches quoted/paraphrased verses and word studies"></select></label>
+    <label class="field"><span><i data-icon="word" data-size="14"></i>Slide font</span>
+      <select id="slideFont" title="The font for verses, word studies and service slides on the TVs">
+        <option value="">Newsreader</option><option value="thasadith">Thasadith</option><option value="instrument">Instrument Serif</option>
+      </select></label>
+    <p id="aiStatus" class="ai-status"></p>
+    <div class="pop-keys">
+      <span><kbd>←</kbd><kbd>→</kbd> step verses or song parts</span><span><kbd>B</kbd> blank</span><span><kbd>L</kbd> logo</span>
+      <span><kbd>T</kbd> dark/light</span><span><kbd>W</kbd> word view</span><span><kbd>/</kbd> search</span>
+    </div>
+  </div>
+</header>
+<div id="alert" class="alert" role="alert" hidden></div>
+
+<main>
+  <section class="panel" data-panel="transcript">
+    <div class="ph"><span class="dot c-blue"><i data-icon="transcript" data-size="14"></i></span><h2>Live transcript</h2></div>
+    <div id="transcript" class="transcript"><p class="muted empty">Press <b>Start listening</b>. Use Chrome or Edge for the microphone.</p></div>
+    <form id="simForm" class="sim">
+      <i data-icon="keyboard" data-size="16"></i>
+      <input id="simInput" placeholder="Test without a mic: type what the pastor says, press Enter" autocomplete="off">
+    </form>
+  </section>
+
+  <section class="panel" data-panel="detected">
+    <div class="ph"><span class="dot c-purple"><i data-icon="radar" data-size="14"></i></span><h2>Detected</h2><span class="ph-aside">click to project</span></div>
+    <div id="queue" class="queue">
+      <div class="empty-state">
+        <div class="shapes" aria-hidden="true"><i class="s1"></i><i class="s2"></i><i class="s3"></i></div>
+        <p>Scriptures and Hebrew/Greek words the pastor mentions show up here.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel side" data-panel="screen">
+    <div class="ph"><span class="dot c-red"><i data-icon="live" data-size="14"></i></span><h2>On screen now</h2>
+      <button id="themeBtn" class="chip-btn" title="T · Classic, Branded dark or Branded light slides on the TVs"></button></div>
+    <div class="frame">
+      <span class="frame-label">Projector <em>1600 × 900</em></span>
+      <div class="preview"><iframe id="preview" src="display.html" title="Projector preview" tabindex="-1"></iframe></div>
+      <b class="h tl"></b><b class="h tr"></b><b class="h bl"></b><b class="h br"></b>
+    </div>
+    <div class="nav">
+      <button id="prevBtn" title="Previous verse (←)"><i data-icon="prev" data-size="16"></i>Prev</button>
+      <button id="nextBtn" title="Next verse (→)">Next<i data-icon="next" data-size="16"></i></button>
+      <button id="wordViewBtn" class="wide" title="W · switch a Hebrew/Greek word between the full card and the verse with the word highlighted" hidden>Word: in verse</button>
+    </div>
+
+    <div class="sec" data-sec="service">
+      <div class="ph sub"><span class="dot c-orange"><i data-icon="church" data-size="14"></i></span><h2>Service</h2></div>
+      <div id="svcBtns" class="svc"></div>
+    </div>
+
+    <div class="sec grow" data-sec="songs">
+      <div class="ph sub"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span id="songCount" class="ph-aside"></span></div>
+      <label class="filter"><i data-icon="search" data-size="15"></i><input id="songSearch" placeholder="Filter songs or lyrics" autocomplete="off" spellcheck="false"></label>
+      <div id="songParts" class="parts"></div>
+      <div id="songList" class="songs"></div>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

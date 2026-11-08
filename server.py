@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""Pneuma local server.
+
+  python3 server.py          this computer only: http://localhost:8765
+  python3 server.py --wifi   also other devices on the same Wi-Fi (iPad): https://<this computer's IP>:8765
+                             with a PIN, and a certificate the iPad installs once (see http://<IP>:8766)
+
+Serves the app and relays AI requests to OpenRouter so the API key stays on this
+computer (read from .env) and never appears in the web page.
+Only listens on 127.0.0.1, so nobody else on the church Wi-Fi can use your key.
+No packages to install: Python 3 standard library only.
+"""
+import hashlib
+import hmac
+import html
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+PORT = int(os.environ.get("PORT", "8765"))
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+SYSTEMONE_URL = "https://openrouter.ai/api/v1/systemone"
+STT_URL = "https://openrouter.ai/api/v1/audio/transcriptions"
+YV_URL = "https://api.youversion.com/v1"
+NLT_URL = "https://api.nlt.to/api/passages"
+YV_CACHE = {}
+NLT_VERSES = {}
+WIFI = "--wifi" in sys.argv
+CERTS = os.path.join(ROOT, ".certs")  # dot folder: never served
+DISPLAY = {"payload": None, "version": 0}
+DISPLAY_CHANGED = threading.Condition()
+FAILED_PINS = {"count": 0, "until": 0}  # (version, "John", 3) → {"16": text, ...}: whole chapters, so the next verses are instant  # in memory only (never written to disk): publishers limit how Bible text may be stored
+
+
+def read_env(name):
+    """Re-read .env on every request so you can paste a new key without restarting."""
+    val = os.environ.get(name, "")
+    try:
+        with open(os.path.join(ROOT, ".env"), encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith(name + "="):
+                    val = line.split("=", 1)[1].strip().strip('"').strip("'")
+    except FileNotFoundError:
+        pass
+    return val
+
+
+def read_key():
+    return read_env("OPENROUTER_API_KEY")
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=ROOT, **kwargs)
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-cache")  # always load the latest app code
+        super().end_headers()
+
+    def log_message(self, fmt, *args):
+        if "/api/" in str(args[0] if args else ""):
+            super().log_message(fmt, *args)
+
+    def send_json(self, code, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    # ---- Wi-Fi mode: everyone except this computer needs the PIN (so nobody on the church Wi-Fi spends your credit)
+    def is_local(self):
+        return self.client_address[0] in ("127.0.0.1", "::1")
+
+    def authed(self):
+        if self.is_local() or not WIFI:
+            return True
+        token = pin_token()
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "pn_pin" and hmac.compare_digest(v, token):
+                return True
+        return False
+
+    def pin_page(self, msg=""):
+        body = PIN_PAGE.replace("{msg}", html.escape(msg)).encode()
+        self.send_response(401 if msg else 200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def check_pin(self):
+        if time.time() < FAILED_PINS["until"]:
+            return self.pin_page("Too many wrong PINs. Wait a minute and try again.")
+        raw = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 200)).decode(errors="replace")
+        pin = re.sub(r"\D", "", raw.partition("pin=")[2])
+        if not hmac.compare_digest(pin, read_env("PNEUMA_PIN")):
+            FAILED_PINS["count"] += 1
+            if FAILED_PINS["count"] >= 5:
+                FAILED_PINS.update(count=0, until=time.time() + 60)
+            time.sleep(1)
+            return self.pin_page("Wrong PIN.")
+        FAILED_PINS["count"] = 0
+        self.send_response(303)
+        self.send_header("Set-Cookie", f"pn_pin={pin_token()}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict")
+        self.send_header("Location", "/")
+        self.end_headers()
+
+    # ---- projector relay: the console posts each slide, projector screens anywhere on the network receive it
+    def display_post(self):
+        try:
+            data = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 200000)))
+        except (ValueError, json.JSONDecodeError):
+            return self.send_json(400, {"error": "bad request"})
+        with DISPLAY_CHANGED:
+            DISPLAY["payload"] = data.get("payload")
+            DISPLAY["version"] += 1
+            DISPLAY_CHANGED.notify_all()
+        return self.send_json(200, {"ok": True})
+
+    def display_stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        seen = -1
+        try:
+            while True:
+                with DISPLAY_CHANGED:
+                    if DISPLAY["version"] == seen:
+                        DISPLAY_CHANGED.wait(timeout=15)
+                    version, payload = DISPLAY["version"], DISPLAY["payload"]
+                if version != seen:
+                    seen = version
+                    self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
+                else:
+                    self.wfile.write(b": keep-alive\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError, OSError):
+            return
+
+    def do_GET(self):
+        if not self.authed():
+            return self.pin_page()
+        if self.path == "/api/display/stream":
+            return self.display_stream()
+        real = os.path.realpath(self.translate_path(self.path))
+        parts = os.path.relpath(real, ROOT).split(os.sep)
+        if any(p.startswith(".") and p != "." for p in parts) or real.endswith(".py"):
+            return self.send_json(404, {"error": "not found"})  # never serve .env, .claude or source
+        if self.path == "/api/status":
+            return self.send_json(200, {"hasKey": bool(read_key()), "hasDeepgram": bool(read_env("DEEPGRAM_API_KEY")), "hasAssembly": bool(read_env("ASSEMBLYAI_API_KEY")), "hasYouVersion": bool(read_env("YOUVERSION_API_KEY")),
+                                        "projectorUrl": f"https://{lan_ip()}:{PORT}/display.html" if WIFI else ""})
+        if self.path == "/api/deepgram-token":
+            return self.deepgram_token()
+        if self.path == "/api/assembly-token":
+            return self.assembly_token()
+        if self.path.startswith("/api/yv/"):
+            return self.youversion()
+        if self.path.startswith("/api/nlt/passage"):
+            return self.nlt()
+        return super().do_GET()
+
+    def do_POST(self):
+        if self.path == "/pin" and WIFI:
+            return self.check_pin()
+        if not self.authed():
+            return self.send_json(401, {"error": "Enter the PIN first (reload the page)."})
+        if self.path == "/api/display":
+            return self.display_post()
+        if self.path not in ("/api/ai", "/api/jev", "/api/stt"):
+            return self.send_json(404, {"error": "not found"})
+        key = read_key()
+        if not key:
+            return self.send_json(400, {"error": "No OpenRouter key. Put OPENROUTER_API_KEY=... in the .env file."})
+        try:
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        except (ValueError, json.JSONDecodeError):
+            return self.send_json(400, {"error": "bad request"})
+        if self.path == "/api/stt":
+            # Speech-to-text: a few seconds of audio (base64 WAV) in, text out
+            body = {"model": req.get("model"), "input_audio": req.get("input_audio"), "language": req.get("language", "en")}
+            if req.get("provider"):
+                body["provider"] = req["provider"]  # e.g. prefer Groq for speed
+            if req.get("keyterms"):
+                body["keyterms"] = req["keyterms"]
+            if req.get("prompt"):
+                body["prompt"] = str(req["prompt"])[:600]  # previous words, so names and Bible words stay consistent
+            return self.relay(STT_URL, body, key, lambda d: {"text": d.get("text", ""), "usage": d.get("usage")})
+        if self.path == "/api/jev":
+            # Jev is a System One "decisions" model: state + typed questions in, typed answers out
+            body = {"model": req.get("model") or "typesafe/jev-1.14", "state": req.get("state"), "questions": req.get("questions")}
+            return self.relay(SYSTEMONE_URL, body, key, lambda d: {"answers": d.get("answers"), "model": d.get("model"), "usage": d.get("usage")})
+        payload = {
+            "model": req.get("model"),
+            "messages": req.get("messages"),
+            "temperature": 0,
+            "max_tokens": min(int(req.get("max_tokens", 300)), 800),
+        }
+        if req.get("response_format"):
+            payload["response_format"] = req["response_format"]
+
+        def shape(data):
+            choice = (data.get("choices") or [{}])[0]
+            return {"content": (choice.get("message") or {}).get("content") or "", "model": data.get("model"), "usage": data.get("usage")}
+        return self.relay(OPENROUTER_URL, payload, key, shape)
+
+    def deepgram_token(self):
+        """Swap the Deepgram key (kept here) for a 30-second token the browser uses to open the live connection."""
+        key = read_env("DEEPGRAM_API_KEY")
+        if not key:
+            return self.send_json(400, {"error": "No Deepgram key. Put DEEPGRAM_API_KEY=... in the .env file."})
+        req = urllib.request.Request("https://api.deepgram.com/v1/auth/grant", data=b"{}", method="POST",
+                                     headers={"Authorization": f"Token {key}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return self.send_json(502, {"error": f"Deepgram {e.code}: {e.read().decode(errors='replace')[:300]}"})
+        except Exception as e:
+            return self.send_json(502, {"error": f"Could not reach Deepgram: {e}"})
+        return self.send_json(200, {"token": data.get("access_token"), "expires_in": data.get("expires_in")})
+
+    def assembly_token(self):
+        """Swap the AssemblyAI key (kept here) for a short-lived token the browser uses to open the live connection."""
+        key = read_env("ASSEMBLYAI_API_KEY")
+        if not key:
+            return self.send_json(400, {"error": "No AssemblyAI key. Put ASSEMBLYAI_API_KEY=... in the .env file."})
+        body = json.dumps({"product": "streaming", "expires_in_seconds": 60}).encode()
+        req = urllib.request.Request("https://token.assemblyai.com/v1/token", data=body, method="POST",
+                                     headers={"Authorization": key, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return self.send_json(502, {"error": f"AssemblyAI {e.code}: {e.read().decode(errors='replace')[:300]}"})
+        except Exception as e:
+            return self.send_json(502, {"error": f"Could not reach AssemblyAI: {e}"})
+        return self.send_json(200, {"token": data.get("token"), "expires_in_seconds": data.get("expires_in_seconds")})
+
+    def youversion(self):
+        """YouVersion Platform: the Bibles this app key may use, and verses from them. The key stays here."""
+        from urllib.parse import urlparse, parse_qs, quote
+        key = read_env("YOUVERSION_API_KEY")
+        if not key:
+            return self.send_json(400, {"error": "No YouVersion key. Put YOUVERSION_API_KEY=... in the .env file."})
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/api/yv/bibles":
+            url = f"{YV_URL}/bibles?language_ranges[]={quote(q.get('lang', 'eng'))}&page_size=99"
+            ttl = 300  # licences you accept in the YouVersion dashboard show up within 5 minutes
+        elif u.path == "/api/yv/passage":
+            bible, ref = q.get("bible", ""), q.get("ref", "")
+            if not bible.isdigit() or not re.fullmatch(r"[1-3A-Z]{3}\.\d{1,3}\.\d{1,3}(-\d{1,3})?", ref):
+                return self.send_json(400, {"error": "bad reference"})
+            url = f"{YV_URL}/bibles/{bible}/passages/{ref}?format=text"
+            ttl = 6 * 3600
+        else:
+            return self.send_json(404, {"error": "not found"})
+        hit = YV_CACHE.get(url)
+        if hit and time.time() - hit[0] < ttl:
+            return self.send_json(200, hit[1])
+        req = urllib.request.Request(url, headers={"X-YVP-App-Key": key, "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=8) as r:
+                data = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            msg = "this Bible isn't enabled for your YouVersion app key" if e.code == 403 else e.read().decode(errors="replace")[:200]
+            return self.send_json(502, {"error": f"YouVersion {e.code}: {msg}"})
+        except Exception as e:
+            return self.send_json(502, {"error": f"Could not reach YouVersion: {e}"})
+        if len(YV_CACHE) > 3000:
+            YV_CACHE.clear()
+        YV_CACHE[url] = (time.time(), data)
+        return self.send_json(200, data)
+
+    def nlt(self):
+        """New Living Translation from Tyndale's NLT API. Without NLT_API_KEY it runs anonymously (500 requests a day
+        per computer); a free key from api.nlt.to raises that to 5,000. Returns {verses: {"16": "text", ...}}."""
+        from urllib.parse import urlparse, parse_qs, quote
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        ref, ver = q.get("ref", ""), q.get("version", "NLT")
+        if not re.fullmatch(r"[1-3]?[ A-Za-z]{2,20}\.\d{1,3}\.\d{1,3}(-\d{1,3})?", ref) or ver not in ("NLT", "NLTUK"):
+            return self.send_json(400, {"error": "bad reference"})
+        book, ch, vs = ref.rsplit(".", 2)
+        a, b = (vs.split("-") + [vs])[:2]
+        want = [str(n) for n in range(int(a), int(b) + 1)]
+        chap = NLT_VERSES.get((ver, book, ch))
+        if chap and all(w in chap for w in want):
+            return self.send_json(200, {"verses": {w: chap[w] for w in want}})
+        # fetch the whole chapter once (about the same time as one verse)
+        url = f"{NLT_URL}?ref={quote(f'{book}.{ch}')}&version={ver}&key={quote(read_env('NLT_API_KEY') or 'TEST')}"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"Accept": "text/html", "User-Agent": "Pneuma/1.0 (church projection)"}), timeout=8) as r:
+                page = r.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as e:
+            return self.send_json(502, {"error": f"NLT API {e.code}"})
+        except Exception as e:
+            return self.send_json(502, {"error": f"Could not reach the NLT API: {e}"})
+        verses = {}
+        for m in re.finditer(r'<verse_export[^>]*\bvn="(\d+)"[^>]*>(.*?)</verse_export>', page, flags=re.S):
+            body = m.group(2)
+            body = re.sub(r'<a class="a-tn">.*?</a>', "", body, flags=re.S)                               # footnote marks
+            body = re.sub(r'<span class="tn">\s*<span class="tn-ref">.*?</span>.*?</span>', "", body, flags=re.S)  # footnotes
+            body = re.sub(r'<h[1-6][^>]*>.*?</h[1-6]>', " ", body, flags=re.S)                         # headings
+            body = re.sub(r'<p class="psa-title">.*?</p>', " ", body, flags=re.S)                       # psalm titles
+            body = re.sub(r'<span class="vn">\d+</span>', "", body)
+            body = re.sub(r'<span class="sc">(.*?)</span>', lambda x: x.group(1).upper(), body)        # LORD
+            body = re.sub(r"<[^>]+>", " ", body)
+            text = re.sub(r"\s+([,.;:!?’”])", r"\1", re.sub(r"\s+", " ", html.unescape(body))).strip()
+            verses[m.group(1)] = text
+        if verses:
+            if len(NLT_VERSES) > 300:
+                NLT_VERSES.clear()
+            NLT_VERSES[(ver, book, ch)] = verses
+        return self.send_json(200, {"verses": {w: verses.get(w, "") for w in want}})
+
+    def relay(self, url, payload, key, shape):
+        upstream = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode(),
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "http://localhost",
+                "X-Title": "Pneuma",
+            },
+        )
+        t0 = time.time()
+        try:
+            with urllib.request.urlopen(upstream, timeout=20) as r:
+                data = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:500]
+            return self.send_json(502, {"error": f"OpenRouter {e.code}: {detail}"})
+        except Exception as e:  # network down, timeout
+            return self.send_json(502, {"error": f"Could not reach OpenRouter: {e}"})
+        return self.send_json(200, {**shape(data), "ms": int((time.time() - t0) * 1000)})
+
+
+PIN_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pneuma</title><style>body{font:18px system-ui;background:#0e1116;color:#e6e8eb;display:grid;place-items:center;height:100vh;margin:0}
+form{display:grid;gap:12px;text-align:center}input{font-size:28px;padding:10px;width:8em;text-align:center;border-radius:10px;border:1px solid #333;background:#161b22;color:#fff}
+button{font-size:20px;padding:10px;border-radius:10px;border:0;background:#e8c07a}p{color:#f88}</style></head>
+<body><form method="post" action="/pin"><div>Pneuma</div><input name="pin" inputmode="numeric" autocomplete="one-time-code" placeholder="PIN" autofocus>
+<button>Open</button><p>{msg}</p><small style="color:#888">The PIN is shown in the terminal on the computer running Pneuma.</small></form></body></html>"""
+
+
+def pin_token():
+    return hmac.new(read_env("PNEUMA_PIN").encode(), b"pneuma", hashlib.sha256).hexdigest()
+
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # no traffic is sent; just picks the Wi-Fi address
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def ensure_pin():
+    if read_env("PNEUMA_PIN"):
+        return read_env("PNEUMA_PIN")
+    pin = f"{secrets.randbelow(10**6):06d}"
+    with open(os.path.join(ROOT, ".env"), "a", encoding="utf-8") as f:
+        f.write(f"\n# Wi-Fi mode PIN (other devices type this once)\nPNEUMA_PIN={pin}\n")
+    return pin
+
+
+def ensure_certs(ip):
+    """A small private certificate authority (installed once on the iPad) and a certificate for this computer's IP."""
+    os.makedirs(CERTS, mode=0o700, exist_ok=True)
+    ca_key, ca_crt = os.path.join(CERTS, "ca.key"), os.path.join(CERTS, "ca.crt")
+    key, crt, ipfile = os.path.join(CERTS, "server.key"), os.path.join(CERTS, "server.crt"), os.path.join(CERTS, "server.ip")
+    run = lambda *a: subprocess.run(a, check=True, capture_output=True)
+    if not os.path.exists(ca_crt):
+        run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", ca_key, "-out", ca_crt, "-days", "3650",
+            "-subj", "/CN=Pneuma local CA", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    same_ip = os.path.exists(ipfile) and open(ipfile).read().strip() == ip
+    if not os.path.exists(crt) or not same_ip:  # new certificate when the computer gets a different Wi-Fi address
+        ext = os.path.join(CERTS, "server.ext")
+        with open(ext, "w") as f:
+            f.write(f"subjectAltName=IP:{ip},IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")
+        csr = os.path.join(CERTS, "server.csr")
+        run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", csr, "-subj", f"/CN={ip}")
+        run("openssl", "x509", "-req", "-in", csr, "-CA", ca_crt, "-CAkey", ca_key, "-CAcreateserial", "-out", crt,
+            "-days", "825", "-extfile", ext)  # Apple accepts at most 825 days
+        with open(ipfile, "w") as f:
+            f.write(ip)
+    for name in os.listdir(CERTS):
+        os.chmod(os.path.join(CERTS, name), 0o600)
+    return crt, key, ca_crt
+
+
+def setup_server(ip, ca_crt):
+    """Plain-HTTP page on port 8766 that only hands out the certificate (public) with install steps for the iPad."""
+    from http.server import BaseHTTPRequestHandler
+
+    class Setup(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path == "/pneuma.crt":
+                data = open(ca_crt, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-x509-ca-cert")
+                self.send_header("Content-Disposition", "attachment; filename=pneuma.crt")
+            else:
+                data = SETUP_PAGE.replace("{url}", f"https://{ip}:{PORT}").encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT + 1), Setup)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
+SETUP_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pneuma setup</title><style>body{font:18px/1.5 system-ui;background:#0e1116;color:#e6e8eb;max-width:640px;margin:auto;padding:20px}
+a.btn{display:inline-block;background:#e8c07a;color:#000;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:600}li{margin:.6em 0}</style></head>
+<body><h2>Set up this iPad (once)</h2><ol>
+<li><a class="btn" href="/pneuma.crt">Download the Pneuma certificate</a> and tap <b>Allow</b>.</li>
+<li>Open <b>Settings</b>, tap <b>Profile Downloaded</b> near the top, then <b>Install</b> (enter your passcode).</li>
+<li>Go to <b>Settings → General → About → Certificate Trust Settings</b> and switch on <b>Pneuma local CA</b>.</li>
+<li>Open <a href="{url}" style="color:#e8c07a">{url}</a> in Safari and type the PIN shown on the computer.</li></ol>
+<p style="color:#999">Why: the iPad only lets a web page use the microphone over a secure (https) connection. This certificate
+belongs only to your computer and is used for nothing else.</p></body></html>"""
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)  # show the address and PIN right away
+    print("OpenRouter key:", "found in .env" if read_key() else "MISSING — add it to .env for AI mode")
+    try:
+        if WIFI:
+            ip = lan_ip()
+            pin = ensure_pin()
+            crt, key, ca_crt = ensure_certs(ip)
+            # https on the Wi-Fi address (iPad), plain http on localhost for this computer as usual
+            httpd = ThreadingHTTPServer((ip, PORT), Handler)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(crt, key)
+            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
+            local = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+            threading.Thread(target=local.serve_forever, daemon=True).start()
+            setup_server(ip, ca_crt)
+            print(f"\nPneuma on Wi-Fi:       https://{ip}:{PORT}    PIN: {pin}")
+            print(f"First time on an iPad: open http://{ip}:{PORT + 1} and follow the steps.")
+            print(f"On this computer:      http://localhost:{PORT}   (Ctrl+C to stop)\n")
+        else:
+            httpd = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+            print(f"Pneuma running at http://localhost:{PORT}  (Ctrl+C to stop)")
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        sys.exit(0)

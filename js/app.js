@@ -1,0 +1,1158 @@
+import { BOOKS, loadData, versePayload, strongsPayload, refLabel, verseCount, chapterCount, strongsEntry, verseText, loadTags, verseWords, wordVersePayload, meaningsOf, findWord } from './bible.js';
+import { detectReferences, detectStrongs, NEXT_RE, normalize } from './detect.js';
+import { decide, ENGINES, onScreenWords } from './ai.js';
+import { buildSearchIndex, spokenTokens } from './search.js';
+import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor } from './versions.js';
+import { ProListener, DeepgramListener, AssemblyAIListener, LISTENERS } from './listener.js';
+import { searchAll, searchSongs, warmUp } from './lookup.js';
+import { icon, paintIcons } from './icons.js';
+import './layout.js'; // resizable / collapsible panels
+
+const $ = (id) => document.getElementById(id);
+paintIcons();
+const channel = new BroadcastChannel('pneuma-display');
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const state = {
+  live: null,        // payload currently on the projector
+  blank: false,
+  ctx: null,         // the passage being preached: last verse the pastor named or read (for "verse 18", "next verse")
+  recent: new Map(), // dedupe key → time
+  items: [],         // detected queue
+  shown: new Map(),  // verses put on screen this sermon → times (helps find the main text)
+  recentBooks: [],   // books shown in the last 20 minutes (to tell "John 1" from "1 John 1")
+};
+
+/* ---------------- session persistence (survive an accidental refresh mid-sermon) ---------------- */
+const SESSION_KEY = 'pneuma-session2';
+let sessionLoaded = false; // broadcast()/renderQueue() can fire during boot (the preview iframe's early "hello")
+function saveSession() {                  // before loadSession() runs — never let that early, still-empty state overwrite it
+  if (!sessionLoaded) return;
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify({
+      live: state.live, blank: state.blank, ctx: state.ctx, items: state.items, word: state.word || null,
+      shown: [...state.shown], recentBooks: state.recentBooks, recent: [...state.recent],
+      finals: ai.finals, auto: $('auto').checked, lang: $('lang').value,
+      transcript: transcript.innerHTML,
+    }));
+  } catch {} // storage full or blocked: the sermon keeps going either way
+}
+function loadSession() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(SESSION_KEY) || ''); } catch { saved = null; }
+  sessionLoaded = true; // from here on, broadcast()/renderQueue() may save again (harmless — same data or a real update)
+  if (!saved) return;
+  state.ctx = saved.ctx || null;
+  state.items = saved.items || [];
+  state.shown = new Map(saved.shown || []);
+  state.recentBooks = saved.recentBooks || [];
+  state.recent = new Map(saved.recent || []);
+  ai.finals = saved.finals || [];
+  if (typeof saved.auto === 'boolean') $('auto').checked = saved.auto;
+  if (saved.lang) $('lang').value = saved.lang;
+  if (saved.transcript) transcript.innerHTML = saved.transcript;
+  if (saved.live) {
+    if (saved.live.type === 'wordverse' && saved.word) state.word = saved.word; // show() leaves state.word alone for this type
+    show(saved.live, false); // re-renders through the chosen version; anchor=false leaves ctx (already restored) alone
+    state.blank = !!saved.blank;
+    broadcast();
+  }
+  renderQueue();
+}
+window.addEventListener('beforeunload', saveSession);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveSession(); });
+setInterval(saveSession, 3000); // belt and suspenders: a crash/power loss skips beforeunload
+
+/* ---------------- projector ---------------- */
+// a verse slide, or a verse with a Greek/Hebrew word highlighted in it
+const isVerseLike = (p) => p?.type === 'verse' || p?.type === 'wordverse';
+// anchor=false: an AI guess from a paraphrase. It goes on screen but doesn't change the passage being preached,
+// so a look-alike verse elsewhere (Revelation 3:20) can't pull "verse 3" / "chapter 5" away from the announced book.
+function show(payload, anchor = true) {
+  state.live = payload;
+  state.blank = false;
+  if (isVerseLike(payload) && (anchor || !state.ctx)) state.ctx = state.word && payload.type === 'wordverse' ? state.word.base : payload.ref;
+  if (payload?.type !== 'wordverse') state.word = null;
+  // a scripture or word study replaces the service slide or song: clear those highlights in the console
+  if (['verse', 'wordverse', 'strongs'].includes(payload?.type) && typeof markService === 'function') markService(null);
+  if (payload?.type === 'verse') {
+    state.shown.set(payload.label, (state.shown.get(payload.label) || 0) + 1);
+    state.recentBooks.push({ book: payload.ref.book, at: Date.now() });
+    state.recentBooks = state.recentBooks.filter((x) => Date.now() - x.at < 20 * 60000).slice(-40);
+  }
+  const seq = ++showSeq;
+  shownPayload = null;
+  if (payload?.type === 'verse' && version.key !== 'KJV') {
+    // wait for the other version's words (local: instant; YouVersion: ~0.3s), but never longer than 2.5s
+    const fallback = setTimeout(() => { if (seq === showSeq) broadcast(); }, 2500);
+    inVersion(payload, version.key).then((p) => {
+      clearTimeout(fallback);
+      if (seq !== showSeq) return;
+      shownPayload = p;
+      broadcast();
+      const left = verseCount(payload.ref.book, payload.ref.ch) - (payload.ref.v2 || payload.ref.v1);
+      prefetchNext(payload.ref, version.key, Math.min(4, left));
+    }).catch((err) => {
+      clearTimeout(fallback);
+      if (seq !== showSeq) return;
+      showError(`${VERSIONS.get(version.key)?.abbr || 'Version'} unavailable, showing KJV: ${String(err.message).slice(0, 160)}`);
+      broadcast();
+    });
+    renderQueue();
+    return;
+  }
+  broadcast();
+  renderQueue();
+}
+// What the projector shows: the live slide, re-worded in the chosen version (state.live itself stays KJV, which
+// detection, follow-along and the AI work from).
+const version = { key: 'KJV' };
+let showSeq = 0, shownPayload = null;
+function broadcast() {
+  const payload = { ...(state.blank ? { blank: true } : (shownPayload || state.live || { blank: true })), theme: service.theme, font: service.font };
+  channel.postMessage({ kind: 'show', payload });
+  // also through the server, so a projector screen on another device (TV, laptop, iPad output) gets it too
+  fetch('/api/display', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload }) }).catch(() => {});
+  updateWordViewBtn();
+  $('blankBtn').classList.toggle('active', state.blank);
+  saveSession(); // don't wait for the autosave interval/beforeunload: an automated/CDP-driven reload can skip those
+}
+channel.onmessage = (e) => { if (e.data?.kind === 'hello') broadcast(); };
+
+function step(dir) {
+  if (state.live?.type === 'song' && !state.blank) return stepSong(dir);
+  const r = isVerseLike(state.live) ? (state.word?.base || state.live.ref) : state.ctx;
+  if (!r) return;
+  let { book, ch } = r;
+  let v = (dir > 0 ? (r.v2 || r.v1) : r.v1) + dir;
+  if (v < 1) { if (ch > 1) { ch--; v = verseCount(book, ch); } else return; }
+  if (v > verseCount(book, ch)) { if (ch < chapterCount(book)) { ch++; v = 1; } else return; }
+  show(versePayload({ book, ch, v1: v, v2: null }));
+}
+
+/* ---------------- detection pipeline ---------------- */
+// a single verse (or smaller range) that's already part of the passage on screen
+function insideLive(ref) {
+  const l = isVerseLike(state.live) && !state.blank ? (state.word?.base || state.live.ref) : null;
+  if (!l || l.book !== ref.book || l.ch !== ref.ch) return false;
+  if (!ref.v1) return true; // "Isaiah 64" again while we're already in Isaiah 64
+  if (state.live.whole) return false; // the chapter's opening verses were shown automatically: "verse 4" should focus on 4
+  const base = state.live.type === 'wordverse' && state.word ? state.word.base : l;
+  // "John 3 verse 3" again while John 3:3 is up (maybe with a word highlighted): leave it
+  if (ref.v1 >= base.v1 && (ref.v2 || ref.v1) <= (base.v2 || base.v1)) return true;
+  if (!l.v2) return false;
+  return ref.v1 >= l.v1 && (ref.v2 || ref.v1) <= l.v2;
+}
+/* ---------------- word studies inside the verse ---------------- */
+// One button flips the word on screen between the full card and the verse view.
+let lastWordBase = null; // the verse a card was shown over, so we can go back into it
+let lastWordView = null; // { id, swap, focus } of the verse view we left, to restore it
+function updateWordViewBtn() {
+  const b = $('wordViewBtn');
+  if (!b) return;
+  const t = state.live?.type;
+  const canVerse = t === 'strongs' && lastWordBase && verseHas(lastWordBase, state.live.id);
+  b.hidden = !(t === 'wordverse' || canVerse);
+  b.textContent = t === 'wordverse' ? 'Show word as full card' : 'Show word in the verse';
+}
+function toggleWordView() {
+  if (state.live?.type === 'wordverse' && state.word) {
+    lastWordBase = state.word.base;
+    lastWordView = { id: state.word.id, swap: state.word.swap, focus: state.word.focus };
+    wordMode.inVerse = false; // keep using cards until switched back
+    show(strongsPayload(state.word.id));
+  } else if (state.live?.type === 'strongs' && lastWordBase && verseHas(lastWordBase, state.live.id)) {
+    wordMode.inVerse = true;
+    const keep = lastWordView?.id === state.live.id ? lastWordView : {};
+    showWord(lastWordBase, state.live.id, { swap: keep.swap || '', focus: keep.focus });
+  }
+}
+const wordMode = { inVerse: true }; // operator toggle: show word studies in the verse (default) or as the full card
+function verseHas(ref, id) {
+  for (let v = ref.v1; v <= (ref.v2 || ref.v1); v++) if (findWord(ref.book, ref.ch, v, id).length) return true;
+  return false;
+}
+// Several "and"s in the verse: highlight the one whose neighbours he just said ("Jesus answered AND said"), else all.
+function pickFocus(ref, id, said) {
+  const spoken = new Set((said.toLowerCase().match(/[a-z']+/g) || []).map((w) => w.replace(/'/g, '')));
+  let best = null, bestScore = 0, tie = false, total = 0;
+  for (let v = ref.v1; v <= (ref.v2 || ref.v1); v++) {
+    const words = verseWords(ref.book, ref.ch, v);
+    findWord(ref.book, ref.ch, v, id).forEach((g, gi) => {
+      total++;
+      let sc = 0;
+      for (const k of [g[0] - 2, g[0] - 1, g[g.length - 1] + 1, g[g.length - 1] + 2]) {
+        if (words[k] && spoken.has(words[k].w.toLowerCase().replace(/['’]/g, ''))) sc += k === g[0] - 1 || k === g[g.length - 1] + 1 ? 2 : 1;
+      }
+      if (sc > bestScore) { best = [v, gi]; bestScore = sc; tie = false; } else if (sc === bestScore && sc > 0) tie = true;
+    });
+  }
+  return total > 1 && bestScore >= 2 && !tie ? best : null;
+}
+function showWord(base, id, { swap = '', said = '', focus } = {}) {
+  const f = focus !== undefined ? focus : pickFocus(base, id, said);
+  const p = wordVersePayload(base, id, { focus: f, swap });
+  if (!p) return show(strongsPayload(id));
+  state.word = { base, id, focus: f, swap };
+  show(p);
+}
+// "here kai means even", "better translated also", "it should read 'even'": swap the word on screen
+const SWAP_RE = /\b(?:means?|meaning|translated(?: as)?|rendered(?: as)?|reads?(?: as)?|should (?:be|read)|could be|better (?:translated |rendered )?(?:as )?|rather|which is|implies|carries the idea of)\s+(?:as\s+)?["“']?((?:to |a |an |the )?[a-z]+)/gi;
+function trySwap(text) {
+  if (state.live?.type !== 'wordverse' || !state.word || state.blank) return false;
+  const known = meaningsOf(state.word.id);
+  const orig = state.live.verses.flatMap((v) => v.parts.filter((x) => x.hl).map((x) => x.t.toLowerCase()));
+  let pick = '';
+  for (const m of text.matchAll(SWAP_RE)) {
+    const w = m[1].toLowerCase().replace(/^(to|a|an|the) /, '');
+    if (w.length < 2 || orig.includes(w) || ['that', 'this', 'it', 'what', 'not', 'in', 'of', 'so'].includes(w) && !known.match(new RegExp(`\\b${w}\\b`))) continue;
+    const stemmed = [w, w.replace(/(ing|ed|s)$/, ''), w.replace(/(ing|ed)$/, 'e')].find((x) => x.length >= 2 && new RegExp(`\\b${x}\\b`).test(known));
+    if (stemmed) pick = stemmed === w ? m[1].replace(/^(a|an|the) /i, '') : stemmed; // last one he said wins
+  }
+  if (!pick || pick === state.word.swap) return false;
+  showWord(state.word.base, state.word.id, { swap: pick, focus: state.word.focus });
+  return true;
+}
+function setSwap(word) {
+  if (state.live?.type !== 'wordverse' || !state.word || !word || word === state.word.swap) return false;
+  showWord(state.word.base, state.word.id, { swap: word, focus: state.word.focus });
+  return true;
+}
+
+// "John 1 from verse 1 to 9" while preaching 1 John: the "1"/"first" is easily lost by the listener (and the AI),
+// so a bare John 1–5 means 1 John when the sermon has been in 1 John (passage on screen or recent verses).
+const JOHN = 42, FIRST_JOHN = 61;
+function inFirstJohn() {
+  let one = 0, gospel = 0;
+  for (const x of state.recentBooks) { if (x.book === FIRST_JOHN) one++; else if (x.book === JOHN) gospel++; }
+  if (state.ctx?.book === FIRST_JOHN) one += 2;
+  return one >= 1 && one > gospel; // one 1 John verse in the last 20 minutes and none from the Gospel is enough
+}
+function fixJohn(ref, heard = '') {
+  if (!ref || ref.book !== JOHN || ref.ch > 5 || /\b(gospel|1|2|3|first|second|third)\s+john|john'?s gospel/i.test(heard)) return ref;
+  if (!inFirstJohn()) return ref;
+  const max = verseCount(FIRST_JOHN, ref.ch);
+  if (!max || (ref.v1 && ref.v1 > max)) return ref;
+  return { ...ref, book: FIRST_JOHN, v2: ref.v2 && ref.v2 <= max ? ref.v2 : null };
+}
+
+function itemKey(it) {
+  if (it.kind === 'verse') return refLabel(it.ref);
+  const base = liveVerse(); // the same word in a new verse is a new word study
+  return base && verseHas(base, it.id) ? `${it.id} in ${refLabel(base)}` : it.id;
+}
+
+// Mid-sentence detection. Chrome streams "interim" words while the pastor talks.
+// A reference counts as settled once another word has come after it, so "John 3:1…" never
+// fires before "…6" arrives. If the pastor pauses right after a reference, we fire after ~0.7s.
+let interimTimer = null;
+let tail = ''; // last few words of the previous piece: a reference is often split across two ("Song of" | "Solomon chapter five")
+function handleInterim(text) {
+  clearTimeout(interimTimer);
+  const words = text.trim().split(/\s+/);
+  if (words.length > 1) handleText(`${tail} ${words.slice(0, -1).join(' ')}`, { interim: true, fresh: words.slice(0, -1).join(' ') });
+  interimTimer = setTimeout(() => handleText(`${tail} ${text}`, { interim: true, fresh: text }), 700);
+  followAlong(text);
+}
+
+// Follow along: the pastor keeps reading (or retelling) the verses after the one on screen.
+// Reading is caught here, locally and instantly; retelling in his own words is left to the AI ("Next verses").
+function followAlong(text) {
+  const r = isVerseLike(state.live) && !state.blank ? (state.word?.base || state.live.ref) : null;
+  if (!r || !$('auto').checked) return;
+  const said = spokenTokens(`${ai.finals.slice(-1).join(' ')} ${text}`.split(/\s+/).slice(-40).join(' '));
+  const end = r.v2 || r.v1;
+  let best = null;
+  for (let v = end + 1; v <= Math.min(end + 3, verseCount(r.book, r.ch)); v++) {
+    const words = spokenTokens(verseText(r.book, r.ch, v));
+    let hits = 0;
+    for (const w of words) if (said.has(w)) hits++;
+    if ((hits >= 3 && hits / words.size >= 0.5) || (words.size <= 3 && hits >= 2 && hits === words.size)) best = v;
+  }
+  if (best) ingest([{ kind: 'verse', ref: { book: r.book, ch: r.ch, v1: best, v2: null }, confidence: 'high', heard: 'reading on' }]);
+}
+
+function handleText(text, { interim = false, fresh = text } = {}) {
+  if (!interim) { askedVersion(fresh); trySwap(text); } // includes the end of the previous piece: "…here it means" | "even"
+  let items = [];
+  for (const r of detectReferences(text, state.ctx)) {
+    // "next verse" left over from the previous piece must not move the screen again
+    if (r.heard === 'next verse' && !NEXT_RE.test(normalize(fresh))) continue;
+    items.push({ kind: 'verse', ...r, ref: fixJohn(r.ref, r.heard) });
+  }
+  let words = detectStrongs(text, state.ctx);
+  // If we clearly heard the word itself, drop weaker guesses; never flood the queue
+  if (words.some((s) => s.score >= 8)) words = words.filter((s) => s.score >= 6);
+  for (const s of words.slice(0, 3)) {
+    // only a famous word said outright or an explicit Strong's number goes straight on screen; sound-alikes wait for the AI/operator
+    items.push({ kind: 'strongs', id: s.id, why: s.why, score: s.score, confidence: s.score >= 9 ? 'high' : s.score >= 6 ? 'medium' : 'low' });
+  }
+  const live = liveVerse();
+  // a word he named that also stands in the verse on screen (Israel in Genesis 32:28): sure enough to show
+  if (live) {
+    const inVerse = new Set();
+    for (let v = live.v1; v <= (live.v2 || live.v1); v++) verseWords(live.book, live.ch, v).forEach((x) => x.id && inVerse.add(x.id));
+    for (const it of items) if (it.kind === 'strongs' && it.score >= 6 && inVerse.has(it.id)) it.confidence = 'high';
+  }
+  // "the Greek word for draw" while John 12:32 is up: the verse's own tag says which word (G1670).
+  // Wins over weak dictionary guesses, but not over a word he clearly named ("Israel" → H3478).
+  // Only the new words count: a "Greek" left over from the previous sentence doesn't.
+  if (live && /\b(greek|hebrew|aramaic|original)\b/i.test(fresh) && !words.some((s) => s.score >= 8)) {
+    const [best, ...rest] = onScreenWords(live, fresh);
+    if (best) {
+      items = items.filter((x) => x.kind !== 'strongs');
+      items.push({ kind: 'strongs', id: best, why: 'word in the verse on screen', confidence: 'high' });
+      for (const id of rest.slice(0, 1)) items.push({ kind: 'strongs', id, why: 'word in the verse on screen', confidence: 'low' });
+    }
+  }
+  // Partial speech can still change, so only act on it when we're sure; the final text catches the rest
+  if (interim) items = items.filter((it) => it.confidence === 'high');
+  ingest(items);
+  return items;
+}
+
+// Adds detections to the queue (skipping repeats) and auto-projects the first confident one.
+function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
+  const now = Date.now();
+  let autoDone = false;
+  const fresh = [];
+  // a Greek/Hebrew word named clearly: leave out the weaker look-alikes heard in the same breath
+  if (items.some((it) => it.kind === 'strongs' && it.confidence === 'high')) {
+    items = items.filter((it) => it.kind !== 'strongs' || it.confidence === 'high');
+  }
+  for (const it of items) {
+    const key = itemKey(it);
+    const prev = state.recent.get(key);
+    if (prev && now - prev.at < 30000) {
+      // heard it in the last 30s: skip, unless a confident answer upgrades an earlier guess
+      if (!(it.confidence === 'high' && prev.confidence !== 'high')) continue;
+      state.items = state.items.filter((x) => x.key !== key);
+    }
+    state.recent.set(key, { at: now, confidence: it.confidence });
+    it.key = key;
+    it.at = new Date();
+    fresh.push(it);
+    // Auto-project the first confident hit (verses win over word studies said in the same breath)
+    const confident = it.confidence === 'high' || (it.kind === 'verse' && it.confidence === 'medium');
+    const holding = ['song', 'offering', 'logo'].includes(state.live?.type) && !state.blank; // operator's slide stays up
+    if ($('auto').checked && allowAuto && !autoDone && confident && !holding) {
+      autoDone = true;
+      if (it.kind === 'verse' && insideLive(it.ref)) continue; // "42 to 45" is up and he says "42" again: keep the range
+      project(it);
+      onProject();
+      autoDone = true;
+    }
+  }
+  const freshKeys = new Set(fresh.map((x) => x.key));
+  // newest utterance on top, best match first; a word or verse heard again moves up instead of appearing twice
+  state.items = [...fresh, ...state.items.filter((x) => !freshKeys.has(x.key))].slice(0, 60);
+  renderQueue();
+  return fresh;
+}
+
+/* ---------------- AI step (quotes, paraphrases, word studies) ---------------- */
+const ai = { inFlight: 0, queue: [], seq: 0, lastProjectedSeq: 0, finals: [], interimCount: 0, hasKey: false };
+const AI_MAX_PARALLEL = 3;
+const AUTO_AT = 0.6;  // AI at least this sure → straight on screen
+const LIST_AT = 0.4;
+const HOME_AT = 0.45; // …or this sure, when the verse is in the chapter being preached or the main text  // at least this sure → waits in the Detected list
+const JEV_CROSS_BOOK_AT = 0.7; // Jev naming a different book is only trusted straight to screen above this
+
+// latest = what was just said (search runs on this); context = the sentences before it
+// The listener sends short pieces (fast), but a quote is often split across two of them, so the AI always reads
+// the last two pieces together ("in Isaiah 61 it says the spirit of the Lord is upon" + "me… to preach the gospel").
+function aiWindow(interimText = '') {
+  const pieces = interimText.trim() ? [...ai.finals, interimText.trim()] : [...ai.finals];
+  const recent = pieces.slice(-2).join(' ').split(/\s+/);
+  const earlier = pieces.slice(0, -2).join(' ').split(/\s+/);
+  let latest = recent;
+  if (latest.length < 12) latest = [...earlier.slice(-(12 - latest.length)), ...latest]; // still too short alone
+  const used = latest.length - recent.length;
+  return {
+    latest: latest.join(' ').trim(),
+    context: earlier.slice(0, earlier.length - Math.max(0, used)).slice(-40).join(' ').trim(),
+    passage: state.ctx ? refLabel({ book: state.ctx.book, ch: state.ctx.ch, v1: state.ctx.v1 }) : '',
+    next: nextVerses(),
+    liveRef: liveVerse(),
+    liveWords: liveWordList(),
+  };
+}
+function liveVerse() { return isVerseLike(state.live) && !state.blank ? (state.word?.base || state.live.ref) : null; }
+// "draw=G1670 helkuo, all=G3956 pas, …" so the AI knows which original word is behind each English word on screen
+function liveWordList() {
+  const r = liveVerse();
+  if (!r) return '';
+  const seen = new Set(), out = [];
+  for (let v = r.v1; v <= Math.min(r.v2 || r.v1, r.v1 + 2); v++) {
+    for (const x of verseWords(r.book, r.ch, v)) {
+      const e = x.id && strongsEntry(x.id);
+      if (e && !seen.has(x.id)) { seen.add(x.id); out.push(`${x.w}=${x.id} ${e.x}`); }
+    }
+  }
+  return out.join(', ');
+}
+function nextVerses() {
+  const r = isVerseLike(state.live) && !state.blank ? (state.word?.base || state.live.ref) : null;
+  if (!r) return '';
+  const out = [];
+  for (let v = (r.v2 || r.v1) + 1; v <= Math.min((r.v2 || r.v1) + 2, verseCount(r.book, r.ch)); v++) {
+    out.push(`${refLabel({ book: r.book, ch: r.ch, v1: v })} "${verseText(r.book, r.ch, v)}"`);
+  }
+  return out.join(' | ');
+}
+function liveLabel() {
+  if (!state.live || state.blank) return '';
+  if (['song', 'service', 'offering', 'logo'].includes(state.live.type)) return '';
+  if (state.live.type === 'strongs') return `Strong's ${state.live.id}`;
+  if (state.live.type === 'wordverse') return `${state.live.label}, with the word ${state.live.id} (${state.live.x}) highlighted${state.live.swap ? `, shown as "${state.live.swap}"` : ''}`;
+  return `${state.live.label} — "${state.live.verses.map((v) => v.t).join(' ').slice(0, 300)}"`;
+}
+function setAIStatus(text, isError = false) {
+  $('aiStatus').textContent = text;
+  $('aiStatus').classList.toggle('err', isError);
+}
+// Every finished sentence gets checked (never dropped); mid-sentence checks are extras, skipped when busy.
+function scheduleAI(win, { final = false } = {}) {
+  if ($('engine').value === 'off' || !ai.hasKey) return;
+  const job = { win, seq: ++ai.seq };
+  if (ai.inFlight < AI_MAX_PARALLEL) runAI(job);
+  else if (final) ai.queue.push(job);
+}
+async function runAI({ win, seq }) {
+  ai.inFlight++;
+  const engineKey = $('engine').value;
+  // "Jev + Gemini": both look at the same words at once; the first confident answer goes on screen
+  const engines = engineKey === 'both' ? ['jev', 'gemini'] : [engineKey];
+  const onScreen = liveLabel(), ctx = state.ctx;
+  try {
+    await Promise.all(engines.map(async (k) => {
+      try { handleAIResult(await decide(k, win, onScreen, ctx, { fallback: engines.length === 1 }), seq, k); }
+      catch (err) { setAIStatus(`AI error (${k}): ${err.message.slice(0, 110)}`, true); }
+    }));
+  } finally {
+    ai.inFlight--;
+    if (ai.queue.length) runAI(ai.queue.shift());
+  }
+}
+
+function handleAIResult(r, seq, engineKey) {
+    if (r && !r.skipped) {
+      const tag = (c) => (c >= AUTO_AT ? 'high' : c >= LIST_AT ? 'low' : null);
+      const items = [];
+      // books the preacher actually named (in the AI's cleaned-up reading of his words)
+      const named = new Set(detectReferences(r.meant || '').map((x) => x.ref.book));
+      // several verses in one stretch of speech: newest first, so the last one mentioned is what goes on screen
+      for (const v of [...(r.verses || (r.verse ? [r.verse] : []))].reverse()) {
+        v.ref = fixJohn(v.ref, r.meant || '');
+        // a verse in the passage being preached is likely: 45% is enough to show it
+        const home = (x) => x && x.book === v.ref.book && x.ch === v.ref.ch;
+        const inPassage = home(state.ctx);
+        let c = inPassage && v.confidence >= HOME_AT ? 'high' : tag(v.confidence);
+        if (!c) continue;
+        // Jev only matches words; it can't tell he announced another book, so a borderline cross-book pick waits
+        // in the list — but once it's this sure (quoting-ness × choice already folds both in), trust it like any other.
+        if (engineKey === 'jev' && state.ctx && v.ref.book !== state.ctx.book && v.confidence < JEV_CROSS_BOOK_AT) c = 'low';
+        items.push({ kind: 'verse', ref: v.ref, confidence: c, anchor: named.has(v.ref.book), heard: `AI ${Math.round(v.confidence * 100)}%` });
+      }
+      // "here kai means even": the AI heard which meaning he gave the word on screen
+      if (r.swap && state.live?.type === 'wordverse' && (!r.word || r.word.id === state.word?.id)) {
+        if (new RegExp(`\\b${r.swap.toLowerCase().replace(/^to /, '').replace(/[^a-z ]/g, '')}`).test(meaningsOf(state.word.id))) setSwap(r.swap);
+      }
+      if (r.word && tag(r.word.confidence)) {
+        items.push({ kind: 'strongs', id: r.word.id, confidence: tag(r.word.confidence), why: `AI ${Math.round(r.word.confidence * 100)}%` });
+      }
+      // a late answer about older speech must not replace something newer on screen — but Jev and Gemini
+      // share the same seq (they're answering the same utterance), so a tie must still be allowed to project,
+      // or whichever of the two happens to resolve first permanently locks out the other's answer.
+      const fresh = ingest(items, { allowAuto: seq >= ai.lastProjectedSeq, onProject: () => { ai.lastProjectedSeq = seq; } });
+      if (fresh.length) addAILine(r.meant, fresh);
+      setAIStatus(`${r.engine} · ${(r.ms / 1000).toFixed(1)}s${fresh.length ? ' · found ' + fresh.map(itemKey).join(', ') : ''}`);
+      if (r.fallbackReason && !ai.warnedFallback) {
+        ai.warnedFallback = true;
+        showError(`Jev unavailable, using ${r.engine} instead. ${r.fallbackReason.slice(0, 220)}`);
+      }
+    }
+}
+
+// A finished sentence: rules first (instant), then the AI on the last ~30 words
+function onFinal(text) {
+  followAlong(text);
+  addFinal(text, handleText(`${tail} ${text}`, { fresh: text }));
+  tail = text.trim().split(/\s+/).slice(-4).join(' ');
+  ai.finals.push(text);
+  ai.finals = ai.finals.slice(-12);
+  ai.interimCount = 0;
+  scheduleAI(aiWindow(), { final: true });
+}
+// Mid-sentence: ask the AI again every ~6 new words so quotes go up before the sentence ends
+function onInterimForAI(text) {
+  const n = text.trim().split(/\s+/).length;
+  if (n - ai.interimCount >= 6) { ai.interimCount = n; scheduleAI(aiWindow(text)); }
+}
+
+function project(it) {
+  if (it.kind === 'strongs' && wordMode.inVerse && !it.asCard) {
+    const base = liveVerse();
+    if (base && verseHas(base, it.id)) return showWord(base, it.id, { said: it.said || ai.finals.slice(-2).join(' ') });
+  }
+  if (it.kind === 'strongs') lastWordBase = liveVerse() || lastWordBase;
+  show(it.kind === 'verse' ? versePayload(it.ref) : strongsPayload(it.id), it.anchor !== false);
+}
+
+function cardHTML(it, i) {
+  const liveKey = state.live && (state.live.type === 'verse' ? refLabel(state.live.ref) : state.live.id);
+  const live = !state.blank && liveKey && (it.kind === 'verse' ? refLabel(versePayload(it.ref).ref) === liveKey : it.id === liveKey);
+  const badge = it.confidence ? `<span class="badge ${it.confidence}">${it.confidence}</span>` : '';
+  const liveTag = live ? '<span class="live-tag">LIVE</span>' : '';
+  if (it.kind === 'verse') {
+    const p = versePayload(it.ref);
+    const meta = it.heard ? `heard “${it.heard}”` : '';
+    return `<div class="card k-verse ${live ? 'live' : ''}" data-i="${i}">
+      <div class="top"><span class="chip">${icon('book', 13)}</span>
+        <span class="title">${esc(p.label)}${badge}${liveTag}</span><span class="meta">${esc(meta)}</span></div>
+      <div class="body">${esc(p.verses.map((v) => v.t).join(' '))}</div></div>`;
+  }
+  // Greek/Hebrew: the word, how it sounds and what it means in a few words; not the whole dictionary entry
+  const e = strongsEntry(it.id), g = strongsPayload(it.id).g || e.d.split(/[;,]/)[0];
+  const he = it.id[0] === 'H';
+  return `<div class="card k-strongs word-card ${live ? 'live' : ''}" data-i="${i}">
+    <div class="top"><span class="chip">${icon('translate', 13)}</span>
+      <span class="title">${he ? 'Hebrew' : 'Greek'} · ${esc(it.id)}${badge}${liveTag}</span><span class="meta">${esc(it.why || '')}</span></div>
+    <div class="wrow"><span class="lemma ${he ? 'he' : 'gr'}" dir="${he ? 'rtl' : 'ltr'}">${esc(e.l)}</span>
+      <span class="wtxt"><i>${esc(e.x)}</i><b>${esc(g)}</b></span></div></div>`;
+}
+
+function renderQueue() {
+  const q = $('queue');
+  if (state.items.length) q.innerHTML = state.items.map(cardHTML).join('');
+  renderSearch();
+  saveSession();
+}
+$('queue').addEventListener('click', (e) => {
+  const c = e.target.closest('.card');
+  if (c) project({ ...state.items[+c.dataset.i], anchor: true }); // the operator chose it: that is the passage now
+});
+
+/* ---------------- transcript ---------------- */
+const transcript = $('transcript');
+let interimEl = null;
+function addFinal(text, items) {
+  transcript.querySelector('.muted')?.remove();
+  let html = esc(text);
+  if (items.length) html += ` <mark>→ ${items.map((it) => esc(it.kind === 'verse' ? refLabel(it.ref) : it.id)).join(', ')}</mark>`;
+  const p = document.createElement('p');
+  p.innerHTML = html;
+  transcript.insertBefore(p, interimEl?.parentNode === transcript ? interimEl : null);
+  while (transcript.children.length > 200) transcript.firstChild.remove();
+  transcript.scrollTop = transcript.scrollHeight;
+}
+// Shows what the AI understood (mishearings fixed) and what it found, right in the transcript
+function addAILine(meant, items) {
+  const p = document.createElement('p');
+  p.className = 'ai-line';
+  const found = items.map((it) => `${esc(it.kind === 'verse' ? refLabel(it.ref) : it.id)} <span class="badge ${it.confidence}">${esc(it.heard || it.why || '')}</span>`).join(', ');
+  p.innerHTML = `<span class="ai-tag">AI</span> ${meant ? `heard as “${esc(meant)}” ` : ''}<mark>→ ${found}</mark>`;
+  transcript.insertBefore(p, interimEl?.parentNode === transcript ? interimEl : null);
+  transcript.scrollTop = transcript.scrollHeight;
+}
+function setInterim(text) {
+  if (!interimEl) { interimEl = document.createElement('p'); interimEl.className = 'interim'; transcript.appendChild(interimEl); }
+  interimEl.textContent = text;
+  transcript.scrollTop = transcript.scrollHeight;
+}
+
+/* ---------------- speech recognition (free, built into Chrome/Edge) ---------------- */
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// On iPad/iPhone the built-in recognizer and the listener can't share the mic, so it's only used in Chrome-only mode there
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, restarts = [], gotSpeech = false;
+
+// Chromium, Brave, Opera etc. expose the API but have no Google speech service behind it.
+async function browserProblem() {
+  if (IOS) return null; // iPad: the Whisper/Deepgram listener works in Safari
+  if (!SR) return 'This browser has no speech recognition. Open the app in Google Chrome or Microsoft Edge.';
+  if (navigator.brave && await navigator.brave.isBrave().catch(() => false)) return 'Brave can’t do speech recognition. Open the app in Google Chrome or Microsoft Edge.';
+  const brands = (navigator.userAgentData?.brands || []).map((b) => b.brand).join(' ');
+  if (navigator.userAgentData && !/Google Chrome|Microsoft Edge/.test(brands)) {
+    return `This browser (${brands.replace(/Not.?A.?Brand\S*|\s+/g, ' ').trim() || 'unknown'}) probably can’t do speech recognition. Open the app in Google Chrome or Microsoft Edge.`;
+  }
+  return null;
+}
+
+const SR_ERRORS = {
+  'network': 'Speech service unreachable. Either there’s no internet, or this browser isn’t Google Chrome/Edge (Chromium and Brave don’t include it).',
+  'not-allowed': 'Microphone permission denied. Click the mic/lock icon in the address bar and allow the microphone.',
+  'service-not-allowed': 'This browser won’t allow speech recognition. Use Google Chrome or Microsoft Edge.',
+  'audio-capture': 'No microphone found. Check it’s plugged in and selected in your system sound settings.',
+  'language-not-supported': 'That accent/language isn’t supported. Pick English (US) or English (UK).',
+};
+
+// "give it to me in NLT": switch the projector's version (before projecting a verse said in the same breath)
+let lastAsk = { abbr: '', at: 0 };
+function askedVersion(text) {
+  const abbr = spokenVersion(text);
+  if (!abbr || (abbr === lastAsk.abbr && Date.now() - lastAsk.at < 15000)) return;
+  lastAsk = { abbr, at: Date.now() };
+  const key = versionKeyFor(abbr);
+  if (!key) {
+    const why = ['ESV', 'NKJV', 'MSG'].includes(abbr) ? " (YouVersion's developer platform doesn't offer it)"
+      : ['CSB', 'TPT', 'GNT', 'NCV'].includes(abbr) ? ' (not enabled for your YouVersion app yet)' : '';
+    notice(`Pastor asked for ${abbr}, but it isn't available here${why}. Still showing ${VERSIONS.get(version.key)?.abbr}.`);
+    return;
+  }
+  if (key === version.key) return;
+  setVersion(key);
+  notice(`Switched to ${VERSIONS.get(key).abbr} because the pastor asked for it.`);
+}
+function setVersion(key) {
+  version.key = key;
+  $('version').value = key;
+  try { localStorage.setItem('pneuma-version', key); } catch {}
+  preload(key);
+  if (state.live && !state.blank) show(state.live, false); // re-show what's up in the new version
+}
+let noticeTimer = null;
+function notice(msg) {
+  showError(msg);
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { if ($('alert').textContent === msg) showError(''); }, 8000);
+}
+
+function showError(msg) {
+  $('alert').textContent = msg;
+  $('alert').hidden = !msg;
+}
+
+// Two ears: the pro listener (Whisper via OpenRouter, or a live listener) writes the transcript and feeds the AI;
+// Chrome's free recognizer runs alongside only to catch spoken references ("John 3:16") instantly.
+let pro = null;
+const liveKind = () => LISTENERS[$('listener').value]?.kind;
+const dgMode = () => liveKind() === 'deepgram' && ai.hasDeepgram;
+const asMode = () => liveKind() === 'assemblyai' && ai.hasAssembly;
+const liveMode = () => dgMode() || asMode();
+const proMode = () => liveMode() || ($('listener').value !== 'chrome' && !liveKind() && ai.hasKey);
+
+async function startListening() {
+  showError('');
+  gotSpeech = false;
+  restarts = [];
+  let stream;
+  try {
+    // no echo cancellation / noise suppression: they mangle a voice over music; the speech model copes better
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+  } catch (err) {
+    showError(err.name === 'NotAllowedError' ? SR_ERRORS['not-allowed'] : `Couldn’t open the microphone: ${err.message}`);
+    return;
+  }
+  listening = true;
+  startMeter(stream);
+  if ($('listener').value === 'deepgram' && !ai.hasDeepgram) {
+    showError('Deepgram has no key yet: add DEEPGRAM_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.');
+  }
+  if ($('listener').value === 'assembly' && !ai.hasAssembly) {
+    showError('AssemblyAI has no key yet: add ASSEMBLYAI_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.');
+  }
+  if (dgMode()) {
+    // Deepgram live: words arrive as they're spoken, so no Chrome helper is needed
+    pro = new DeepgramListener({
+      onInterim: (t) => { setInterim(t); handleInterim(t); onInterimForAI(t); },
+      onFinal: (t) => { clearTimeout(interimTimer); setInterim(''); onFinal(t); },
+      onStatus: () => setStatus('Listening · Deepgram live', true),
+      onError: (msg) => setStatus(`Listening · Deepgram: ${msg.slice(0, 80)}`, true),
+    });
+    try { await pro.start(stream); } catch (err) { showError(`Couldn’t start Deepgram: ${err.message}`); stopListening(); return; }
+  } else if (asMode()) {
+    // AssemblyAI live: words arrive as they're spoken, so no Chrome helper is needed
+    pro = new AssemblyAIListener({
+      onInterim: (t) => { setInterim(t); handleInterim(t); onInterimForAI(t); },
+      onFinal: (t) => { clearTimeout(interimTimer); setInterim(''); onFinal(t); },
+      onStatus: () => setStatus('Listening · AssemblyAI live', true),
+      onError: (msg) => setStatus(`Listening · AssemblyAI: ${msg.slice(0, 80)}`, true),
+    });
+    try { await pro.start(stream); } catch (err) { showError(`Couldn’t start AssemblyAI: ${err.message}`); stopListening(); return; }
+  } else if (proMode()) {
+    const L = LISTENERS[$('listener').value];
+    pro = new ProListener({
+      model: L.model,
+      provider: L.provider,
+      onText: (t) => { if (!gotSpeech) { gotSpeech = true; } onFinal(t); },
+      onStatus: (lat) => setStatus(`Listening · ${L.label.replace('Listener: ', '').replace(/ \(.*/, '')} · ${lat}`, true),
+      onError: (msg) => setStatus(`Listening · speech service hiccup: ${msg.slice(0, 80)}`, true),
+    });
+    try { await pro.start(stream); } catch (err) { showError(`Couldn’t start the listener: ${err.message}`); stopListening(); return; }
+  }
+  if (liveMode() || (IOS && proMode())) { /* Deepgram/AssemblyAI live, or iPad: the listener alone */ } else if (SR) startChrome(); else if (!proMode()) { showError(SR_ERRORS['service-not-allowed']); stopListening(); return; }
+  setMic(true);
+  setStatus('Listening', true);
+}
+
+function startChrome() {
+  const assist = proMode(); // in pro mode Chrome is only a fast helper: never stops listening, never writes the transcript
+  rec = new SR();
+  rec.lang = $('lang').value;
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.onresult = (e) => {
+    if (!gotSpeech && !assist) { gotSpeech = true; setStatus('Listening — hearing you', true); }
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) {
+        clearTimeout(interimTimer);
+        const t = r[0].transcript.trim();
+        if (t) assist ? handleText(t) : onFinal(t); // assist: rules only (free, instant)
+      } else interim += r[0].transcript;
+    }
+    setInterim(interim);
+    if (interim.trim()) { handleInterim(interim); if (!assist) onInterimForAI(interim); }
+  };
+  rec.onerror = (e) => {
+    if (e.error === 'no-speech' || e.error === 'aborted') return; // harmless; onend restarts
+    if (assist || (e.error === 'network' && gotSpeech)) return; // helper problems never stop the pro listener
+    stopListening();
+    showError(SR_ERRORS[e.error] || `Speech recognition error: ${e.error}`);
+    setStatus('Stopped — see the message above');
+  };
+  rec.onend = () => {
+    if (!listening) return;
+    // Chrome ends its session after silence and constantly with music: restart, slowing down if it keeps happening
+    const now = Date.now();
+    restarts = restarts.filter((t) => now - t < 10000);
+    restarts.push(now);
+    const delay = restarts.length > 5 ? 1500 : 250;
+    if (restarts.length > 5 && !assist) setStatus('Listening — Chrome is struggling with the audio, retrying', true);
+    setTimeout(() => { if (listening) { try { rec.start(); } catch {} } }, delay);
+  };
+  try { rec.start(); } catch {}
+}
+
+function stopListening() {
+  listening = false;
+  try { rec?.abort(); } catch {}
+  rec = null;
+  pro?.stop();
+  pro = null;
+  stopMeter();
+  setInterim('');
+  setMic(false);
+  setStatus('Ready');
+}
+
+/* ---------------- mic level meter (proves the mic is actually picking you up) ---------------- */
+let meter = null;
+function startMeter(stream) {
+  const ctx = new AudioContext();
+  const an = ctx.createAnalyser();
+  an.fftSize = 512;
+  ctx.createMediaStreamSource(stream).connect(an);
+  const buf = new Uint8Array(an.fftSize);
+  meter = { stream, ctx, raf: 0 };
+  $('meter').hidden = false;
+  const tick = () => {
+    an.getByteTimeDomainData(buf);
+    let peak = 0;
+    for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+    $('meterBar').style.width = Math.min(100, (peak / 128) * 160) + '%';
+    meter.raf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+function stopMeter() {
+  if (!meter) return;
+  cancelAnimationFrame(meter.raf);
+  meter.stream.getTracks().forEach((t) => t.stop());
+  meter.ctx.close();
+  meter = null;
+  $('meter').hidden = true;
+}
+function setMic(on) {
+  $('micBtn').innerHTML = `${icon(on ? 'micOff' : 'mic')}<span>${on ? 'Stop listening' : 'Start listening'}</span>`;
+  $('micBtn').classList.toggle('live', on);
+}
+function setStatus(t, live = false) { $('status').textContent = t; $('status').classList.toggle('listening', live); }
+
+$('micBtn').onclick = () => (listening ? stopListening() : startListening());
+$('lang').onchange = () => { if (listening) { stopListening(); startListening(); } };
+for (const [k, l] of Object.entries(LISTENERS)) $('listener').add(new Option(l.label, k));
+$('listener').onchange = () => {
+  try { localStorage.setItem('pneuma-listener4', $('listener').value); } catch {}
+  if (listening) { stopListening(); startListening(); }
+};
+
+/* ---------------- search bar ---------------- */
+// One box for everything: references, Bible text, Hebrew/Greek words, songs, service slides (see js/lookup.js).
+const omni = { q: '', filter: 'all', groups: [], flat: [], sel: 0, expanded: new Set(), timer: 0 };
+const FILTERS = ['all', 'verse', 'word', 'song'];
+const SVC_ICON = { welcome: 'wave', praise: 'clap', worship: 'sparkles', prayer: 'prayer', testimony: 'megaphone', offering: 'wallet', logo: 'image' };
+const TIPS = [
+  ['jn 3 16', 'a reference, any abbreviation'],
+  ['ps 23', 'a whole chapter'],
+  ['love one another', 'words anywhere in the Bible'],
+  ['"faith without works"', 'an exact phrase'],
+  ['grace in:romans', 'inside one book (or in:nt, in:ot, in:gospels)'],
+  ['agape', 'a Hebrew or Greek word'],
+  ['G26', "a Strong's number"],
+  [':18', 'a verse in the chapter on screen'],
+];
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function markRe(marks) {
+  const parts = [...new Set(marks || [])].filter((m) => m && m.length >= 2).sort((a, b) => b.length - a.length)
+    .map((m) => reEsc(m).replace(/ /g, '[^a-z0-9]+'));
+  return parts.length ? new RegExp(`\\b(?:${parts.join('|')})[a-z]*`, 'gi') : null;
+}
+function highlight(text, marks) {
+  const re = markRe(marks);
+  return re ? esc(text).replace(re, '<mark>$&</mark>') : esc(text);
+}
+// long verse: start a little before the first match so it's visible in two lines
+function clip(text, marks) {
+  const re = markRe(marks);
+  const m = re && re.exec(text);
+  if (!m || m.index < 90) return text;
+  const from = text.lastIndexOf(' ', m.index - 35);
+  return '…' + text.slice(from + 1);
+}
+
+function searchSlidesList() {
+  return [...(service.church?.slides || []), { id: 'logo', label: 'Logo', title: service.church?.name || 'Church logo' }];
+}
+function doSearch() {
+  omni.q = $('searchInput').value;
+  $('searchClear').hidden = !omni.q;
+  const r = searchAll(omni.q, { ctx: state.ctx, songs: service.songs, slides: searchSlidesList(), filter: omni.filter });
+  omni.groups = r.groups;
+  omni.sel = 0;
+  renderSearch();
+  $('searchResults').scrollTop = 0;
+}
+function isLiveItem(it) {
+  const l = state.live;
+  if (!l || state.blank) return false;
+  if (it.kind === 'verse') return isVerseLike(l) && refLabel(versePayload(it.ref).ref) === refLabel(l.ref);
+  if (it.kind === 'strongs') return (l.type === 'strongs' || l.type === 'wordverse') && l.id === it.id;
+  if (it.kind === 'song') return l.type === 'song' && service.song?.si === it.si;
+  if (it.kind === 'slide') return document.querySelector(`#svcBtns button.active`)?.dataset.id === it.id;
+  return false;
+}
+function resultHTML(it, i) {
+  let title, body, sans = true;
+  if (it.kind === 'verse') {
+    const p = versePayload(it.ref);
+    if (it.book) title = `${esc(BOOKS[it.ref.book])} <small>${chapterCount(it.ref.book)} chapters · opens chapter 1</small>`;
+    else if (it.chapter) title = `${esc(BOOKS[it.ref.book])} ${it.ref.ch} <small>whole chapter · ${verseCount(it.ref.book, it.ref.ch)} verses</small>`;
+    else title = esc(p.label);
+    body = highlight(clip(p.verses.map((v) => v.t).join(' '), it.marks), it.marks);
+    sans = false;
+  } else if (it.kind === 'strongs') {
+    const e = strongsEntry(it.id), g = strongsPayload(it.id).g;
+    title = `${esc(e.l)} <small>${esc(e.x)}${g ? ` · “${esc(g)}”` : ''} · ${it.id}${it.why ? ` · ${esc(it.why)}` : ''}</small>`;
+    body = esc(e.d);
+  } else if (it.kind === 'song') {
+    title = `${highlight(it.name, it.marks)} <small>song · ${service.songs[it.si].parts.length} parts</small>`;
+    body = highlight(it.snippet, it.marks);
+  } else {
+    title = `${esc(it.label)} <small>service slide</small>`;
+    body = esc(it.sub || '');
+  }
+  const ic = { verse: 'book', strongs: 'translate', song: 'music', slide: 'screen' }[it.kind];
+  return `<div class="res k-${it.kind} ${i === omni.sel ? 'sel' : ''} ${isLiveItem(it) ? 'live' : ''}" data-r="${i}">
+    <span class="chip">${icon(ic, 13)}</span><span class="t">${title}</span>
+    <span class="go">${icon('enter', 14)}project</span>
+    <span class="s ${sans ? 'sans' : ''}">${body}</span></div>`;
+}
+function renderSearch() {
+  const box = $('searchResults');
+  if (!box || $('omniPanel').hidden) return;
+  omni.flat = [];
+  document.querySelectorAll('#omniTabs button').forEach((b) => b.classList.toggle('on', b.dataset.f === omni.filter));
+  if (!omni.q.trim()) {
+    omni.flat = TIPS.map(([q]) => ({ kind: 'tip', q }));
+    box.innerHTML = `<div class="g-head">Try</div><div class="tips">${TIPS.map(([q, what], i) =>
+      `<div class="tip ${i === omni.sel ? 'sel' : ''}" data-r="${i}"><span class="chip k-verse">${icon('search', 12)}</span><code>${esc(q)}</code><span>${esc(what)}</span></div>`).join('')}</div>`;
+    return;
+  }
+  if (!omni.groups.length) {
+    box.innerHTML = `<div class="omni-empty">Nothing found for <b>${esc(omni.q.trim())}</b>${omni.filter !== 'all' ? ' in this filter. Try <b>All</b>.' : '.<br>Check the spelling, or try fewer words.'}</div>`;
+    return;
+  }
+  let html = '';
+  const cap = omni.filter === 'all' ? 6 : 80;
+  for (const g of omni.groups) {
+    const lim = omni.expanded.has(g.key) || g.items.length <= cap + 2 ? g.items.length : cap;
+    const total = g.total ?? g.items.length;
+    html += `<div class="g-head">${esc(g.label)} <span class="n">${total}</span>${g.note ? `<span class="note">${esc(g.note)}</span>` : ''}</div>`;
+    for (const it of g.items.slice(0, lim)) { const i = omni.flat.push(it) - 1; html += resultHTML(it, i); }
+    if (lim < g.items.length) html += `<button type="button" class="more" data-more="${esc(g.key)}">Show ${g.items.length - lim} more</button>`;
+    else if (total > g.items.length) html += `<div class="g-head" style="position:static"><span class="note" style="color:var(--muted)">top ${g.items.length} of ${total} · add a word to narrow it</span></div>`;
+  }
+  box.innerHTML = html;
+}
+function moveSel(d) {
+  if (!omni.flat.length) return;
+  omni.sel = (omni.sel + d + omni.flat.length) % omni.flat.length;
+  const box = $('searchResults');
+  box.querySelectorAll('[data-r]').forEach((el) => el.classList.toggle('sel', +el.dataset.r === omni.sel));
+  box.querySelector(`[data-r="${omni.sel}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+function activate(it) {
+  if (!it) return;
+  if (it.kind === 'tip') { $('searchInput').value = it.q; doSearch(); $('searchInput').focus(); return; }
+  if (it.kind === 'verse') project({ kind: 'verse', ref: it.ref, anchor: true });
+  else if (it.kind === 'strongs') project({ kind: 'strongs', id: it.id });
+  else if (it.kind === 'song') showSong(it.si, it.pi || 0);
+  else if (it.kind === 'slide') { if (it.id === 'logo') showLogo(); else { const s = service.church?.slides.find((x) => x.id === it.id); if (s) showService(s); } }
+  closeOmni(true);
+}
+function openOmni() { $('omniPanel').hidden = false; renderSearch(); }
+function closeOmni(blur = false) { $('omniPanel').hidden = true; if (blur) $('searchInput').blur(); }
+
+$('searchInput').addEventListener('focus', openOmni);
+$('searchInput').addEventListener('input', () => {
+  omni.expanded.clear();
+  $('omniPanel').hidden = false;
+  clearTimeout(omni.timer);
+  omni.timer = setTimeout(doSearch, 40);
+});
+$('searchInput').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); moveSel(1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); moveSel(-1); }
+  else if (e.key === 'Tab' && !$('omniPanel').hidden) {
+    e.preventDefault();
+    omni.filter = FILTERS[(FILTERS.indexOf(omni.filter) + (e.shiftKey ? -1 : 1) + FILTERS.length) % FILTERS.length];
+    doSearch();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    if (!$('omniPanel').hidden) closeOmni(); else if (omni.q) { $('searchInput').value = ''; doSearch(); } else $('searchInput').blur();
+  }
+});
+$('searchForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  clearTimeout(omni.timer);
+  if ($('searchInput').value !== omni.q) doSearch();
+  activate(omni.flat[omni.sel]);
+});
+$('searchClear').onclick = () => { $('searchInput').value = ''; doSearch(); $('searchInput').focus(); };
+$('omniTabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-f]');
+  if (!b) return;
+  omni.filter = b.dataset.f;
+  doSearch();
+  $('searchInput').focus();
+});
+$('searchResults').addEventListener('mousemove', (e) => {
+  const r = e.target.closest('[data-r]');
+  if (r && +r.dataset.r !== omni.sel) { omni.sel = +r.dataset.r; $('searchResults').querySelectorAll('[data-r]').forEach((el) => el.classList.toggle('sel', el === r)); }
+});
+$('searchResults').addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the box
+$('searchResults').addEventListener('click', (e) => {
+  const more = e.target.closest('[data-more]');
+  if (more) { omni.expanded.add(more.dataset.more); renderSearch(); return; }
+  const r = e.target.closest('[data-r]');
+  if (r) activate(omni.flat[+r.dataset.r]);
+});
+$('omniPanel').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#omni')) closeOmni(); });
+
+/* ---------------- test box ---------------- */
+$('simForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const t = $('simInput').value.trim();
+  if (t) onFinal(t);
+  $('simInput').value = '';
+});
+
+/* ---------------- service slides, songs, theme ---------------- */
+// media/church.json: the church's own slides (welcome, praise, worship, prayer, offering…); media/songs.json: songs
+// imported from FreeShow (tools/import_freeshow.py). Both stay on this computer, not in the open-source code.
+const service = { church: null, songs: [], song: null, theme: 'dark' };
+// looks on the TVs: classic (the original, default), branded dark, branded light
+const THEMES = { classic: ['sparkles', 'Classic slides'], dark: ['moon', 'Branded dark'], light: ['sun', 'Branded light'] };
+service.theme = 'classic';
+try { const t = localStorage.getItem('pneuma-theme2'); if (THEMES[t]) service.theme = t; } catch {}
+
+function setTheme(t) {
+  service.theme = t;
+  try { localStorage.setItem('pneuma-theme2', t); } catch {}
+  $('themeBtn').innerHTML = `${icon(THEMES[t][0], 14)}${THEMES[t][1]}`;
+  broadcast();
+}
+// slide font on the TVs (Newsreader, Thasadith or Instrument Serif), remembered on this computer
+try { service.font = localStorage.getItem('pneuma-font') || ''; } catch { service.font = ''; }
+$('slideFont').value = service.font;
+$('slideFont').onchange = () => {
+  service.font = $('slideFont').value;
+  try { localStorage.setItem('pneuma-font', service.font); } catch {}
+  broadcast();
+};
+function showLogo() { show({ type: 'logo', name: service.church?.name || '' }); markService('logo'); }
+function markService(id) {
+  document.querySelectorAll('#svcBtns button').forEach((b) => b.classList.toggle('active', b.dataset.id === id));
+  document.querySelectorAll('#songList .song').forEach((c) => c.classList.remove('live'));
+  if (id !== 'song') { service.song = null; renderParts(); }
+}
+function showService(s) {
+  if (s.kind === 'offering') show({ type: 'offering', kicker: s.kicker, title: s.title, sub: s.sub, momo: s.momo });
+  else show({ type: 'service', kicker: s.kicker, title: s.title, sub: s.sub, quote: !!s.quote, church: service.church?.name || '' });
+  markService(s.id);
+}
+function renderServiceButtons() {
+  const slides = service.church?.slides || [];
+  $('svcBtns').innerHTML = slides.map((s, i) => `<button data-i="${i}" data-id="${esc(s.id)}" title="${esc(s.title || '')}">${icon(SVC_ICON[s.id] || 'screen', 20)}${esc(s.label)}</button>`).join('')
+    + `<button data-logo="1" data-id="logo" title="L">${icon('image', 20)}Logo</button>`;
+}
+$('svcBtns').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.logo) showLogo(); else showService(service.church.slides[+b.dataset.i]);
+};
+
+// songs: click a song to show its first part; ← → (or click a part) to move through it
+function showSong(si, pi = 0) {
+  const song = service.songs[si];
+  const part = song?.parts[pi];
+  if (!part) return;
+  service.song = { si, pi };
+  show({ type: 'song', title: song.name, group: /^(chorus|bridge|pre-?chorus)$/i.test(part.group || '') ? part.group : '', lines: part.lines });
+  markService('song');
+  document.querySelectorAll('#songList .song').forEach((c) => c.classList.toggle('live', +c.dataset.si === si));
+  renderParts();
+}
+function stepSong(dir) {
+  const s = service.song;
+  if (!s) return;
+  const n = s.pi + dir;
+  if (n >= 0 && n < service.songs[s.si].parts.length) showSong(s.si, n);
+}
+function renderParts() {
+  const s = service.song;
+  $('songParts').innerHTML = s ? service.songs[s.si].parts.map((p, i) => `<button data-p="${i}" class="${i === s.pi ? 'active' : ''}"
+    title="${esc(p.lines.join(' / '))}">${esc(p.group || 'Part')} ${i + 1}</button>`).join('') : '';
+}
+$('songParts').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b && service.song) showSong(service.song.si, +b.dataset.p); };
+function renderSongs() {
+  const q = $('songSearch').value.trim();
+  const all = service.songs.map((s, si) => ({ kind: 'song', si, pi: 0, name: s.name, snippet: s.parts[0]?.lines.slice(0, 2).join(' / ') || '' }))
+    .filter((x) => service.songs[x.si].category !== 'presentation' && service.songs[x.si].parts.length);
+  const list = q ? searchSongs(q, service.songs, 200) : all.sort((a, b) => a.name.localeCompare(b.name));
+  $('songCount').textContent = q ? `${list.length} of ${all.length}` : `${all.length}`;
+  const live = service.song?.si;
+  $('songList').innerHTML = list.length ? list.map((x) => `<div class="song ${x.si === live ? 'live' : ''}" data-si="${x.si}" data-pi="${x.pi || 0}">
+    <span class="name">${highlight(x.name, x.marks)}</span><span class="n">${service.songs[x.si].parts.length} parts</span>
+    <span class="snippet">${highlight(x.snippet, x.marks)}</span></div>`).join('')
+    : `<p class="none">${service.songs.length ? 'No songs match.' : 'No songs yet. Import them with tools/import_freeshow.py'}</p>`;
+}
+$('songSearch').oninput = renderSongs;
+$('songList').onclick = (e) => { const c = e.target.closest('[data-si]'); if (c) showSong(+c.dataset.si, +c.dataset.pi || 0); };
+const nextTheme = () => { const k = Object.keys(THEMES); return k[(k.indexOf(service.theme) + 1) % k.length]; };
+$('themeBtn').onclick = () => setTheme(nextTheme());
+
+async function loadService() {
+  try { const r = await fetch('media/church.json', { cache: 'no-cache' }); if (r.ok) service.church = await r.json(); } catch {}
+  try { const r = await fetch('media/songs.json', { cache: 'no-cache' }); if (r.ok) service.songs = await r.json(); } catch {}
+  renderServiceButtons();
+  renderSongs();
+  setTheme(service.theme);
+}
+loadService();
+
+/* ---------------- buttons & keys ---------------- */
+// "Show on TVs": find every screen plugged into this laptop (HDMI TVs) and put a full-screen slide window on each.
+// Uses Chrome's window management permission (asked once). Without it, opens one window to drag onto the TV.
+$('openDisplay').onclick = async () => {
+  if ('getScreenDetails' in window) {
+    try {
+      const details = await window.getScreenDetails();
+      const tvs = details.screens.filter((sc) => sc !== details.currentScreen);
+      if (tvs.length) {
+        tvs.forEach((sc, i) => {
+          const where = `left=${sc.availLeft},top=${sc.availTop},width=${sc.availWidth},height=${sc.availHeight}`;
+          window.open(`display.html?tv=${i + 1}`, `pneuma-tv-${i + 1}`, `popup,${where},fullscreen`);
+        });
+        notice(`Slides opened on ${tvs.length} TV${tvs.length > 1 ? 's' : ''}. If one isn't full screen, double-click it.`);
+        return;
+      }
+      notice('No TV found. Plug in the HDMI cable and set the display to Extend (not mirror), then click again.');
+      return;
+    } catch {
+      // permission refused or not supported: fall back to a normal window
+    }
+  }
+  window.open('display.html', 'pneuma-projector', 'width=1280,height=720');
+};
+$('blankBtn').onclick = () => { state.blank = !state.blank; broadcast(); renderQueue(); };
+$('prevBtn').onclick = () => step(-1);
+$('wordViewBtn').onclick = toggleWordView;
+$('nextBtn').onclick = () => step(1);
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches?.('input, select, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.key === 'ArrowRight') step(1);
+  else if (e.key === 'ArrowLeft') step(-1);
+  else if (e.key.toLowerCase() === 'b') $('blankBtn').click();
+  else if (e.key.toLowerCase() === 'w') toggleWordView();
+  else if (e.key.toLowerCase() === 'l') showLogo();
+  else if (e.key.toLowerCase() === 't') setTheme(nextTheme());
+  else if (e.key === '/') { e.preventDefault(); $('searchInput').focus(); }
+});
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('searchInput').focus(); $('searchInput').select(); }
+});
+
+// settings popover (listener, accent, AI)
+$('settingsBtn').onclick = (e) => { e.stopPropagation(); const p = $('settings'); p.hidden = !p.hidden; $('settingsBtn').setAttribute('aria-expanded', String(!p.hidden)); };
+document.addEventListener('pointerdown', (e) => {
+  if (!$('settings').hidden && !e.target.closest('#settings, #settingsBtn')) { $('settings').hidden = true; $('settingsBtn').setAttribute('aria-expanded', 'false'); }
+});
+
+// scale the 1600×900 preview iframe to the panel
+const frame = $('preview');
+new ResizeObserver(() => { frame.style.transform = `scale(${frame.parentElement.clientWidth / 1600})`; }).observe(frame.parentElement);
+
+/* ---------------- boot ---------------- */
+await loadData(setStatus);
+setStatus('Indexing verses…');
+await new Promise((r) => setTimeout(r));
+buildSearchIndex();
+warmUp(); // the search bar's indexes
+setStatus('Ready');
+if (omni.q) doSearch();
+$('micBtn').disabled = false;
+loadTags(); // word-by-word Strong's numbers (2 MB), in the background
+
+// Bible version picker (remembered per computer)
+function fillVersions() {
+  const sel = $('version');
+  sel.innerHTML = '';
+  for (const v of VERSIONS.values()) sel.add(new Option(`${v.abbr} · ${v.name}${v.kind === 'yv' ? ' (YouVersion)' : ''}`, v.key));
+  sel.value = VERSIONS.has(version.key) ? version.key : 'KJV';
+}
+try { version.key = localStorage.getItem('pneuma-version') || 'KJV'; } catch {}
+fillVersions();
+preload(version.key);
+$('version').onchange = () => { showError(''); setVersion($('version').value); };
+
+// AI engine picker (remembered per computer)
+for (const [k, e] of Object.entries(ENGINES)) $('engine').add(new Option(`AI: ${e.label}`, k));
+let savedEngine = 'both';
+try { savedEngine = localStorage.getItem('pneuma-engine') || 'both'; } catch {}
+$('engine').value = ENGINES[savedEngine] ? savedEngine : 'both';
+$('engine').onchange = () => { try { localStorage.setItem('pneuma-engine', $('engine').value); } catch {} ai.warnedFallback = false; setAIStatus(''); };
+try {
+  const st = await (await fetch('/api/status')).json();
+  ai.hasKey = st.hasKey;
+  ai.hasDeepgram = st.hasDeepgram;
+  ai.hasAssembly = st.hasAssembly;
+  if (st.projectorUrl) $('openDisplay').title = `Projector on another screen: open ${st.projectorUrl} there`;
+  if (st.hasYouVersion) loadYouVersion().then((added) => { if (added.length) fillVersions(); });
+} catch { ai.hasKey = false; }
+if (!ai.hasKey) setAIStatus('AI off: start with start.sh and put your OpenRouter key in .env', true);
+// listener: what this computer used last, else Whisper turbo on Groq
+let savedListener = null;
+try { savedListener = localStorage.getItem('pneuma-listener4'); } catch {}
+$('listener').value = LISTENERS[savedListener] ? savedListener : 'whisper';
+if ($('listener').value === 'deepgram' && !ai.hasDeepgram) $('listener').value = 'whisper';
+if ($('listener').value === 'assembly' && !ai.hasAssembly) $('listener').value = 'whisper';
+// The pro listener works in any modern browser; only Chrome-only mode needs Google Chrome/Edge
+const problem = await browserProblem();
+if (problem && !proMode()) showError(problem);
+
+loadSession(); // picks up the slide, transcript, Detected queue and passage context from before an accidental refresh
