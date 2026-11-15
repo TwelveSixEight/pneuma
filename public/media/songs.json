@@ -463,5 +463,49 @@
     ]
    }
   ]
+ },
+ {
+  "name": "Let It Rain",
+  "category": "song",
+  "parts": [
+   {
+    "group": "Verse 1",
+    "lines": [
+     "O Lord our God",
+     "We wait on You",
+     "We wait on You",
+     "We wait on You",
+     "In this season of Your mighty rain",
+     "We ask O God that You send Your rain"
+    ]
+   },
+   {
+    "group": "Chorus",
+    "lines": [
+     "Let it rain",
+     "Let it rain",
+     "Let it rain upon every heart"
+    ]
+   },
+   {
+    "group": "Chorus",
+    "lines": [
+     "It is raining",
+     "It is raining",
+     "It is raining upon every heart"
+    ]
+   },
+   {
+    "group": "Verse 2",
+    "lines": [
+     "O Lord our God",
+     "We ask of You that You give bright clouds",
+     "Send showers of Your rain",
+     "To every one, grass in the field",
+     "Our hearts are opened wide",
+     "We receive rain from above"
+    ]
+   }
+  ]
  }
 ]

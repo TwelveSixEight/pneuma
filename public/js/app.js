@@ -336,6 +336,7 @@ function handleInterim(text) {
   followAlong(text);
   quickQuote(text);
   meaningCheck(text);
+  songFollow(text);
   nextCommand(text, ai.words);
 }
 
@@ -685,6 +686,7 @@ function onFinal(text, { soft = false } = {}) {
   nextCommand(text, ai.words - countWords(text));
   followSermon(text);
   meaningCheck('', { final: true });
+  songFollow('');
   // the end of the piece: check whatever the mid-speech checks haven't covered yet
   // a real end of sentence is checked once 4+ new words are in; a piece cut mid-speech (soft) on the usual ~10-word step
   if (ai.words - ai.checkedAt >= (soft ? AI_STEP : 4) || ai.words < AI_STEP) { ai.checkedAt = ai.words; scheduleAI(aiWindow(), { final: true }); }
@@ -1552,16 +1554,49 @@ $('svcBtns').onclick = (e) => {
 };
 
 // songs: click a song to show its first part; ← → (or click a part) to move through it
-function showSong(si, pi = 0) {
+function showSong(si, pi = 0, { auto = false } = {}) {
   const song = service.songs[si];
   const part = song?.parts[pi];
   if (!part) return;
-  if (state.live?.type !== 'song' || state.live?.title !== song.title) noteOperator(`put up the song ${song.title}`);
+  if (auto) placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(song.name)}</b> · ${esc(part.group || `part ${pi + 1}`)} · being sung`, 'proj-line');
+  if (!auto && (state.live?.type !== 'song' || state.live?.title !== song.name)) noteOperator(`put up the song ${song.name}`);
   service.song = { si, pi };
   show({ type: 'song', title: song.name, group: /^(chorus|bridge|pre-?chorus)$/i.test(part.group || '') ? part.group : '', lines: part.lines });
   markService('song');
   document.querySelectorAll('#songList .song').forEach((c) => c.classList.toggle('live', +c.dataset.si === si));
   renderParts();
+}
+// Following the singing: the last words heard are matched against each part's lines by word pairs ("let it", "it
+// rain", "is raining"), so Chorus 1 ("let it rain") and Chorus 2 ("it is raining") are told apart. While a song is up
+// it moves to the part being sung; with the logo, a service slide or nothing up, a song he starts singing goes up.
+// Never over a verse or word study: the sermon is never interrupted by a lyric-like sentence.
+const SONG_PAIRS_TO_SWITCH = 3, SONG_PAIRS_TO_START = 5;
+let songIndex = null;
+const lyricWords = (t) => t.toLowerCase().replace(/[’']/g, '').replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+const pairsOf = (w) => { const p = new Set(); for (let i = 1; i < w.length; i++) p.add(`${w[i - 1]} ${w[i]}`); return p; };
+function songFollow(text) {
+  if (!$('auto').checked || !service.songs.length) return;
+  const live = state.blank ? null : state.live;
+  const songUp = live?.type === 'song' && service.song;
+  if (live && !songUp && !['logo', 'service', 'offering'].includes(live.type)) return;
+  if (!songIndex || songIndex.songs !== service.songs) {
+    songIndex = { songs: service.songs, parts: service.songs.map((sg) => (sg.category === 'presentation' ? [] : sg.parts.map((pt) => pairsOf(lyricWords(pt.lines.join(' ')))))) };
+  }
+  const heard = pairsOf(lyricWords(`${ai.finals.slice(-1).join(' ')} ${text}`).slice(-10));
+  if (heard.size < 3) return;
+  const score = (si, pi) => { let n = 0; for (const p of heard) if (songIndex.parts[si][pi].has(p)) n++; return n; };
+  if (songUp) {
+    const { si, pi } = service.song;
+    let best = pi, bestScore = score(si, pi);
+    // on a tie, the part that comes next in the song wins (both verses open with "O Lord our God")
+    const count = songIndex.parts[si].length;
+    for (let k = 1; k < count; k++) { const i = (pi + k) % count, n = score(si, i); if (n > bestScore) { best = i; bestScore = n; } }
+    if (best !== pi && bestScore >= SONG_PAIRS_TO_SWITCH && bestScore > score(si, pi) + 1) showSong(si, best, { auto: true });
+    return;
+  }
+  let top = null;
+  songIndex.parts.forEach((parts, si) => parts.forEach((_, pi) => { const n = score(si, pi); if (n >= SONG_PAIRS_TO_START && (!top || n > top.n)) top = { si, pi, n }; }));
+  if (top) showSong(top.si, top.pi, { auto: true });
 }
 function stepSong(dir) {
   const s = service.song;
