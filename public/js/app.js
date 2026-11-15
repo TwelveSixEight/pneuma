@@ -293,6 +293,32 @@ function queueInterim(text) {
     if (t) { handleInterim(t); onInterimForAI(t); }
   }, 0);
 }
+// Chrome only finishes a sentence when the speaker pauses; a pastor who never pauses stays grey for a minute, and
+// everything waiting on finished text waits with him. So once ~25 words are pending, all but the last few (which
+// Chrome may still correct) are taken as finished here; Chrome's own final then only adds the words after them.
+const SOFT_AT = 25, SOFT_KEEP = 6;
+let softDone = 0; // words of Chrome's current sentence already taken as finished
+function chromeInterim(full) {
+  const w = full.trim().split(/\s+/).filter(Boolean);
+  if (w.length - softDone >= SOFT_AT) {
+    const upto = w.length - SOFT_KEEP, piece = w.slice(softDone, upto).join(' ');
+    softDone = upto;
+    clearTimeout(interimTimer);
+    dropQueuedInterim();
+    onFinal(piece);
+  }
+  const rest = w.slice(softDone).join(' ');
+  setInterim(rest);
+  if (rest) queueInterim(rest);
+}
+function chromeFinal(full) {
+  const rest = full.trim().split(/\s+/).filter(Boolean).slice(softDone).join(' ');
+  softDone = 0;
+  clearTimeout(interimTimer);
+  dropQueuedInterim();
+  setInterim('');
+  if (rest) onFinal(rest);
+}
 // a finished sentence replaces its interim: never check the stale interim after it (a "next" in it would step twice)
 function dropQueuedInterim() { clearTimeout(queuedTimer); queuedTimer = null; queuedInterim = null; }
 
@@ -428,7 +454,9 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
   // ", 6 on to 21") or a range; it goes up once he's moved on, or after a short pause (the 0.7s timer)
   if (interim && !settled) {
     const said = normalize(text);
-    items = items.filter((it) => it.kind !== 'verse' || !it.heard || countWords(said.slice(said.lastIndexOf(it.heard) + it.heard.length)) >= 2);
+    const unsettled = (it) => it.kind === 'verse' && it.heard && countWords(said.slice(said.lastIndexOf(it.heard) + it.heard.length)) < 2;
+    // the newest reference isn't finished yet: wait for it, and don't let an older one go up meanwhile
+    if (items.some(unsettled)) items = items.filter((it) => it.kind !== 'verse');
   }
   ingest(items);
   return items;
@@ -446,9 +474,12 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
   for (const it of items) {
     const key = itemKey(it);
     const prev = state.recent.get(key);
+    const confident = it.confidence === 'high' || (it.kind === 'verse' && it.confidence === 'medium');
     if (prev && now - prev.at < 30000 && !(it.again && !insideLive(it.ref))) {
-      // heard it in the last 30s: skip, unless a confident answer upgrades an earlier guess
-      if (!(it.confidence === 'high' && prev.confidence !== 'high')) continue;
+      // heard it in the last 30s: skip, unless a confident answer upgrades an earlier guess. Verses come newest
+      // first: if the one he said last is a repeat, the older ones in the same breath must not go up instead
+      // ("teaching 1 John 1:9… 2 Thessalonians 2:13… today 1 John 1:9" re-read: 1 John 1:9 stays, no flip back)
+      if (!(it.confidence === 'high' && prev.confidence !== 'high')) { if (confident && it.kind === 'verse') autoDone = true; continue; }
       state.items = state.items.filter((x) => x.key !== key);
     }
     state.recent.set(key, { at: now, confidence: it.confidence });
@@ -456,7 +487,6 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
     it.at = new Date();
     fresh.push(it);
     // Auto-project the first confident hit (verses win over word studies said in the same breath)
-    const confident = it.confidence === 'high' || (it.kind === 'verse' && it.confidence === 'medium');
     const holding = ['song', 'offering', 'logo'].includes(state.live?.type) && !state.blank; // operator's slide stays up
     if ($('auto').checked && allowAuto && !autoDone && confident && !holding) {
       // "42 to 45" is up and he says "42" again: keep the range. Verses come newest first (the last one he said),
@@ -617,9 +647,13 @@ function handleAIResult(r, seq, engineKey, win = null) {
 
 // A finished sentence: rules first (instant), then the AI on the last ~30 words
 function onFinal(text) {
-  followAlong(text);
-  quickQuote(text);
-  addFinal(text, handleText(`${tail} ${text}`, { fresh: text }));
+  finalText = text;
+  try {
+    followAlong(text);
+    quickQuote(text);
+    const found = handleText(`${tail} ${text}`, { fresh: text });
+    addFinal(text, found);
+  } finally { finalText = null; }
   tail = text.trim().split(/\s+/).slice(-4).join(' ');
   ai.finals.push(text);
   ai.finals = ai.finals.slice(-12);
@@ -783,16 +817,53 @@ function projectReason(it, auto) {
   return `he said “${h}”`;
 }
 function addProjectLine(it, auto, before) {
-  const p = document.createElement('p');
-  p.className = 'proj-line';
   const label = it.kind === 'verse' ? refLabel(it.ref) : it.id;
-  p.innerHTML = `<span class="proj-tag">ON SCREEN</span> <b>${esc(label)}</b> · ${esc(projectReason(it, auto))}${before && before !== label ? ` <span class="proj-was">(was ${esc(before)})</span>` : ''}`;
-  // after the sentence that put it up (that sentence is written to the transcript just after this runs)
-  setTimeout(() => {
-    transcript.insertBefore(p, interimEl?.parentNode === transcript ? interimEl : null);
-    while (transcript.children.length > 200) transcript.firstChild.remove();
-    scrollTranscript();
-  });
+  placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(label)}</b> · ${esc(projectReason(it, auto))}${before && before !== label ? ` <span class="proj-was">(was ${esc(before)})</span>` : ''}`,
+    'proj-line', it.heard);
+}
+
+// Marks (what went on screen, what the AI found) sit inside the transcript at the word where it happened. While he's
+// mid-sentence the words are still grey, so the mark waits and is written into the sentence when it's finished.
+const pendingMarks = [];
+let finalText = null; // the finished sentence being processed right now (its marks are placed by the words they name)
+function placeMark(html, cls, heard = '') {
+  let pos = ai.heardWords;
+  if (finalText !== null && heard) {
+    const at = wordIndexOf(finalText, heard);
+    if (at >= 0) pos = ai.words + at;
+    else pos = ai.words + countWords(finalText);
+  } else if (finalText !== null && pos <= ai.words) pos = ai.words + countWords(finalText);
+  const live = finalText !== null || (interimEl && interimEl.textContent.trim());
+  if (live) { pendingMarks.push({ pos, html, cls, at: Date.now() }); return; }
+  const p = document.createElement('p');
+  p.className = cls;
+  p.innerHTML = html;
+  transcript.insertBefore(p, interimEl?.parentNode === transcript ? interimEl : null);
+  while (transcript.children.length > 200) transcript.firstChild.remove();
+  scrollTranscript();
+}
+// the word (count from the start of text) just after which `heard` ("1 john 1:9") was said, last occurrence; -1 if not found
+function wordIndexOf(text, heard) {
+  const words = text.split(/\s+/).filter(Boolean), n = heard.split(' ').length;
+  for (let i = words.length - 1; i >= 0; i--) {
+    for (let k = 1; k <= n + 3 && i - k + 1 >= 0; k++) {
+      if (normalize(words.slice(i - k + 1, i + 1).join(' ')).includes(heard)) return i + 1;
+    }
+  }
+  return -1;
+}
+// a finished sentence: the marks for its words go in where they happened
+function sentenceHTML(text) {
+  const words = text.split(/\s+/).filter(Boolean), start = ai.words, end = start + words.length;
+  const here = pendingMarks.filter((m) => m.pos <= end || Date.now() - m.at > 60000).sort((a, b) => a.pos - b.pos);
+  for (const m of here) pendingMarks.splice(pendingMarks.indexOf(m), 1);
+  let html = '', w = 0;
+  for (const m of here) {
+    const upto = Math.max(0, Math.min(words.length, m.pos - start));
+    if (upto > w) { html += `${esc(words.slice(w, upto).join(' '))} `; w = upto; }
+    html += `<span class="mark ${m.cls}">${m.html}</span> `;
+  }
+  return html + esc(words.slice(w).join(' '));
 }
 
 function cardHTML(it, i) {
@@ -837,8 +908,12 @@ const transcript = $('transcript');
 let interimEl = null;
 function addFinal(text, items) {
   transcript.querySelector('.muted')?.remove();
-  let html = esc(text);
-  if (items.length) html += ` <mark>→ ${items.map((it) => esc(it.kind === 'verse' ? refLabel(it.ref) : it.id)).join(', ')}</mark>`;
+  let html = sentenceHTML(text);
+  // the marks show what went on screen; after the sentence, only what was heard and left in the list (once each)
+  const shownHere = new Set([...html.matchAll(/ON SCREEN<\/span> <b>([^<]+)<\/b>/g)].map((m) => m[1]));
+  const label = (it) => (it.kind === 'verse' ? refLabel(it.ref) : it.id);
+  items = items.filter((it, i) => !shownHere.has(label(it)) && !insideLive(it.ref || {}) && items.findIndex((x) => label(x) === label(it)) === i);
+  if (items.length) html += ` <mark>listed: ${items.map((it) => esc(it.kind === 'verse' ? refLabel(it.ref) : it.id)).join(', ')}</mark>`;
   const p = document.createElement('p');
   p.innerHTML = html;
   transcript.insertBefore(p, interimEl?.parentNode === transcript ? interimEl : null);
@@ -847,12 +922,8 @@ function addFinal(text, items) {
 }
 // Shows what the AI understood (mishearings fixed) and what it found, right in the transcript
 function addAILine(meant, items) {
-  const p = document.createElement('p');
-  p.className = 'ai-line';
   const found = items.map((it) => `${esc(it.kind === 'verse' ? refLabel(it.ref) : it.id)} <span class="badge ${it.confidence}">${esc(it.heard || it.why || '')}</span>`).join(', ');
-  p.innerHTML = `<span class="ai-tag">AI</span> ${meant ? `heard as “${esc(meant)}” ` : ''}<mark>→ ${found}</mark>`;
-  transcript.insertBefore(p, interimEl?.parentNode === transcript ? interimEl : null);
-  transcript.scrollTop = transcript.scrollHeight;
+  placeMark(`<span class="ai-tag">AI</span> ${meant ? `heard as “${esc(meant)}” ` : ''}<mark>→ ${found}</mark>`, 'ai-line');
 }
 function setInterim(text) {
   if (!interimEl) { interimEl = document.createElement('p'); interimEl.className = 'interim'; transcript.appendChild(interimEl); }
@@ -1070,14 +1141,12 @@ function startChrome() {
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const r = e.results[i];
       if (r.isFinal) {
-        clearTimeout(interimTimer);
-        dropQueuedInterim();
         const t = r[0].transcript.trim();
-        if (t) { chromeHeardAt = Date.now(); onFinal(t); }
+        if (t) { chromeHeardAt = Date.now(); chromeFinal(t); }
       } else interim += r[0].transcript;
     }
-    setInterim(interim);
-    if (interim.trim()) { chromeHeardAt = Date.now(); queueInterim(interim); }
+    if (interim.trim()) chromeHeardAt = Date.now();
+    chromeInterim(interim);
   };
   rec.onerror = (e) => {
     if (e.error === 'no-speech' || e.error === 'aborted') return; // harmless; onend restarts
@@ -1352,9 +1421,9 @@ $('simForm').addEventListener('submit', (e) => {
   const tick = setInterval(() => {
     i++;
     const text = w.slice(0, i).join(' ');
-    if (i < w.length) { setInterim(text); queueInterim(text); return; }
+    if (i < w.length) { chromeInterim(text); return; }
     clearInterval(tick);
-    clearTimeout(interimTimer); dropQueuedInterim(); setInterim(''); onFinal(text);
+    chromeFinal(text);
   }, 330);
 });
 
