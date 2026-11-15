@@ -382,3 +382,7 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: v
 .stop-proj:hover { background: #d93d1c; border-color: #d93d1c; }
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
+/* "ON SCREEN 1 John 2:12 · he said it (was 1 John 1:9)": when the screen changed, and why */
+.transcript .proj-line { font-size: 12.5px; color: var(--fg); margin: 2px 0 6px; padding: 3px 8px; border-left: 3px solid var(--green); background: rgba(34, 197, 94, 0.08); border-radius: 4px; }
+.transcript .proj-tag { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; color: var(--green); margin-right: 4px; }
+.transcript .proj-was { color: var(--muted); }

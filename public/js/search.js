@@ -32,22 +32,26 @@ const tokens = (text) => text.toLowerCase().replace(/[^a-z\s']/g, ' ').replace(/
 let index = null; // { refs: [[b,c,v]], postings: Map(token → Int32Array of verse ids), toks: [[]], idf: Map }
 let mindex = null; // the same over each verse's KJV words + plain meaning + how preachers say it (data/meanings.json)
 
+// Tokens become numbers and each verse a typed array, so a search touches no strings and allocates almost nothing:
+// it runs on every few words while the pastor talks, and must never hold up the screen on a slow laptop.
 function makeIndex(textOf) {
-  const refs = [], toks = [], post = new Map();
+  const refs = [], toks = [], post = new Map(), vocab = new Map();
+  const idOf = (w) => { let n = vocab.get(w); if (n === undefined) { n = vocab.size; vocab.set(w, n); } return n; };
   for (let b = 0; b < BOOKS.length; b++) {
     for (let c = 1; c <= chapterCount(b); c++) {
       for (let v = 1; v <= verseCount(b, c); v++) {
         const id = refs.length;
         refs.push([b, c, v]);
-        const t = tokens(textOf(b, c, v, id));
+        const t = Int32Array.from(tokens(textOf(b, c, v, id)), idOf);
         toks.push(t);
         for (const w of new Set(t)) { if (!post.has(w)) post.set(w, []); post.get(w).push(id); }
       }
     }
   }
-  const N = refs.length, idf = new Map();
-  for (const [w, list] of post) idf.set(w, Math.log(N / list.length));
-  return { refs, toks, post, idf };
+  const N = refs.length, idf = new Float64Array(vocab.size), uniq = new Uint16Array(N);
+  for (const [w, list] of post) { idf[w] = Math.log(N / list.length); post.set(w, Int32Array.from(list)); }
+  toks.forEach((t, i) => { uniq[i] = new Set(t).size; });
+  return { refs, toks, post, idf, vocab, uniq, score: new Float64Array(N), matched: new Uint8Array(N), V: vocab.size, memo: { text: null, out: null } };
 }
 export function buildSearchIndex() { index = makeIndex((b, c, v) => verseText(b, c, v)); }
 
@@ -76,34 +80,45 @@ export function searchVerses(text, limit = 12, boost = null) {
 }
 
 function searchIn(index, text, limit, boost) {
+  // the same words are often searched twice in a row (interim and final, two checks on one breath)
+  const memoKey = `${text}|${limit}|${boost ? boost.book + '.' + boost.ch : ''}`;
+  if (index.memo.text === memoKey) return index.memo.out.slice();
   let modern = text.toLowerCase();
   modern = modern.replace(MODERN_RE, (w) => `${w} ${MODERN[w]}`);
-  const q = tokens(modern);
-  const qset = [...new Set(q)].filter((w) => index.post.has(w) && index.idf.get(w) > 1.2); // ignore words in most verses
-  if (qset.length < 2) return [];
-  const qbigrams = new Set(q.slice(1).map((w, i) => q[i] + ' ' + w));
-  const score = new Map(), matched = new Map();
-  for (const w of qset) {
-    const idf = index.idf.get(w);
-    for (const id of index.post.get(w)) {
-      score.set(id, (score.get(id) || 0) + idf);
-      matched.set(id, (matched.get(id) || 0) + 1);
+  const q = tokens(modern).map((w) => index.vocab.get(w) ?? -1);
+  const qset = [...new Set(q)].filter((w) => w >= 0 && index.idf[w] > 1.2); // ignore words in most verses
+  let out = [];
+  if (qset.length >= 2) {
+    const V = index.V, qbigrams = new Set();
+    for (let i = 1; i < q.length; i++) if (q[i - 1] >= 0 && q[i] >= 0) qbigrams.add(q[i - 1] * V + q[i]);
+    const { score, matched, toks, uniq, refs } = index;
+    const touched = [];
+    for (const w of qset) {
+      const idf = index.idf[w];
+      for (const id of index.post.get(w)) {
+        if (!matched[id]) touched.push(id);
+        score[id] += idf;
+        matched[id]++;
+      }
     }
+    const found = [];
+    for (const id of touched) {
+      const m = matched[id], s = score[id];
+      score[id] = 0; matched[id] = 0; // reset the shared scratch arrays as we go
+      if (m < 2) continue;
+      const t = toks[id];
+      let bi = 0;
+      if (qbigrams.size) for (let i = 1; i < t.length; i++) if (qbigrams.has(t[i - 1] * V + t[i])) bi += 1;
+      const coverage = m / uniq[id]; // how much of the verse was said
+      const home = boost && refs[id][0] === boost.book && refs[id][1] === boost.ch ? 1.6 : 1;
+      found.push({ id, score: s * (1 + 0.35 * bi) * (0.6 + 0.4 * coverage) * home, matched: m, coverage, bi });
+    }
+    found.sort((a, b) => b.score - a.score);
+    out = found.slice(0, limit).map((o) => {
+      const [book, ch, v] = refs[o.id];
+      return { book, ch, v, score: +o.score.toFixed(2), matched: o.matched, coverage: +o.coverage.toFixed(2), bigrams: o.bi };
+    });
   }
-  const out = [];
-  for (const [id, s] of score) {
-    if (matched.get(id) < 2) continue;
-    const t = index.toks[id];
-    let bi = 0;
-    for (let i = 1; i < t.length; i++) if (qbigrams.has(t[i - 1] + ' ' + t[i])) bi += 1;
-    const coverage = matched.get(id) / new Set(t).size; // how much of the verse was said
-    const [b, c] = index.refs[id];
-    const home = boost && b === boost.book && c === boost.ch ? 1.6 : 1;
-    out.push({ id, score: s * (1 + 0.35 * bi) * (0.6 + 0.4 * coverage) * home, matched: matched.get(id), coverage, bi });
-  }
-  out.sort((a, b) => b.score - a.score);
-  return out.slice(0, limit).map((o) => {
-    const [book, ch, v] = index.refs[o.id];
-    return { book, ch, v, score: +o.score.toFixed(2), matched: o.matched, coverage: +o.coverage.toFixed(2), bigrams: o.bi };
-  });
+  index.memo = { text: memoKey, out };
+  return out;
 }

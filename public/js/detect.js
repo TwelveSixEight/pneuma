@@ -62,7 +62,8 @@ const REF_RE = new RegExp(
   String.raw`\b(${BOOK_RE})\s+(?:chapter\s+)?(\d+)(?:(?::|\s+verse\s+|\s+and\s+verse\s+|\s+)(\d+)(?!\s+(?:${NUMBERED})\b)${RANGE})?\b`, 'g');
 const CH_RE = new RegExp(String.raw`\bchapter\s+(\d+)(?:(?:\s+(?:and\s+)?(?:verse|is)\s+|\s+)(\d+)${RANGE})?\b`, 'g'); // "chapter 5 is 13" = 5:13
 const CHV_RE = new RegExp(String.raw`(?<!verse\s)\b(\d{1,3})\s+verse\s+(\d{1,3})${RANGE}\b`, 'g'); // not "verse 4 verse 4" // spoken form only: "6:30" could be a time
-const LATER_RE = /\b(?:will|ll|shall|going to|gonna)\s+(?:come|go|get|return)\s+(?:back\s+)?to\s+(?:the\s+)?$/;
+// "we'll come back to the verse 1", "so that we come back to the verse 9": a verse for later, not now
+const LATER_RE = /\b(?:(?:will|ll|shall|going to|gonna)\s+(?:come|go|get|return)\s+(?:back\s+)?to|(?:so that|so|then|before|until|when)\s+we\s+(?:can\s+)?(?:come|go)\s+back\s+to)\s+(?:the\s+)?$/;
 const VERSE_RE = new RegExp(String.raw`\b(?:verse|v)\s+(\d+)${RANGE}\b`, 'g');
 export const NEXT_RE = /\b(next verse|following verse|verse after that|next slide|(?:turn|move|go|push) (?:the verse |it |the slide )?forward)\b/;
 
@@ -129,29 +130,35 @@ export function detectReferences(text, ctx = null) {
     if (!ref.v1 && AMBIGUOUS.has(BOOKS[book])) confidence = 'low';
     // a survey of chapters waits in the Detected list for the operator instead of going on screen
     if (isSurvey(ref, t.slice(m.index + m[0].length))) {
-      found.push({ ref, confidence: 'low', heard: `${m[0]} (in passing)`, passing: true });
+      found.push({ ref, confidence: 'low', heard: `${m[0]} (in passing)`, passing: true, at: m.index });
       continue;
     }
-    found.push({ ref, confidence, heard: m[0] });
+    found.push({ ref, confidence, heard: m[0], at: m.index });
   }
   // blank out matched spans so contextual patterns don't re-match them
   t = t.replace(REF_RE, (s) => ' '.repeat(s.length));
   // "John 1 … from the verse 1 through to the verse 9": a chapter named in this same breath is the context for the
   // verse numbers that follow it, not whatever was on screen before
-  const named = found.filter((f) => !f.ref.v1 && !f.passing).pop();
-  if (named) ctx = { book: named.ref.book, ch: named.ref.ch, v1: null };
+  // (handled by at() below, which looks only at what was named BEFORE each call)
   // "come to Hebrews … from the verse 1": verse calls after the cue belong to Hebrews (chapter still unknown,
   // so they wait), not to the passage before it
   const cue = cueIn(t);
   const cueCtx = cue && !found.some((f) => f.ref.book === cue.book) && ctx?.book !== cue.book ? { book: cue.book, ch: null, v1: null } : null;
-  const at = (i) => (cueCtx && i >= cue.index ? cueCtx : ctx);
-  if (ctx || cueCtx) {
+  // "So 1 John 1:9 … come to chapter 3, go to verse 5" is 1 John 3:5: the book he named last before a bare
+  // chapter/verse call is its book — not a book named later in the same breath, nor what was on screen
+  const said = (i) => found.filter((f) => !f.passing && f.at < i).pop();
+  const at = (i) => {
+    const f = said(i), cued = cueCtx && i >= cue.index;
+    if (f && (!cued || f.at > cue.index)) return { book: f.ref.book, ch: f.ref.ch, v1: null };
+    return cued ? cueCtx : ctx;
+  };
+  if (ctx || cueCtx || found.some((f) => !f.passing)) {
     // "come to chapter 3. Go to the verse 5": a chapter called on its own is where the verse numbers after it are
     const chapters = [];
     for (const m of t.matchAll(CH_RE)) {
       const c = at(m.index);
       const ref = c && validate(c.book, +m[1], m[2] ? +m[2] : null, m[3] ? +m[3] : null);
-      if (ref) found.push({ ref, confidence: ref.v1 ? 'high' : 'medium', heard: m[0] });
+      if (ref) found.push({ ref, confidence: ref.v1 ? 'high' : 'medium', heard: m[0], at: m.index });
       if (ref && !ref.v1) chapters.push({ index: m.index, ctx: { book: ref.book, ch: ref.ch, v1: null } });
     }
     t = t.replace(CH_RE, (s) => ' '.repeat(s.length));
@@ -159,7 +166,7 @@ export function detectReferences(text, ctx = null) {
     for (const m of t.matchAll(CHV_RE)) {
       const c = at(m.index);
       const ref = c && validate(c.book, +m[1], +m[2], m[3] ? +m[3] : null);
-      if (ref) found.push({ ref, confidence: 'high', heard: m[0] });
+      if (ref) found.push({ ref, confidence: 'high', heard: m[0], at: m.index });
     }
     t = t.replace(CHV_RE, (s) => ' '.repeat(s.length));
     for (const m of t.matchAll(VERSE_RE)) {
@@ -168,7 +175,7 @@ export function detectReferences(text, ctx = null) {
       if (!c) continue;
       let ref = validate(c.book, c.ch, +m[1], m[2] ? +m[2] : null);
       if (!ref && +m[1] >= 20 && +m[1] <= 99) ref = validate(c.book, c.ch, 10 + Math.floor(+m[1] / 10), null);
-      if (ref) found.push({ ref, confidence: ref.v1 === +m[1] ? 'high' : 'medium', heard: m[0] });
+      if (ref) found.push({ ref, confidence: ref.v1 === +m[1] ? 'high' : 'medium', heard: m[0], at: m.index });
     }
     if (ctx && !cueCtx && NEXT_RE.test(t) && ctx.v1) {
       const ref = validate(ctx.book, ctx.ch, (ctx.v2 || ctx.v1) + 1, null);
