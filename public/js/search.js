@@ -1,6 +1,6 @@
 // Local full-text search over the KJV: finds verses the pastor may be quoting or paraphrasing.
 // Free and instant; its top hits become the options the AI chooses from.
-import { BOOKS, chapterCount, verseCount, verseText } from './bible.js';
+import { BOOKS, chapterCount, verseCount, verseText, verseId } from './bible.js';
 
 const STOP = new Set(`a an the and or but of to in on at by for with from into unto upon as is are was were be been being am
 i me my mine we us our you your ye thee thou thy thine he him his she her it its they them their this that these those
@@ -13,7 +13,14 @@ const MODERN = {
   everything: 'all things', everyone: 'whosoever', anyone: 'whosoever', strengthens: 'strengtheneth', strength: 'strengtheneth',
   gives: 'giveth', loves: 'loveth', believes: 'believeth', worry: 'careful', anxious: 'careful', forever: 'everlasting',
   eternal: 'everlasting', only: 'only begotten', shepherd: 'shepherd', lack: 'want', afraid: 'fear',
+  // irregular forms the stemmer can't join ("I ate it" / "I did eat them")
+  ate: 'eat', eaten: 'eat', drank: 'drink', drunk: 'drink', spoke: 'spake speak', spoken: 'speak', knew: 'know', known: 'know',
+  taught: 'teach', brought: 'bring', thought: 'think', bought: 'buy', sought: 'seek', fought: 'fight', caught: 'catch',
+  wrote: 'write', written: 'write', risen: 'rise', chose: 'choose', chosen: 'choose', forgave: 'forgive', forgiven: 'forgive',
+  // (not came/went/saw/gave/took: those words are everywhere, and joining them pulled in the wrong verses)
 };
+
+const MODERN_RE = new RegExp(`\\b(?:${Object.keys(MODERN).join('|')})\\b`, 'g');
 
 const stem = (w) => {
   const s = w.replace(/(ings|ing|eth|est|edst|ed|es|s)$/, '').replace(/e$/, '');
@@ -23,15 +30,16 @@ const tokens = (text) => text.toLowerCase().replace(/[^a-z\s']/g, ' ').replace(/
   .filter((w) => w.length > 1 && !STOP.has(w)).map(stem);
 
 let index = null; // { refs: [[b,c,v]], postings: Map(token → Int32Array of verse ids), toks: [[]], idf: Map }
+let mindex = null; // the same over each verse's KJV words + plain meaning + how preachers say it (data/meanings.json)
 
-export function buildSearchIndex() {
+function makeIndex(textOf) {
   const refs = [], toks = [], post = new Map();
   for (let b = 0; b < BOOKS.length; b++) {
     for (let c = 1; c <= chapterCount(b); c++) {
       for (let v = 1; v <= verseCount(b, c); v++) {
         const id = refs.length;
         refs.push([b, c, v]);
-        const t = tokens(verseText(b, c, v));
+        const t = tokens(textOf(b, c, v, id));
         toks.push(t);
         for (const w of new Set(t)) { if (!post.has(w)) post.set(w, []); post.get(w).push(id); }
       }
@@ -39,8 +47,21 @@ export function buildSearchIndex() {
   }
   const N = refs.length, idf = new Map();
   for (const [w, list] of post) idf.set(w, Math.log(N / list.length));
-  index = { refs, toks, post, idf };
+  return { refs, toks, post, idf };
 }
+export function buildSearchIndex() { index = makeIndex((b, c, v) => verseText(b, c, v)); }
+
+// "Paul said he delights in reproach": the KJV says "I take pleasure in … reproaches", but the verse's meaning says
+// "Paul delights in weakness, insults…". Searching the words of the meanings finds verses he paraphrases.
+let meaningText = null;
+/** a verse's plain meaning, from data/meanings.json ('' until loaded) */
+export const meaningOf = (b, c, v) => (meaningText ? (meaningText[verseId(b, c, v)] || '').split(' | ')[0] : '');
+export function buildMeaningIndex(meanings) {
+  meaningText = meanings;
+  mindex = makeIndex((b, c, v, id) => `${verseText(b, c, v)} ${(meanings[id] || '').replace(/[|;]/g, ' ')}`);
+}
+export const meaningIndexReady = () => !!mindex;
+export function searchMeaningText(text, limit = 8) { return mindex ? searchIn(mindex, text, limit, null) : []; }
 
 /**
  * @param text recent transcript (last ~25 words works best)
@@ -51,8 +72,12 @@ export const spokenTokens = (text) => new Set(tokens(text));
 /** boost: { book, ch } of the passage being preached; its verses rank higher than look-alikes elsewhere */
 export function searchVerses(text, limit = 12, boost = null) {
   if (!index) buildSearchIndex();
+  return searchIn(index, text, limit, boost);
+}
+
+function searchIn(index, text, limit, boost) {
   let modern = text.toLowerCase();
-  for (const [m, k] of Object.entries(MODERN)) modern = modern.replace(new RegExp(`\\b${m}\\b`, 'g'), `${m} ${k}`);
+  modern = modern.replace(MODERN_RE, (w) => `${w} ${MODERN[w]}`);
   const q = tokens(modern);
   const qset = [...new Set(q)].filter((w) => index.post.has(w) && index.idf.get(w) > 1.2); // ignore words in most verses
   if (qset.length < 2) return [];

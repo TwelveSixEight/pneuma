@@ -65,6 +65,38 @@ export async function loadData(onProgress = () => {}) {
   onProgress('Ready');
 }
 
+/* ---------------- verse numbers through the whole Bible (Genesis 1:1 = 0), used by the map and meaning search ---------------- */
+let firstOf = null; // firstOf[b][c-1] = number of that chapter's first verse
+function numbering() {
+  if (firstOf) return;
+  firstOf = []; let n = 0;
+  for (const b of kjv) { firstOf.push(b.c.map((ch) => { const f = n; n += ch.length; return f; })); }
+  firstOf.total = n;
+}
+export const verseId = (b, c, v) => { numbering(); return firstOf[b][c - 1] + v - 1; };
+export function refOfId(id) {
+  numbering();
+  let b = 0;
+  while (b < 65 && firstOf[b + 1][0] <= id) b++;
+  let c = firstOf[b].length;
+  while (c > 1 && firstOf[b][c - 1] > id) c--;
+  return { book: b, ch: c, v1: id - firstOf[b][c - 1] + 1, v2: null };
+}
+
+// The Bible's own map: verses linked to each other (OpenBible.info cross references, CC-BY; tools/build_xrefs.py)
+let xr = null;
+export async function loadXrefs() {
+  if (!xr) { try { xr = (await (await fetch('data/xrefs.json')).json()).x; } catch { xr = null; } }
+  return !!xr;
+}
+/** verse ids linked to a verse, strongest first: [{ id, votes }] */
+export function xrefsOf(b, c, v) {
+  const row = xr?.[verseId(b, c, v)] || [];
+  const out = [];
+  for (let i = 0; i < row.length; i += 2) out.push({ id: row[i], votes: row[i + 1] });
+  return out;
+}
+
 export const chapterCount = (b) => kjv[b].c.length;
 export const verseCount = (b, c) => (kjv[b].c[c - 1] || []).length;
 export const verseText = (b, c, v) => (kjv[b].c[c - 1] || [])[v - 1];

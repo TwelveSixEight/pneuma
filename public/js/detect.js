@@ -62,6 +62,7 @@ const REF_RE = new RegExp(
   String.raw`\b(${BOOK_RE})\s+(?:chapter\s+)?(\d+)(?:(?::|\s+verse\s+|\s+and\s+verse\s+|\s+)(\d+)(?!\s+(?:${NUMBERED})\b)${RANGE})?\b`, 'g');
 const CH_RE = new RegExp(String.raw`\bchapter\s+(\d+)(?:(?:\s+(?:and\s+)?(?:verse|is)\s+|\s+)(\d+)${RANGE})?\b`, 'g'); // "chapter 5 is 13" = 5:13
 const CHV_RE = new RegExp(String.raw`(?<!verse\s)\b(\d{1,3})\s+verse\s+(\d{1,3})${RANGE}\b`, 'g'); // not "verse 4 verse 4" // spoken form only: "6:30" could be a time
+const LATER_RE = /\b(?:will|ll|shall|going to|gonna)\s+(?:come|go|get|return)\s+(?:back\s+)?to\s+(?:the\s+)?$/;
 const VERSE_RE = new RegExp(String.raw`\b(?:verse|v)\s+(\d+)${RANGE}\b`, 'g');
 export const NEXT_RE = /\b(next verse|following verse|verse after that|next slide|(?:turn|move|go|push) (?:the verse |it |the slide )?forward)\b/;
 
@@ -145,10 +146,13 @@ export function detectReferences(text, ctx = null) {
   const cueCtx = cue && !found.some((f) => f.ref.book === cue.book) && ctx?.book !== cue.book ? { book: cue.book, ch: null, v1: null } : null;
   const at = (i) => (cueCtx && i >= cue.index ? cueCtx : ctx);
   if (ctx || cueCtx) {
+    // "come to chapter 3. Go to the verse 5": a chapter called on its own is where the verse numbers after it are
+    const chapters = [];
     for (const m of t.matchAll(CH_RE)) {
       const c = at(m.index);
       const ref = c && validate(c.book, +m[1], m[2] ? +m[2] : null, m[3] ? +m[3] : null);
       if (ref) found.push({ ref, confidence: ref.v1 ? 'high' : 'medium', heard: m[0] });
+      if (ref && !ref.v1) chapters.push({ index: m.index, ctx: { book: ref.book, ch: ref.ch, v1: null } });
     }
     t = t.replace(CH_RE, (s) => ' '.repeat(s.length));
     // "61 verse 5" with the book said earlier: chapter 61 of the current book
@@ -159,7 +163,8 @@ export function detectReferences(text, ctx = null) {
     }
     t = t.replace(CHV_RE, (s) => ' '.repeat(s.length));
     for (const m of t.matchAll(VERSE_RE)) {
-      const c = at(m.index);
+      if (LATER_RE.test(t.slice(Math.max(0, m.index - 30), m.index))) continue; // "we'll come back to the verse 1" (later)
+      const c = chapters.filter((x) => x.index < m.index).pop()?.ctx || at(m.index);
       if (!c) continue;
       let ref = validate(c.book, c.ch, +m[1], m[2] ? +m[2] : null);
       if (!ref && +m[1] >= 20 && +m[1] <= 99) ref = validate(c.book, c.ch, 10 + Math.floor(+m[1] / 10), null);

@@ -3,7 +3,7 @@
 // knowledge; local search results are passed along as hints. Jev (optional) can only choose among search results.
 // Every answer is checked against the local KJV/Strong's data before it can reach the screen.
 import { refLabel, verseText, strongsEntry, allStrongs, verseWords } from './bible.js';
-import { searchVerses, spokenTokens } from './search.js';
+import { searchVerses, spokenTokens, searchMeaningText, meaningOf } from './search.js';
 import { detectReferences, detectStrongs, phon } from './detect.js';
 
 export const ENGINES = {
@@ -15,6 +15,7 @@ export const ENGINES = {
 };
 const FALLBACK = 'gemini';
 const MIN_SEARCH_SCORE = 8.5; // below this nothing in the KJV really matches what was said
+const MEANING_HINT_AT = 12;  // meaning-search score worth offering as a choice (ordinary talk stays well under ~20)
 
 const WORD_TRIGGER = /\b(greek|hebrew|aramaic|original|strong'?s|lexicon|the word (?:for|used|here|translated)|transliterat)/i;
 
@@ -23,7 +24,18 @@ export function buildCandidates(win, ctx, onScreen) {
   // verses: search only what was just said, so an earlier quote can't crowd out a new one
   const verses = searchVerses(win.latest, 10, ctx ? { book: ctx.book, ch: ctx.ch } : null)
     .filter((v) => v.score >= MIN_SEARCH_SCORE * 0.5);
-  const strongVerse = verses.length && verses[0].score >= MIN_SEARCH_SCORE;
+  let strongVerse = verses.length && verses[0].score >= MIN_SEARCH_SCORE;
+  // …and by meaning: a paraphrase shares few words with the KJV ("Paul delights in reproach" → 2 Corinthians 12:10),
+  // so verses whose meaning and usual paraphrases match go in too. Jev can only choose among these, so this is what
+  // lets it catch paraphrases at its speed.
+  const meant = searchMeaningText(win.latest, 6).filter((h) => h.score >= MEANING_HINT_AT);
+  const seen = new Set(verses.map((v) => `${v.book}.${v.ch}.${v.v}`));
+  const byMeaning = meant.filter((h) => !seen.has(`${h.book}.${h.ch}.${h.v}`));
+  // the word-search hits Jev always had (10 when the KJV clearly matches, else 5), then up to 5 more by meaning
+  const kept = verses.splice(0, strongVerse ? 10 : 5);
+  verses.length = 0;
+  verses.push(...kept, ...byMeaning.slice(0, 5));
+  if (meant[0] && (!meant[1] || meant[0].score >= meant[1].score * 1.5)) strongVerse = true; // one verse clearly fits
   // words: "Greek" may be in one sentence and the word itself in the next
   const both = `${win.context} ${win.latest}`;
   let words = WORD_TRIGGER.test(win.latest) ? detectStrongs(win.latest, ctx).slice(0, 8)
@@ -35,7 +47,8 @@ export function buildCandidates(win, ctx, onScreen) {
   }
   return {
     strong: !!(strongVerse || words.length),
-    verses: verses.slice(0, strongVerse ? 10 : 5).map((v) => ({ key: refLabel({ book: v.book, ch: v.ch, v1: v.v }), ref: { book: v.book, ch: v.ch, v1: v.v, v2: null }, text: verseText(v.book, v.ch, v.v) })),
+    verses: verses.map((v) => ({ key: refLabel({ book: v.book, ch: v.ch, v1: v.v }), ref: { book: v.book, ch: v.ch, v1: v.v, v2: null },
+      text: verseText(v.book, v.ch, v.v), meaning: meaningOf(v.book, v.ch, v.v) })),
     words: words.map((w) => ({ key: w.id, e: strongsEntry(w.id) })),
   };
 }
@@ -86,7 +99,7 @@ async function askJev(engine, win, onScreen, cands) {
     questions.verse = {
       type: 'choice',
       instructions: 'Which Bible verse is the preacher quoting, paraphrasing or referring to in just_said?',
-      criteria: Object.fromEntries(cands.verses.map((v) => [v.key, v.text])),
+      criteria: Object.fromEntries(cands.verses.map((v) => [v.key, v.meaning ? `${v.text} (In plain words: ${v.meaning})` : v.text])),
     };
     questions.quoting = {
       type: 'noul',
@@ -134,6 +147,13 @@ async function askJev(engine, win, onScreen, cands) {
   return out;
 }
 
+const PASTOR = `How this pastor preaches: fast, with many verses in a short time. He makes the church repeat his words
+("Say forgiven", "say all sin", "say, I'm perfectly forgiven"): those echoes are not new quotes. He calls verses for the
+screen in short bursts: "give me 1 Corinthians 2:10", "come to chapter 3, go to the verse 5" (chapter 3 of the book
+being preached), "the verse 4", "continue to the verse 14", "from the verse 1", "quickly". He corrects himself:
+"give me John 12:32… give me John 16:32, sorry" means John 16:32. In teaching (exposition) he moves between the main
+passage and supporting verses and then returns ("can we return to the 1 John?").`;
+
 /* ---------------- Chat models: structured JSON, validated locally ---------------- */
 const SCHEMA = {
   type: 'json_schema',
@@ -143,7 +163,7 @@ const SCHEMA = {
       type: 'object', additionalProperties: false,
       required: ['meant', 'verses', 'transliteration', 'strongs', 'word_confidence', 'swap_word'],
       properties: {
-        meant: { type: 'string', description: "ONLY if you found a verse or word: what the preacher actually said, mishearings fixed, at most 35 words. Otherwise ''" },
+        meant: { type: 'string', description: "ONLY if you found a verse or word: what the preacher actually said, mishearings fixed, at most 20 words. Otherwise ''" },
         verses: {
           type: 'array', description: 'verses quoted or referred to in Just said, in the order spoken (usually 0 or 1, at most 3)',
           items: { type: 'object', additionalProperties: false, required: ['ref', 'confidence'],
@@ -173,8 +193,9 @@ preached to resolve misheard book names and quotes, then decide:
   order spoken; usually none or one. A spoken reference ("Genesis 3:12") counts, but if the words quoted clearly
   belong to a different verse, give that verse.
   Preachers often call out verse numbers of the passage being read for the operator ("give me verse 4", "verse three
-  quickly", "next verse"), sometimes misheard ("press four", "the best sex" = verse six). Return those as verses in the
-  current passage's chapter, with high confidence when the number is clear.
+  quickly"), sometimes misheard ("press four", "the best sex" = verse six). Return those as verses in the
+  current passage's chapter, with high confidence when the number is clear. "Next", "next verse" need nothing from you:
+  the console steps the screen itself the moment he says it, so don't return the next verse just for that.
 - transliteration + strongs: if the preacher is explaining a Hebrew/Greek word, give the word AND its Strong's number
   (G#### / H####). Always give both or neither.
   If the screen shows a verse with a word highlighted and he says what that word means or should read here ("that and
@@ -198,14 +219,22 @@ preached to resolve misheard book names and quotes, then decide:
   quotes or calls out next are in that book.
 - confidences 0-1. Be strict: general talk about God, greetings and stories are not verses. A vague mention
   ("a word Paul used in Ephesians") is not enough for a confident answer.
-The KJV search hints below may help but may be wrong or irrelevant.`;
+${PASTOR}
+The KJV search hints, meaning matches and likely verses below may help but may be wrong or irrelevant: they are
+candidates, not answers. A paraphrase ("Paul delights in reproach") counts as referring to its verse.
+The operator watches the pastor: a verse the operator put up by hand is where the sermon is, and if they replaced the
+system's pick, that pick was wrong; don't send the screen back to it.`;
   const user = `Passage being preached: ${win.passage || 'unknown'}
 Currently on screen: ${onScreen || 'nothing'}
 Next verses: ${win.next || '(none)'}
 Earlier: "${win.context}"
 Just said: "${win.latest}"${win.alt ? `
 Second recognizer (Whisper) heard around the same time: "${win.alt}"` : ''}
-KJV search hints: ${cands.verses.map((v) => v.key).join(', ') || '(none)'}
+KJV search hints: ${cands.verses.map((v) => v.key).join(', ') || '(none)'}${win.meaningHits ? `
+Verses close in meaning to "Just said": ${win.meaningHits}` : ''}${win.point ? `
+His point right now (from following the whole sermon): ${win.point}` : ''}${win.ready ? `
+Verses he is likely to bring up (from following the whole sermon): ${win.ready}` : ''}${win.operator ? `
+What the operator did by hand: ${win.operator}` : ''}
 Strong's hints: ${cands.words.map((w) => `${w.key} ${w.e.x}`).join(', ') || '(none)'}${win.liveWords ? `
 Original words in the verse on screen: ${win.liveWords}` : ''}`;
   const res = await post('/api/ai', { model: engine.model, max_tokens: 300, response_format: SCHEMA, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] });
@@ -246,6 +275,48 @@ function byTransliteration(word, text) {
   // spelling differs from the dictionary's (shalom/shâlôwm, dunamis/dýnamis): use the famous-words list and fuzzy match
   const hit = detectStrongs(`${lang === 'H' ? 'hebrew' : 'greek'} word ${word}`).find((x) => x.score >= 8);
   return hit?.id || null;
+}
+
+/* ---------------- Thinking ahead: follows the whole sermon in the background ---------------- */
+// Not on the way to the screen: every ~20s it reads the sermon so far and writes down the point he is making and the
+// verses he is likely to bring up next. Those wait on the laptop, so when his words touch one it goes up at once.
+const AHEAD_MODEL = 'google/gemini-3.5-flash-lite'; // measured on real sermon moments: ~0.8s and 6/8 right; Haiku 5.5 took 2-3s, got 2-3/8 and often spent its whole answer thinking
+const AHEAD_SCHEMA = {
+  type: 'json_schema',
+  json_schema: {
+    name: 'sermon_ahead', strict: true,
+    schema: {
+      type: 'object', additionalProperties: false, required: ['point', 'verses'],
+      properties: {
+        point: { type: 'string', description: 'the point he is making right now, max 15 words' },
+        verses: { type: 'array', description: 'verses he is likely to quote, read or allude to next, most likely first (up to 15)', items: { type: 'string', description: "'Book C:V'" } },
+      },
+    },
+  },
+};
+export async function anticipate({ sermon, passage, onScreen, shown, operator }) {
+  const sys = `You follow a live sermon for the church's projection operator, like an experienced operator who knows
+the whole Bible. The transcript comes from speech recognition and has mishearings. Understand the sermon: its main
+text, the argument he is building, the point he is making now and where he is heading. Then list the verses he is
+most likely to quote, read, paraphrase or allude to in the next minute or two: verses that make his current point,
+the next verses of the passage he is reading, verses he named but hasn't read yet, and well-known verses preachers
+use for this point. Most likely first. KJV numbering, "Book C:V".
+${PASTOR}`;
+  const user = `Passage being preached: ${passage || 'unknown'}
+On screen now: ${onScreen || 'nothing'}
+Already shown: ${shown || 'nothing yet'}${operator ? `
+What the operator did by hand (they watch the pastor; trust their choices): ${operator}` : ''}
+Sermon so far (most recent last):
+"${sermon}"`;
+  const res = await post('/api/ai', { model: AHEAD_MODEL, max_tokens: 300, response_format: AHEAD_SCHEMA, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] });
+  let j = {};
+  try { j = JSON.parse(res.content.replace(/^```(json)?|```$/g, '').trim()); } catch {}
+  const refs = [];
+  for (const s of (Array.isArray(j.verses) ? j.verses : []).slice(0, 15)) {
+    const r = detectReferences(String(s))[0]; // validated against the real KJV
+    if (r?.ref.v1) refs.push(r.ref);
+  }
+  return { point: String(j.point || '').slice(0, 120), refs, ms: res.ms };
 }
 
 /** Runs one AI decision. Falls back to Gemini if Jev is unavailable. */
