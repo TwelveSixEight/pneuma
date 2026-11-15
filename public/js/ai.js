@@ -152,7 +152,10 @@ const PASTOR = `How this pastor preaches: fast, with many verses in a short time
 screen in short bursts: "give me 1 Corinthians 2:10", "come to chapter 3, go to the verse 5" (chapter 3 of the book
 being preached), "the verse 4", "continue to the verse 14", "from the verse 1", "quickly". He corrects himself:
 "give me John 12:32… give me John 16:32, sorry" means John 16:32. In teaching (exposition) he moves between the main
-passage and supporting verses and then returns ("can we return to the 1 John?").`;
+passage and supporting verses and then returns ("can we return to the 1 John?"). "So that we come back to the verse
+9", "we'll come back to verse 1" announce a verse for LATER: not a verse to show now. A bare "the verse 4" belongs to
+the chapter he last called ("come to Hebrews chapter 10 … the verse 4" = Hebrews 10:4), even after he recalls a verse
+from elsewhere in between.`;
 
 /* ---------------- Chat models: structured JSON, validated locally ---------------- */
 const SCHEMA = {

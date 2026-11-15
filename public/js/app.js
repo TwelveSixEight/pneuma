@@ -296,7 +296,7 @@ function queueInterim(text) {
 // Chrome only finishes a sentence when the speaker pauses; a pastor who never pauses stays grey for a minute, and
 // everything waiting on finished text waits with him. So once ~25 words are pending, all but the last few (which
 // Chrome may still correct) are taken as finished here; Chrome's own final then only adds the words after them.
-const SOFT_AT = 25, SOFT_KEEP = 6;
+const SOFT_AT = 10, SOFT_KEEP = 4;
 let softDone = 0; // words of Chrome's current sentence already taken as finished
 function chromeInterim(full) {
   const w = full.trim().split(/\s+/).filter(Boolean);
@@ -305,7 +305,7 @@ function chromeInterim(full) {
     softDone = upto;
     clearTimeout(interimTimer);
     dropQueuedInterim();
-    onFinal(piece);
+    onFinal(piece, { soft: true });
   }
   const rest = w.slice(softDone).join(' ');
   setInterim(rest);
@@ -346,6 +346,10 @@ function handleInterim(text) {
 const NEXT_WORD = /\b(?:next(?:\s+(?:verse|slide|one|please|quickly|again))*(?=\s*(?:[.,!?;:]|$|next\b|please\b|quickly\b|verse\b|slide\b|one\b))|following verse|verse after that|(?:turn|move|go|push) (?:the verse |it |the slide )?forward)/gi;
 const NEXT_REPEAT_MS = 2500;
 const SPOKEN_HOLD_MS = 6000;
+// after he names a verse he reads or retells it, often with another verse's words mixed in ("Acts 10:43… through
+// this man is preached unto you", which is Acts 13:38): for this many words a quote or meaning match only lists
+const NAMED_HOLD_WORDS = 35;
+const namedHold = (words) => words - (ai.namedAt ?? -1e9) < NAMED_HOLD_WORDS;
 const nextSaid = { pos: -1, at: 0 };
 function nextCommand(text, startWord) {
   const live = liveVerse();
@@ -375,8 +379,13 @@ function quickQuote(text) {
   if (since < 6) return;
   const said = `${ai.finals.slice(-1).join(' ')} ${text}`.split(/\s+/).filter(Boolean).slice(-Math.min(16, since)).join(' ');
   const [a, b] = searchVerses(said, 2);
+  if (a && readingLive(said) && !insideLive({ book: a.book, ch: a.ch, v1: a.v })) return;
   if (!a || a.bigrams < 3 || a.coverage < 0.3 || a.score < 25 || (b && a.score < b.score * 1.3)) return;
   const ref = fixJohn({ book: a.book, ch: a.ch, v1: a.v, v2: null }, said);
+  if (namedHold(ai.words + countWords(text)) && !insideLive(ref)) {
+    ingest([{ kind: 'verse', ref, confidence: 'low', heard: 'quoted (he named another verse just now)' }]);
+    return;
+  }
   // a slower AI answer about what came before must not pull an older verse back over this one
   ingest([{ kind: 'verse', ref, confidence: 'high', heard: 'quoted' }], { onProject: () => { ai.lastProjectedSeq = ai.seq + 1; } });
 }
@@ -401,7 +410,10 @@ function followAlong(text) {
 function handleText(text, { interim = false, fresh = text, settled = true } = {}) {
   if (!interim) { askedVersion(fresh); trySwap(text); } // includes the end of the previous piece: "…here it means" | "even"
   let items = [];
-  const found = detectReferences(text, callCtx());
+  // the words carried over from the last piece only complete a reference split across the cut ("Song of" |
+  // "Solomon 2"); a reference wholly inside them was already handled there, with the words before it
+  const carried = text.length > fresh.length ? normalize(text.slice(0, text.length - fresh.length)).length : 0;
+  const found = detectReferences(text, callCtx()).filter((r) => r.at == null || r.at + r.heard.length > carried);
   // a book cue ("come to Hebrews…") counts for what he says next, not for the verse calls earlier in this same piece
   const cue = bookCue(fresh);
   if (cue !== null && cue !== state.ctx?.book && cue !== activeCue()?.book && !found.some((r) => r.ref.book === cue)) state.cue = { book: cue, at: Date.now() };
@@ -440,6 +452,14 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
   // "the Greek word for draw" while John 12:32 is up: the verse's own tag says which word (G1670).
   // Wins over weak dictionary guesses, but not over a word he clearly named ("Israel" → H3478).
   // Only the new words count: a "Greek" left over from the previous sentence doesn't.
+  // …or "that word remission is…" pointing at a word of the verse on screen (the Greek itself is often misheard:
+  // aphesis came out as "a phrase… a degree"), so the word is picked from the verse, not from the sound
+  const pointed = live && !/\b(greek|hebrew|aramaic|original)\b/i.test(fresh) && fresh.match(/\b(?:that|this|the)\s+word\s+["“']?([a-z]{3,})/i);
+  const pointedId = pointed && verseHasWord(live, pointed[1]) ? onScreenWords(live, `the word ${pointed[1]}`)[0] : null;
+  if (pointedId && !words.some((s) => s.score >= 8)) {
+    items = items.filter((x) => x.kind !== 'strongs');
+    items.push({ kind: 'strongs', id: pointedId, why: `“the word ${pointed[1].toLowerCase()}” in the verse on screen`, confidence: 'high' });
+  }
   if (live && /\b(greek|hebrew|aramaic|original)\b/i.test(fresh) && !words.some((s) => s.score >= 8)) {
     const [best, ...rest] = onScreenWords(live, fresh);
     if (best) {
@@ -611,6 +631,7 @@ function handleAIResult(r, seq, engineKey, win = null) {
       // several verses in one stretch of speech: newest first, so the last one mentioned is what goes on screen
       // "next…": the console already stepped; a late "next verse" from the AI would step a second time
       const live = liveVerse(), saidNext = win && new RegExp(NEXT_WORD.source, 'i').test(win.latest.split(/\s+/).slice(-12).join(' '));
+      const reading = win && readingLive(win.latest.split(/\s+/).slice(-15).join(' '));
       for (const v of [...(r.verses || (r.verse ? [r.verse] : []))].reverse()) {
         if (saidNext && live && v.ref.book === live.book && v.ref.ch === live.ch && v.ref.v1 >= live.v1 && v.ref.v1 <= (live.v2 || live.v1) + 2) continue;
         v.ref = fixJohn(v.ref, r.meant || '');
@@ -623,6 +644,7 @@ function handleAIResult(r, seq, engineKey, win = null) {
         // Jev only matches words; it can't tell he announced another book, so a borderline cross-book pick waits
         // in the list — but once it's this sure (quoting-ness × choice already folds both in), trust it like any other.
         if (engineKey === 'jev' && state.ctx && v.ref.book !== state.ctx.book && v.confidence < JEV_CROSS_BOOK_AT) c = 'low';
+        if (reading && !insideLive(v.ref)) c = 'low'; // he's reading the verse on screen: suggest, don't replace it
         items.push({ kind: 'verse', ref: v.ref, confidence: c, anchor: named.has(v.ref.book) || activeCue()?.book === v.ref.book, heard: `AI ${Math.round(v.confidence * 100)}%` });
       }
       // "here kai means even": the AI heard which meaning he gave the word on screen
@@ -646,15 +668,16 @@ function handleAIResult(r, seq, engineKey, win = null) {
 }
 
 // A finished sentence: rules first (instant), then the AI on the last ~30 words
-function onFinal(text) {
+function onFinal(text, { soft = false } = {}) {
   finalText = text;
   try {
+    // references he said first: a quote check must know he just named a verse in these same words
+    const found = handleText(`${tail} ${text}`, { fresh: text });
     followAlong(text);
     quickQuote(text);
-    const found = handleText(`${tail} ${text}`, { fresh: text });
-    addFinal(text, found);
+    addFinal(text, found, { soft });
   } finally { finalText = null; }
-  tail = text.trim().split(/\s+/).slice(-4).join(' ');
+  tail = `${tail} ${text}`.trim().split(/\s+/).slice(-8).join(' '); // across short pieces: "so that we come back to the | verse 9"
   ai.finals.push(text);
   ai.finals = ai.finals.slice(-12);
   ai.words += countWords(text);
@@ -663,7 +686,8 @@ function onFinal(text) {
   followSermon(text);
   meaningCheck('', { final: true });
   // the end of the piece: check whatever the mid-speech checks haven't covered yet
-  if (ai.words - ai.checkedAt >= 4 || ai.words < AI_STEP) { ai.checkedAt = ai.words; scheduleAI(aiWindow(), { final: true }); }
+  // a real end of sentence is checked once 4+ new words are in; a piece cut mid-speech (soft) on the usual ~10-word step
+  if (ai.words - ai.checkedAt >= (soft ? AI_STEP : 4) || ai.words < AI_STEP) { ai.checkedAt = ai.words; scheduleAI(aiWindow(), { final: true }); }
 }
 // Mid-speech: check every ~10 new words, so each quote in a long paragraph gets looked at while it's being said.
 // These checks are queued, never dropped: skipping one could skip a whole quote.
@@ -734,6 +758,36 @@ function readyList() {
   }
   return ready;
 }
+// He's reading the verse that's on screen ("through this man is preached unto you…" with Acts 10:43 up): those
+// words also fit look-alikes (Acts 13:38 says nearly the same), but nothing replaces the verse he's reading.
+/** the Greek/Hebrew words of a passage as he'd say them ("aphesis"), plus the famous ones, for the listener to expect */
+function originalWords(ref) {
+  const out = [];
+  for (let v = ref.v1 || 1; v <= Math.min(ref.v2 || ref.v1 || 1, (ref.v1 || 1) + 5); v++) {
+    for (const x of verseWords(ref.book, ref.ch, v)) {
+      const e = x.id && strongsEntry(x.id);
+      const said = e?.x && e.x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z ]/g, '').trim();
+      if (said && said.length >= 4) out.push(said.toLowerCase());
+    }
+  }
+  return [...new Set(out)].slice(0, 60);
+}
+/** "remission" is one of the English words of the verse(s) on screen */
+function verseHasWord(live, word) {
+  const re = new RegExp(`\\b${word.toLowerCase()}\\b`, 'i');
+  for (let v = live.v1; v <= (live.v2 || live.v1); v++) if (re.test(verseText(live.book, live.ch, v))) return true;
+  return false;
+}
+function readingLive(said) {
+  const live = liveVerse();
+  if (!live) return false;
+  const verse = new Set();
+  for (let v = live.v1; v <= (live.v2 || live.v1); v++) spokenTokens(verseText(live.book, live.ch, v)).forEach((t) => verse.add(t));
+  const heard = spokenTokens(said);
+  let hits = 0;
+  for (const t of heard) if (verse.has(t)) hits++;
+  return hits >= 3 && hits / heard.size >= 0.4;
+}
 // stemmed words he's said 6+ times in the last ~600 words
 const THEME_WORDS = 600, THEME_MIN = 6;
 let themeCache = { at: -1, set: new Set() };
@@ -758,6 +812,7 @@ function meaningCheck(text, { final = false } = {}) {
   const said = words.filter((w) => { const t = [...spokenTokens(w)][0]; return !t || !theme.has(t); }).join(' ');
   if (said.split(' ').length < 4) return;
   const spoken = words.join(' ');
+  if (readingLive(spoken)) return;
   const refs = detectReferences(spoken);
   if (refs.some((x) => x.passing)) return; // a survey of books, not a quote
   const ready = readyList();
@@ -782,6 +837,7 @@ function meaningCheck(text, { final = false } = {}) {
     || ((!b || a.score >= b.score * NAMED_CLEAR) && clear && a.score >= NAMED_AT && QUOTE.test(spoken))) item = { ref: refOfId(a.id), confidence: 'high', heard: `meaning ${Math.round(a.score)}` };
   else if (clear && a.score >= MEANING_LIST_AT) item = { ref: refOfId(a.id), confidence: 'low', heard: `meaning ${Math.round(a.score)}` };
   if (!item) return;
+  if (namedHold(total) && item.confidence === 'high' && !insideLive(item.ref)) item.confidence = 'low';
   item.ref = fixJohn(item.ref, spoken);
   ingest([{ kind: 'verse', ...item }], { onProject: () => { ai.lastProjectedSeq = ai.seq + 1; thinkAhead({ soon: true }); } });
 }
@@ -791,23 +847,36 @@ function project(it, { auto = false } = {}) {
   if (auto && it.kind === 'verse' && version.temp && Date.now() - version.askedAt > 8000) setVersion(version.base, { reshow: false });
   if (it.kind === 'strongs' && wordMode.inVerse && !it.asCard) {
     const base = liveVerse();
-    if (base && verseHas(base, it.id)) return showWord(base, it.id, { said: it.said || ai.finals.slice(-2).join(' ') });
+    if (base && verseHas(base, it.id)) {
+      const r = showWord(base, it.id, { said: it.said || ai.finals.slice(-2).join(' ') });
+      addProjectLine(it, auto, '');
+      return r;
+    }
   }
   if (it.kind === 'strongs') lastWordBase = liveVerse() || lastWordBase;
   const before = state.live && !state.blank ? (isVerseLike(state.live) ? refLabel(liveVerse()) : state.live.id || state.live.label || '') : '';
-  show(it.kind === 'verse' ? versePayload(it.ref) : strongsPayload(it.id), it.anchor !== false);
+  // Which chapter "verse 5" means afterwards: the one he called ("come to Hebrews chapter 10", "Hebrews 10:4") or the
+  // operator put up. A verse he quoted from memory or the AI/meaning search recognised (1 John 3:5 recalled in the
+  // middle of Hebrews 10) is a reference, not where his Bible is open: "verse 10" after it is still Hebrews 10:10.
+  const anchor = !auto || 'again' in it || it.anchor === true;
+  show(it.kind === 'verse' ? versePayload(it.ref) : strongsPayload(it.id), anchor);
   // Whatever goes up — said, quoted, "next", or the operator's click — an AI answer about the words before it
   // must not pull the screen back to an older verse (that's the "it showed the right verse, then switched back").
   if (!/^AI\b/.test(it.heard || '')) ai.lastProjectedSeq = Math.max(ai.lastProjectedSeq, ai.seq + 1);
   // he named this verse himself: for a few seconds the AI, still reading the words around it ("we come back to the
   // verse 9… go to the verse 5"), may only suggest, not replace it
-  ai.holdUntil = auto && it.kind === 'verse' && 'again' in it ? Date.now() + SPOKEN_HOLD_MS : 0; // ('again': a reference he said)
+  const named = auto && it.kind === 'verse' && 'again' in it; // ('again': only references he said carry it)
+  ai.holdUntil = named ? Date.now() + SPOKEN_HOLD_MS : 0;
+  if (named) ai.namedAt = finalText !== null ? ai.words + countWords(finalText) : ai.heardWords;
+  else if (!auto) ai.namedAt = -1e9; // the operator chose: no hold
   ai.projWords = ai.heardWords; // the meaning and quote checks start afresh from here
+  if (it.kind === 'verse') pro?.setKeyterms?.(originalWords(it.ref));
   addProjectLine(it, auto, before);
 }
 // "▶ 1 John 2:12 · he said it" in the transcript, right where it happened: which verse went up, and why
 function projectReason(it, auto) {
   if (!auto) return 'you put it up';
+  if (it.kind === 'strongs') return `word study: ${strongsEntry(it.id)?.x || it.id}${it.why ? ` (${it.why})` : ''}`;
   const h = it.heard || it.why || '';
   if (h === 'next') return 'he said “next”';
   if (h === 'quoted') return 'he quoted it word for word';
@@ -906,7 +975,7 @@ $('queue').addEventListener('click', (e) => {
 /* ---------------- transcript ---------------- */
 const transcript = $('transcript');
 let interimEl = null;
-function addFinal(text, items) {
+function addFinal(text, items, { soft = false } = {}) {
   transcript.querySelector('.muted')?.remove();
   let html = sentenceHTML(text);
   // the marks show what went on screen; after the sentence, only what was heard and left in the list (once each)
@@ -914,8 +983,17 @@ function addFinal(text, items) {
   const label = (it) => (it.kind === 'verse' ? refLabel(it.ref) : it.id);
   items = items.filter((it, i) => !shownHere.has(label(it)) && !insideLive(it.ref || {}) && items.findIndex((x) => label(x) === label(it)) === i);
   if (items.length) html += ` <mark>listed: ${items.map((it) => esc(it.kind === 'verse' ? refLabel(it.ref) : it.id)).join(', ')}</mark>`;
+  // pieces of one long sentence (taken as finished every few words) continue the same paragraph
+  const last = (interimEl?.parentNode === transcript ? interimEl.previousElementSibling : transcript.lastElementChild);
+  if (last?.classList.contains('open')) {
+    last.insertAdjacentHTML('beforeend', ` ${html}`);
+    last.classList.toggle('open', soft);
+    scrollTranscript();
+    return;
+  }
   const p = document.createElement('p');
   p.innerHTML = html;
+  if (soft) p.classList.add('open');
   transcript.insertBefore(p, interimEl?.parentNode === transcript ? interimEl : null);
   while (transcript.children.length > 200) transcript.firstChild.remove();
   transcript.scrollTop = transcript.scrollHeight;
@@ -1050,8 +1128,8 @@ async function startListening() {
   if (dgMode()) {
     // Deepgram live: words arrive as they're spoken, so no Chrome helper is needed
     pro = new DeepgramListener({
-      onInterim: (t) => { setInterim(t); queueInterim(t); },
-      onFinal: (t) => { clearTimeout(interimTimer); dropQueuedInterim(); setInterim(''); onFinal(t); },
+      onInterim: (t) => chromeInterim(t), // same as Chrome: long turns turn white every few words
+      onFinal: (t) => chromeFinal(t),
       onStatus: () => setStatus('Listening · Deepgram live', true),
       onError: (msg) => setStatus(`Listening · Deepgram: ${msg.slice(0, 80)}`, true),
     });
@@ -1059,8 +1137,8 @@ async function startListening() {
   } else if (asMode()) {
     // AssemblyAI live: words arrive as they're spoken, so no Chrome helper is needed
     pro = new AssemblyAIListener({
-      onInterim: (t) => { setInterim(t); queueInterim(t); },
-      onFinal: (t) => { clearTimeout(interimTimer); dropQueuedInterim(); setInterim(''); onFinal(t); },
+      onInterim: (t) => chromeInterim(t), // same as Chrome: long turns turn white every few words
+      onFinal: (t) => chromeFinal(t),
       onStatus: () => setStatus('Listening · AssemblyAI live', true),
       onError: (msg) => setStatus(`Listening · AssemblyAI: ${msg.slice(0, 80)}`, true),
     });

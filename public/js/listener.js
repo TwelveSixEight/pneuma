@@ -318,6 +318,7 @@ export class AssemblyAIListener {
     const params = new URLSearchParams({
       sample_rate: String(RATE), format_turns: 'true', speech_model: 'universal-3-6-pro', token: d.token,
     });
+    if (this.keyterms?.length) params.set('keyterms_prompt', JSON.stringify(this.keyterms));
     const ws = new WebSocket(`wss://streaming.assemblyai.com/v3/ws?${params}`);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
@@ -333,6 +334,16 @@ export class AssemblyAIListener {
       this.onError?.(`connection closed (${e.code}${e.reason ? ' ' + e.reason : ''}), reconnecting`);
       setTimeout(() => this.running && this.connect().catch((err) => this.onError?.(err.message)), 800);
     };
+  }
+
+  /** words to expect: the Greek/Hebrew words of the verse on screen ("aphesis", not "a phrase… a degree") */
+  setKeyterms(list) {
+    const terms = [...new Set(list)].slice(0, 100);
+    if (JSON.stringify(terms) === JSON.stringify(this.keyterms || [])) return;
+    this.keyterms = terms;
+    if (this.ws?.readyState === 1) {
+      try { this.ws.send(JSON.stringify({ type: 'UpdateConfiguration', keyterms_prompt: terms })); } catch {}
+    }
   }
 
   message(m) {
