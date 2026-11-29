@@ -390,3 +390,33 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: v
 .transcript span.mark { display: inline; margin: 0 2px; padding: 1px 6px; border-radius: 4px; line-height: 1.9; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .transcript span.mark.proj-line { font-size: 12px; }
 .transcript span.mark.ai-line { font-size: 12px; color: var(--muted); background: rgba(127, 127, 127, 0.1); }
+
+/* ---------- your own songs & slides ---------- */
+.add-btn { margin-left: auto; padding: 3px 8px; font-size: 11.5px; font-weight: 600; color: var(--fg-2); }
+.ph-aside + .add-btn { margin-left: 8px; }
+.add-btn + .collapse { margin-left: 4px; }
+.songs .song { position: relative; }
+.songs .song-edit { position: absolute; right: 6px; top: 6px; padding: 2px 8px; font-size: 11px; background: var(--raise); display: none; }
+.songs .song:hover .song-edit { display: inline-flex; }
+.svc button.mine { border-style: dashed; }
+dialog.lib { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; background: var(--panel); color: var(--fg);
+  border: 1px solid var(--line-2); box-shadow: 8px 8px 0 rgba(0, 0, 0, .5); }
+dialog.lib::backdrop { background: rgba(0, 0, 0, .55); }
+dialog.lib form { display: flex; flex-direction: column; gap: 12px; padding: 16px; max-height: calc(100vh - 48px); box-sizing: border-box; }
+dialog.lib form[hidden] { display: none; }
+.lib-head h3 { margin: 0; font-size: 15px; }
+.lib-field { display: grid; gap: 5px; font-size: 12px; color: var(--fg-2); }
+.lib-field em { font-style: normal; color: var(--muted); margin-left: 6px; }
+.lib-field input, .lib-field textarea { width: 100%; box-sizing: border-box; background: var(--raise); color: var(--fg); border: 1px solid var(--line);
+  border-radius: var(--r); padding: 9px 11px; font: 14px/1.45 inherit; resize: vertical; }
+.lib-field input:focus, .lib-field textarea:focus { outline: none; border-color: var(--sel); }
+.lib-field.grow textarea { min-height: 260px; font-family: var(--mono); font-size: 13px; }
+.lib-note { margin: 0; font-size: 12px; color: var(--muted); min-height: 1em; }
+.lib-actions { display: flex; gap: 8px; align-items: center; }
+.lib-actions .sp { flex: 1; }
+.lib-actions .danger { color: #ff9a85; }
+.lib-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.lib-list:empty::before { content: 'No slides of your own yet. Fill in the form to add one.'; font-size: 12px; color: var(--muted); }
+.lib-list button { font-size: 12px; padding: 4px 10px; }
+.lib-list button.on { border-color: var(--sel); color: var(--fg); }
+.lib-err { margin: 0 16px 14px; color: #ff9a85; font-size: 12px; }

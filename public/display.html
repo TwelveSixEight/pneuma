@@ -27,12 +27,13 @@
   /* ---------- service slides ---------- */
   .pill { display: inline-block; font-family: 'Inter Tight', Inter, sans-serif; font-weight: 600; text-transform: uppercase;
     letter-spacing: .26em; font-size: calc(1.25 * var(--u)); color: var(--accent); border: 2px solid var(--accent); padding: .75em 1.2em .7em 1.45em; }
-  .title { font-weight: 600; font-size: calc(6.4 * var(--u)); line-height: 1.08; max-width: 80cqw; text-wrap: balance; letter-spacing: -.015em; }
+  .title { font-weight: 600; font-size: calc(7.2 * var(--u)); line-height: 1.08; max-width: 80cqw; text-wrap: balance; letter-spacing: -.015em; }
   .lead { color: var(--muted); font-size: calc(2.6 * var(--u)); margin-top: 3.5cqh; font-style: italic; text-wrap: balance; }
   .welcome-logo { height: 15cqh; max-width: 50cqw; object-fit: contain; margin-bottom: 7cqh; }
   .quote { font-size: calc(5 * var(--u)); line-height: 1.2; font-weight: 500; max-width: 78cqw; text-wrap: balance; margin: 5cqh 0 4.5cqh; letter-spacing: -.01em; }
   .quote .qm { color: var(--accent); }
-  .qref { margin: 0; font-size: calc(2.4 * var(--u)); }
+  .qref { margin: 0; }
+  .ref.qref { font-size: calc(3 * var(--u)); }
 
   /* ---------- offering ---------- */
   .offer { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 5cqw; align-items: center; }
@@ -69,7 +70,7 @@
     padding: 8cqh 7.5cqw 6cqh; box-sizing: border-box; transition: opacity .35s ease; }
   #stage.hidden { opacity: 0; }
   /* the scripture reference: book in italic accent, chapter:verse upright, version small; no dash */
-  .ref { display: flex; align-items: baseline; gap: .45em; font-family: var(--serif); font-size: calc(2.7 * var(--u)); line-height: 1; margin-bottom: 3.6cqh; }
+  .ref { display: flex; align-items: baseline; gap: .45em; font-family: var(--serif); font-size: calc(3.2 * var(--u)); line-height: 1; margin-bottom: 3.6cqh; }
   .ref .bk { color: var(--accent); font-weight: 500; }
   .ref .cv { color: var(--fg); font-weight: 600; font-variant-numeric: lining-nums; }
   .ref .tr { font-family: 'Inter Tight', Inter, sans-serif; font-size: .46em; font-weight: 600; letter-spacing: .18em; color: var(--muted);
@@ -249,13 +250,13 @@
         const kicker = p.kicker && p.kicker !== p.church ? `<div class="pill">${esc(p.kicker)}</div>` : '';
         stage.innerHTML = `<img class="welcome-logo" src="${LOGO}" alt="" onerror="this.remove()">${kicker}
           <div class="title">${esc(p.title)}</div>${p.sub ? `<div class="lead">${esc(p.sub)}</div>` : ''}`;
-        fit(stage.querySelector('.title'), Math.round(frameW() * 0.064), 20);
+        fit(stage.querySelector('.title'), Math.round(frameW() * 0.072), 20);
       } else if (p.type === 'service') {
         // a verse for this part of the service: label, the verse, where it's from
         stage.innerHTML = `<div class="pill">${esc(p.kicker)}</div>
           <div class="quote"><span class="qm">“</span>${esc(String(p.title).replace(/^[“"]|[”"]$/g, ''))}<span class="qm">”</span></div>
           ${p.sub ? refHTML(p.sub, '', 'qref') : ''}`;
-        fit(stage.querySelector('.quote'), Math.round(frameW() * 0.046), 20);
+        fit(stage.querySelector('.quote'), Math.round(frameW() * 0.052), 20);
       } else if (p.type === 'offering') {
         const m = p.momo || {};
         const digits = String(m.number || '').trim().split(/\s+/).map((g) => `<span>${esc(g)}</span>`).join('');

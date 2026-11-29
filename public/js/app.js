@@ -1,8 +1,8 @@
 import { BOOKS, loadData, versePayload, strongsPayload, refLabel, verseCount, chapterCount, strongsEntry, verseText, loadTags, verseWords, wordVersePayload, meaningsOf, findWord, loadXrefs, xrefsOf, verseId, refOfId } from './bible.js';
 import { detectReferences, detectStrongs, NEXT_RE, normalize, bookCue } from './detect.js';
-import { decide, ENGINES, onScreenWords, anticipate } from './ai.js';
+import { decide, ENGINES, onScreenWords, anticipate, askWord, WORD_CUE } from './ai.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
-import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor } from './versions.js';
+import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
 import { ProListener, DeepgramListener, AssemblyAIListener, LISTENERS } from './listener.js';
 import { searchAll, searchSongs, warmUp } from './lookup.js';
 import { icon, paintIcons } from './icons.js';
@@ -234,22 +234,54 @@ function showWord(base, id, { swap = '', said = '', focus } = {}) {
   state.word = { base, id, focus: f, swap };
   show(p);
 }
-// "here kai means even", "better translated also", "it should read 'even'": swap the word on screen
-const SWAP_RE = /\b(?:means?|meaning|translated(?: as)?|rendered(?: as)?|reads?(?: as)?|should (?:be|read)|could be|better (?:translated |rendered )?(?:as )?|rather|which is|implies|carries the idea of)\s+(?:as\s+)?["“']?((?:to |a |an |the )?[a-z]+)/gi;
-function trySwap(text) {
-  if (state.live?.type !== 'wordverse' || !state.word || state.blank) return false;
-  const known = meaningsOf(state.word.id);
-  const orig = state.live.verses.flatMap((v) => v.parts.filter((x) => x.hl).map((x) => x.t.toLowerCase()));
-  let pick = '';
-  for (const m of text.matchAll(SWAP_RE)) {
-    const w = m[1].toLowerCase().replace(/^(to|a|an|the) /, '');
-    if (w.length < 2 || orig.includes(w) || ['that', 'this', 'it', 'what', 'not', 'in', 'of', 'so'].includes(w) && !known.match(new RegExp(`\\b${w}\\b`))) continue;
-    const stemmed = [w, w.replace(/(ing|ed|s)$/, ''), w.replace(/(ing|ed)$/, 'e')].find((x) => x.length >= 2 && new RegExp(`\\b${x}\\b`).test(known));
-    if (stemmed) pick = stemmed === w ? m[1].replace(/^(a|an|the) /i, '') : stemmed; // last one he said wins
-  }
-  if (!pick || pick === state.word.swap) return false;
-  showWord(state.word.base, state.word.id, { swap: pick, focus: state.word.focus });
-  return true;
+// Word studies by meaning (js/ai.js askWord). The moment he says "Greek", "Hebrew", "the original"… with a verse on
+// screen, an AI starts reading him: which word of the verse is he explaining, and what does he say it means
+// ("workmanship… a Greek word poema, it means we are his masterpiece"). The word study and its meaning go up as soon
+// as it knows, without waiting for the word study to be on screen first. It keeps reading for ~45 words after the
+// cue, and for the first 2 minutes of a word study (he often gives the meaning a little later); one question at a time.
+const SWAP_SURE = 0.6, SWAP_WINDOW_MS = 120000, SWAP_EVERY_WORDS = 3, CUE_WORDS = 45;
+const swapCheck = { key: '', since: 0, cueAt: -1e9, words: -1, busy: false, again: false };
+function wordSwapCheck(text = '') {
+  const base = liveVerse();
+  if (!base || !ai.hasKey || !$('auto').checked) return;
+  const total = ai.words + countWords(text);
+  const recent = `${ai.finals.slice(-1).join(' ')} ${text}`;
+  if (WORD_CUE.test(recent) && !TRANSLATION_CUE.test(recent)) swapCheck.cueAt = total;
+  const study = state.live?.type === 'wordverse' && state.word ? `${state.word.id}@${refLabel(base)}` : '';
+  if (study && study !== swapCheck.key) Object.assign(swapCheck, { key: study, since: Date.now() });
+  const cued = total - swapCheck.cueAt <= CUE_WORDS;
+  const studyOpen = study && Date.now() - swapCheck.since <= SWAP_WINDOW_MS;
+  if (!cued && !studyOpen) return;
+  if (total - swapCheck.words < SWAP_EVERY_WORDS) return;
+  if (swapCheck.busy) { swapCheck.again = true; return; }
+  swapCheck.words = total;
+  swapCheck.busy = true;
+  const verse = [];
+  for (let v = base.v1; v <= Math.min(base.v2 || base.v1, base.v1 + 2); v++) verse.push(verseText(base.book, base.ch, v));
+  const said = `${ai.finals.slice(-4).join(' ')} ${text}`.split(/\s+/).filter(Boolean).slice(-50).join(' ');
+  const highlighted = study ? `${state.live.verses.flatMap((v) => v.parts.filter((x) => x.hl).map((x) => x.t)).join(' ')}=${state.word.id}${state.word.swap ? `, shown as "${state.word.swap}"` : ''}` : '';
+  const asked = refLabel(base);
+  askWord({ verse: `${asked}: ${verse.join(' ')}`, words: liveWordList(), highlighted, said })
+    .then((r) => {
+      const now = liveVerse();
+      if (!now || refLabel(now) !== asked || r.confidence < SWAP_SURE || !strongsEntry(r.id) || !verseHas(now, r.id)) return;
+      // the word he's explaining isn't up yet: put the word study up (the rules or the main AI may have got there first)
+      // straight up, not through the Detected list: that list skips anything heard in the last 30 s, and the main AI's
+      // pick of this same word is often heard during the hold after he named the verse, so it was only listed. A word
+      // study of the verse on screen keeps that verse up, so the hold has nothing to protect here.
+      if (state.live?.type !== 'wordverse' || state.word?.id !== r.id) {
+        const it = { kind: 'strongs', id: r.id, confidence: 'high', why: `AI: the word he's explaining${r.english ? ` (“${r.english}”)` : ''}` };
+        it.key = itemKey(it);
+        state.recent.set(it.key, { at: Date.now(), confidence: 'high' });
+        project(it, { auto: true });
+      }
+      if (r.english && state.word?.id === r.id) {
+        const orig = state.live.verses.flatMap((v) => v.parts.filter((x) => x.hl).map((x) => x.t)).join(' ').toLowerCase();
+        if (r.english.toLowerCase() !== orig) setSwap(r.english);
+      }
+    })
+    .catch(() => {})
+    .finally(() => { swapCheck.busy = false; if (swapCheck.again) { swapCheck.again = false; wordSwapCheck(); } });
 }
 function setSwap(word) {
   if (state.live?.type !== 'wordverse' || !state.word || !word || word === state.word.swap) return false;
@@ -319,6 +351,17 @@ function chromeFinal(full) {
   setInterim('');
   if (rest) onFinal(rest);
 }
+// Live listeners that say themselves which words are finished (AssemblyAI): no guessing by word count
+function liveInterim(text) {
+  setInterim(text);
+  if (text) queueInterim(text);
+}
+function liveFinal(text, { soft = false } = {}) {
+  clearTimeout(interimTimer);
+  dropQueuedInterim();
+  setInterim('');
+  if (text) onFinal(text, { soft });
+}
 // a finished sentence replaces its interim: never check the stale interim after it (a "next" in it would step twice)
 function dropQueuedInterim() { clearTimeout(queuedTimer); queuedTimer = null; queuedInterim = null; }
 
@@ -338,6 +381,8 @@ function handleInterim(text) {
   meaningCheck(text);
   songFollow(text);
   nextCommand(text, ai.words);
+  wordSwapCheck(text);
+  translationCheck(text);
 }
 
 // "Next", "next", "next please": the pastor steps through the passage by voice and talks fast. This runs on the
@@ -409,7 +454,7 @@ function followAlong(text) {
 }
 
 function handleText(text, { interim = false, fresh = text, settled = true } = {}) {
-  if (!interim) { askedVersion(fresh); trySwap(text); } // includes the end of the previous piece: "…here it means" | "even"
+  if (!interim) askedVersion(fresh); // includes the end of the previous piece: "…here it means" | "even"
   let items = [];
   // the words carried over from the last piece only complete a reference split across the cut ("Song of" |
   // "Solomon 2"); a reference wholly inside them was already handled there, with the words before it
@@ -496,14 +541,20 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
     const key = itemKey(it);
     const prev = state.recent.get(key);
     const confident = it.confidence === 'high' || (it.kind === 'verse' && it.confidence === 'medium');
-    if (prev && now - prev.at < 30000 && !(it.again && !insideLive(it.ref))) {
+    // a confident pick that was only listed because it came during a hold (just after he named a verse) or behind a
+    // newer answer: heard again once it's allowed, it may go up now instead of waiting out the 30 s
+    const blockedBefore = prev && prev.confidence === 'high' && !prev.shown && confident && allowAuto
+      && !(it.kind === 'verse' && insideLive(it.ref)) && !(it.kind === 'strongs' && state.word?.id === it.id && state.live?.type === 'wordverse');
+    if (prev && now - prev.at < 30000 && !(it.again && !insideLive(it.ref)) && !blockedBefore) {
       // heard it in the last 30s: skip, unless a confident answer upgrades an earlier guess. Verses come newest
       // first: if the one he said last is a repeat, the older ones in the same breath must not go up instead
       // ("teaching 1 John 1:9… 2 Thessalonians 2:13… today 1 John 1:9" re-read: 1 John 1:9 stays, no flip back)
       if (!(it.confidence === 'high' && prev.confidence !== 'high')) { if (confident && it.kind === 'verse') autoDone = true; continue; }
       state.items = state.items.filter((x) => x.key !== key);
     }
-    state.recent.set(key, { at: now, confidence: it.confidence });
+    if (blockedBefore) state.items = state.items.filter((x) => x.key !== key);
+    const rec = { at: now, confidence: it.confidence, shown: false };
+    state.recent.set(key, rec);
     it.key = key;
     it.at = new Date();
     fresh.push(it);
@@ -513,11 +564,16 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
       // "42 to 45" is up and he says "42" again: keep the range. Verses come newest first (the last one he said),
       // so when that one is already up, nothing older from the same breath may replace it ("chapter 3… verse 9…
       // go to verse 5": with 3:5 up, the 3:9 he mentioned before it stays in the list).
-      if (it.kind === 'verse' && insideLive(it.ref)) { autoDone = true; continue; }
+      if (it.kind === 'verse' && insideLive(it.ref)) {
+        // he names the verse on screen again ("Verse 14, for by one offering…"): he's about to read it, so the hold
+        // starts again (a look-alike, Hebrews 10:11, went up over 10:14 while he read it)
+        if ('again' in it) { ai.namedAt = finalText !== null ? ai.words + countWords(finalText) : ai.heardWords; ai.holdUntil = Date.now() + SPOKEN_HOLD_MS; }
+        autoDone = true; continue;
+      }
       autoDone = true;
       project(it, { auto: true });
+      rec.shown = true;
       onProject();
-      autoDone = true;
     }
   }
   const freshKeys = new Set(fresh.map((x) => x.key));
@@ -649,9 +705,7 @@ function handleAIResult(r, seq, engineKey, win = null) {
         items.push({ kind: 'verse', ref: v.ref, confidence: c, anchor: named.has(v.ref.book) || activeCue()?.book === v.ref.book, heard: `AI ${Math.round(v.confidence * 100)}%` });
       }
       // "here kai means even": the AI heard which meaning he gave the word on screen
-      if (r.swap && state.live?.type === 'wordverse' && (!r.word || r.word.id === state.word?.id)) {
-        if (new RegExp(`\\b${r.swap.toLowerCase().replace(/^to /, '').replace(/[^a-z ]/g, '')}`).test(meaningsOf(state.word.id))) setSwap(r.swap);
-      }
+      if (r.swap && state.live?.type === 'wordverse' && (!r.word || r.word.id === state.word?.id)) setSwap(r.swap);
       if (r.word && tag(r.word.confidence)) {
         items.push({ kind: 'strongs', id: r.word.id, confidence: tag(r.word.confidence), why: `AI ${Math.round(r.word.confidence * 100)}%` });
       }
@@ -684,6 +738,8 @@ function onFinal(text, { soft = false } = {}) {
   ai.words += countWords(text);
   ai.heardWords = ai.words;
   nextCommand(text, ai.words - countWords(text));
+  wordSwapCheck();
+  translationCheck();
   followSermon(text);
   meaningCheck('', { final: true });
   songFollow('');
@@ -845,6 +901,9 @@ function meaningCheck(text, { final = false } = {}) {
 }
 
 function project(it, { auto = false } = {}) {
+  // whatever goes up (by him, the AI, or the operator's click) counts as shown: heard again later it never comes back
+  // by itself (only a pick that was held back and never shown gets another chance, see ingest)
+  { const k = itemKey(it), r = state.recent.get(k); if (r) r.shown = true; else state.recent.set(k, { at: Date.now(), confidence: 'high', shown: true }); }
   // a version the pastor asked for is temporary: a verse said in the same breath uses it, the next one goes back to KJV
   if (auto && it.kind === 'verse' && version.temp && Date.now() - version.askedAt > 8000) setVersion(version.base, { reshow: false });
   if (it.kind === 'strongs' && wordMode.inVerse && !it.asCard) {
@@ -1059,6 +1118,48 @@ function askedVersion(text) {
   if (key === version.key) { if (version.temp) version.askedAt = Date.now(); return; }
   setVersion(key, { temp: true });
 }
+// "Other translations will say goodness": the verse on screen is looked up in every version this computer has, and
+// the one that has his words (where the KJV doesn't) goes up, like a version he named. The lookups start the moment
+// he says "other translations…", so they're usually back by the time he says the word.
+const TRANSLATION_CUE = /\b(?:other|another|some|many|most|modern|newer|recent|different|certain|one of the)\s+(?:english\s+|modern\s+)?(?:translations?|versions?|bibles?)\b|\b(?:translations?|versions?)\s+(?:say|says|put|puts|render|renders|read|reads|use|uses|have|has|translate)\b|\bsome (?:translate|render|put|read) it\b|\btranslated (?:it )?as\b/i;
+const CUE_NOISE = spokenTokens('other another some many most modern newer recent different certain english translation translations version versions bible bibles say says put puts render renders read reads use uses have has translate translated will would it as one of the word');
+const tcheck = { ref: '', cueAt: -1e9, done: false };
+function translationCheck(text = '') {
+  const base = liveVerse();
+  if (!base || !$('auto').checked) return;
+  const total = ai.words + countWords(text);
+  const recent = `${ai.finals.slice(-1).join(' ')} ${text}`;
+  const m = recent.match(TRANSLATION_CUE);
+  const label = refLabel(base);
+  if (m && (tcheck.ref !== label || total - tcheck.cueAt > 20)) Object.assign(tcheck, { ref: label, cueAt: total, done: false });
+  if (tcheck.done || tcheck.ref !== label || total - tcheck.cueAt > 20) return;
+  const payload = versePayload(base);
+  verseInEvery(payload).then((list) => {
+    if (tcheck.done || refLabel(liveVerse() || {}) !== label) return;
+    // his words after the cue that the KJV doesn't have
+    const after = `${ai.finals.slice(-2).join(' ')} ${text}`;
+    const cut = after.search(TRANSLATION_CUE);
+    const said = [...spokenTokens(cut >= 0 ? after.slice(cut) : after.split(/\s+/).slice(-12).join(' '))];
+    const kjv = spokenTokens(payload.verses.map((x) => x.t).join(' '));
+    const words = said.filter((w) => !CUE_NOISE.has(w) && !kjv.has(w));
+    if (!words.length) return;
+    let best = null;
+    for (const v of list) {
+      const has = spokenTokens(v.text);
+      const n = words.filter((w) => has.has(w)).length;
+      if (n && (!best || n > best.n)) best = { ...v, n }; // ties: the more popular version (the list is in menu order)
+    }
+    if (!best) return;
+    tcheck.done = true;
+    const has = spokenTokens(best.text);
+    const shown = [...new Set((cut >= 0 ? after.slice(cut) : after).split(/\s+/).map((w) => w.replace(/[^\w']/g, ''))
+      .filter((w) => { const t = [...spokenTokens(w)][0]; return t && words.includes(t) && has.has(t); }))].join(', ');
+    placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(label)} (${esc(best.abbr)})</b> · the translation that says “${esc(shown)}”`, 'proj-line');
+    noteOperator(`showed ${label} in ${best.abbr}: he quoted another translation`);
+    if (best.key !== version.key) setVersion(best.key, { temp: true, reshow: state.live?.type === 'verse' });
+    if (state.live?.type !== 'verse') show(versePayload(base), false); // a word study goes back to the verse, now in that version
+  }).catch(() => {});
+}
 function setVersion(key, { temp = false, reshow = true } = {}) {
   version.key = key;
   version.temp = temp;
@@ -1124,7 +1225,7 @@ async function startListening() {
   if ($('listener').value === 'deepgram' && !ai.hasDeepgram) {
     showError('Deepgram has no key yet: add DEEPGRAM_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.');
   }
-  if ($('listener').value === 'assembly' && !ai.hasAssembly) {
+  if (liveKind() === 'assemblyai' && !ai.hasAssembly) {
     showError('AssemblyAI has no key yet: add ASSEMBLYAI_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.');
   }
   if (dgMode()) {
@@ -1138,10 +1239,14 @@ async function startListening() {
     try { await pro.start(heard); } catch (err) { showError(`Couldn’t start Deepgram: ${err.message}`); stopListening(); return; }
   } else if (asMode()) {
     // AssemblyAI live: words arrive as they're spoken, so no Chrome helper is needed
+    const L = LISTENERS[$('listener').value];
+    const name = L.label.replace('Listener: ', '').replace(/ \(.*/, '');
     pro = new AssemblyAIListener({
-      onInterim: (t) => chromeInterim(t), // same as Chrome: long turns turn white every few words
-      onFinal: (t) => chromeFinal(t),
-      onStatus: () => setStatus('Listening · AssemblyAI live', true),
+      model: L.model, mode: L.mode,
+      // the listener itself decides which words are finished (by when they were said), so no word counting here
+      onInterim: (t) => liveInterim(t),
+      onFinal: (t, o) => liveFinal(t, o),
+      onStatus: (s) => setStatus(`Listening · ${name}${s === 'connected' ? '' : ` · ${s}`}`, true),
       onError: (msg) => setStatus(`Listening · AssemblyAI: ${msg.slice(0, 80)}`, true),
     });
     try { await pro.start(heard); } catch (err) { showError(`Couldn’t start AssemblyAI: ${err.message}`); stopListening(); return; }
@@ -1544,7 +1649,7 @@ function showService(s) {
 }
 function renderServiceButtons() {
   const slides = service.church?.slides || [];
-  $('svcBtns').innerHTML = slides.map((s, i) => `<button data-i="${i}" data-id="${esc(s.id)}" title="${esc(s.title || '')}">${icon(SVC_ICON[s.id] || 'screen', 20)}${esc(s.label)}</button>`).join('')
+  $('svcBtns').innerHTML = slides.map((s, i) => `<button data-i="${i}" data-id="${esc(s.id)}" class="${s.mine ? 'mine' : ''}" title="${esc(s.title || '')}">${icon(SVC_ICON[s.id] || 'screen', 20)}${esc(s.label)}</button>`).join('')
     + `<button data-logo="1" data-id="logo" title="L">${icon('image', 20)}Logo</button>`;
 }
 $('svcBtns').onclick = (e) => {
@@ -1619,22 +1724,158 @@ function renderSongs() {
   const live = service.song?.si;
   $('songList').innerHTML = list.length ? list.map((x) => `<div class="song ${x.si === live ? 'live' : ''}" data-si="${x.si}" data-pi="${x.pi || 0}">
     <span class="name">${highlight(x.name, x.marks)}</span><span class="n">${service.songs[x.si].parts.length} parts</span>
-    <span class="snippet">${highlight(x.snippet, x.marks)}</span></div>`).join('')
-    : `<p class="none">${service.songs.length ? 'No songs match.' : 'No songs yet. Import them with tools/import_freeshow.py'}</p>`;
+    <span class="snippet">${highlight(x.snippet, x.marks)}</span><button class="song-edit" data-edit="${x.si}" title="Edit the words">Edit</button></div>`).join('')
+    : `<p class="none">${service.songs.length ? 'No songs match.' : 'No songs yet. Add one with + Song.'}</p>`;
 }
 $('songSearch').oninput = renderSongs;
-$('songList').onclick = (e) => { const c = e.target.closest('[data-si]'); if (c) showSong(+c.dataset.si, +c.dataset.pi || 0); };
+$('songList').onclick = (e) => {
+  const ed = e.target.closest('[data-edit]');
+  if (ed) { openSongEditor(+ed.dataset.edit); return; }
+  const c = e.target.closest('[data-si]');
+  if (c) showSong(+c.dataset.si, +c.dataset.pi || 0);
+};
 const nextTheme = () => { const k = Object.keys(THEMES); return k[(k.indexOf(service.theme) + 1) % k.length]; };
 $('themeBtn').onclick = () => setTheme(nextTheme());
 
 async function loadService() {
   try { const r = await fetch('media/church.json', { cache: 'no-cache' }); if (r.ok) service.church = await r.json(); } catch {}
   try { const r = await fetch('media/songs.json', { cache: 'no-cache' }); if (r.ok) service.songs = await r.json(); } catch {}
+  try { const r = await fetch('media/slides.json', { cache: 'no-cache' }); if (r.ok) service.mySlides = await r.json(); } catch {}
+  service.baseSlides = service.church?.slides || [];
+  mergeSlides();
   renderServiceButtons();
   renderSongs();
   setTheme(service.theme);
 }
 loadService();
+
+/* ---------------- your own songs and slides ---------------- */
+// Added and edited here, saved by the laptop server into media/songs.json and media/slides.json (they stay on this
+// computer). Lyrics are typed the way they're sung: an empty line between slides, a line like "Chorus" or "[Verse 2]"
+// names the part, and a long part is cut into two lines per slide like the imported songs.
+service.mySlides = [];
+function mergeSlides() {
+  if (!service.church) service.church = { name: '', slides: [] };
+  service.church.slides = [...service.baseSlides, ...service.mySlides.map((x) => ({ ...x, mine: true }))];
+}
+const PART_NAME = /^\[?\s*((?:verse|chorus|pre-?chorus|bridge|tag|intro|outro|refrain|ending|hook|interlude|vamp)(?:\s*\d+)?)\s*\]?\s*:?$/i;
+function parseLyrics(text) {
+  const parts = [];
+  let pending = ''; // a part name typed on its own, before an empty line: it names the slide after it
+  for (const block of text.replace(/\r/g, '').split(/\n\s*\n/)) {
+    let lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    let group = pending;
+    pending = '';
+    const m = lines[0]?.match(PART_NAME);
+    if (m) { group = m[1].replace(/^\w/, (c) => c.toUpperCase()); lines = lines.slice(1); }
+    if (!lines.length) { pending = group; continue; }
+    for (let i = 0; i < lines.length; i += 2) parts.push({ group: i ? '' : group, lines: lines.slice(i, i + 2) });
+  }
+  return parts;
+}
+const lyricsText = (song) => song.parts.map((p) => `${p.group ? `[${p.group}]\n` : ''}${p.lines.join('\n')}`).join('\n\n');
+
+async function saveLibrary(body) {
+  try {
+    const r = await fetch('/api/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    return true;
+  } catch (err) {
+    $('libErr').hidden = false;
+    $('libErr').textContent = `Couldn’t save: ${err.message}. Songs and slides are saved by the laptop server (start.sh), not the online version.`;
+    return false;
+  }
+}
+let editing = null; // the song being edited, or null for a new one
+function openLib(form) {
+  $('libErr').hidden = true;
+  $('songForm').hidden = form !== 'song';
+  $('slideForm').hidden = form !== 'slide';
+  if (!$('libDlg').open) $('libDlg').showModal();
+}
+function openSongEditor(si = null) {
+  editing = si == null ? null : service.songs[si];
+  $('songFormTitle').textContent = editing ? `Edit “${editing.name}”` : 'Add a song';
+  $('songName').value = editing?.name || '';
+  $('songLyrics').value = editing ? lyricsText(editing) : '';
+  $('songDelete').hidden = !editing;
+  songPreview();
+  openLib('song');
+  $(editing ? 'songLyrics' : 'songName').focus();
+}
+function songPreview() {
+  const parts = parseLyrics($('songLyrics').value);
+  $('songPreview').textContent = parts.length ? `${parts.length} slide${parts.length === 1 ? '' : 's'}: ${parts.map((p) => p.group).filter(Boolean).join(', ') || 'no part names'}` : '';
+}
+$('songLyrics').oninput = songPreview;
+$('addSongBtn').onclick = (e) => { e.stopPropagation(); openSongEditor(); };
+async function commitSongs(songs, liveSong) {
+  if (!(await saveLibrary({ songs }))) return false;
+  service.songs = songs; // a new list: song search and singing-along rebuild their index from it
+  const si = liveSong ? songs.indexOf(liveSong) : -1;
+  service.song = si >= 0 ? { si, pi: Math.min(service.song?.pi ?? 0, songs[si].parts.length - 1) } : null;
+  renderParts();
+  renderSongs();
+  return true;
+}
+$('songForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('songName').value.trim(), parts = parseLyrics($('songLyrics').value);
+  if (!name || !parts.length) return;
+  const liveSong = service.song ? service.songs[service.song.si] : null;
+  const song = { ...(editing || { category: 'song' }), name, parts };
+  const songs = editing ? service.songs.map((x) => (x === editing ? song : x)) : [...service.songs, song];
+  if (!(await commitSongs(songs, liveSong && liveSong === editing ? song : liveSong))) return;
+  noteOperator(`${editing ? 'edited' : 'added'} the song ${name}`);
+  if (liveSong === editing && service.song) showSong(service.song.si, service.song.pi); // the TVs show the new words
+  $('libDlg').close();
+};
+$('songDelete').onclick = async () => {
+  if (!editing || !confirm(`Delete “${editing.name}”? This can’t be undone from here.`)) return;
+  const liveSong = service.song ? service.songs[service.song.si] : null;
+  if (!(await commitSongs(service.songs.filter((x) => x !== editing), liveSong === editing ? null : liveSong))) return;
+  $('libDlg').close();
+};
+
+let editingSlide = null;
+function renderMySlides() {
+  $('slideList').innerHTML = service.mySlides.map((x, i) => `<button type="button" data-i="${i}" class="${x === editingSlide ? 'on' : ''}">${esc(x.label)}</button>`).join('');
+}
+function fillSlide(x) {
+  editingSlide = x;
+  $('slideLabel').value = x?.label || '';
+  $('slideKicker').value = x?.kicker || '';
+  $('slideTitle').value = x?.title || '';
+  $('slideSub').value = x?.sub || '';
+  $('slideDelete').hidden = $('slideNew').hidden = !x;
+  $('slideSave').textContent = x ? 'Save slide' : 'Add slide';
+  renderMySlides();
+}
+$('addSlideBtn').onclick = (e) => { e.stopPropagation(); fillSlide(null); openLib('slide'); $('slideLabel').focus(); };
+$('slideList').onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) fillSlide(service.mySlides[+b.dataset.i]); };
+$('slideNew').onclick = () => { fillSlide(null); $('slideLabel').focus(); };
+async function commitSlides(list) {
+  if (!(await saveLibrary({ slides: list }))) return false;
+  service.mySlides = list;
+  mergeSlides();
+  renderServiceButtons();
+  return true;
+}
+$('slideForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const x = { id: editingSlide?.id || `my-${Date.now().toString(36)}`, label: $('slideLabel').value.trim(), kicker: $('slideKicker').value.trim(),
+    title: $('slideTitle').value.trim(), sub: $('slideSub').value.trim() };
+  if (!x.label || !x.title) return;
+  const list = editingSlide ? service.mySlides.map((s) => (s === editingSlide ? x : s)) : [...service.mySlides, x];
+  if (!(await commitSlides(list))) return;
+  fillSlide(x);
+};
+$('slideDelete').onclick = async () => {
+  if (!editingSlide || !confirm(`Delete the slide “${editingSlide.label}”?`)) return;
+  if (await commitSlides(service.mySlides.filter((s) => s !== editingSlide))) fillSlide(null);
+};
+$('libDlg').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) $('libDlg').close(); });
 
 /* ---------------- buttons & keys ---------------- */
 // "Show on TVs": screen picker (js/screens.js)
@@ -1716,7 +1957,7 @@ let savedListener = null;
 try { savedListener = localStorage.getItem('pneuma-listener4'); } catch {}
 $('listener').value = LISTENERS[savedListener] ? savedListener : 'whisper';
 if ($('listener').value === 'deepgram' && !ai.hasDeepgram) $('listener').value = 'whisper';
-if ($('listener').value === 'assembly' && !ai.hasAssembly) $('listener').value = 'whisper';
+if (LISTENERS[$('listener').value]?.kind === 'assemblyai' && !ai.hasAssembly) $('listener').value = 'whisper';
 // The pro listener works in any modern browser; only Chrome-only mode needs Google Chrome/Edge
 const problem = await browserProblem();
 if (problem && !proMode()) showError(problem);

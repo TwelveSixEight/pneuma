@@ -120,18 +120,41 @@
     </div>
 
     <div class="sec" data-sec="service">
-      <div class="ph sub"><span class="dot c-orange"><i data-icon="church" data-size="14"></i></span><h2>Service</h2></div>
+      <div class="ph sub"><span class="dot c-orange"><i data-icon="church" data-size="14"></i></span><h2>Service</h2><button id="addSlideBtn" class="add-btn" title="Add or edit your own slides">+ Slide</button></div>
       <div id="svcBtns" class="svc"></div>
     </div>
 
     <div class="sec grow" data-sec="songs">
-      <div class="ph sub"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span id="songCount" class="ph-aside"></span></div>
+      <div class="ph sub"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span id="songCount" class="ph-aside"></span><button id="addSongBtn" class="add-btn" title="Add a song">+ Song</button></div>
       <label class="filter"><i data-icon="search" data-size="15"></i><input id="songSearch" placeholder="Filter songs or lyrics" autocomplete="off" spellcheck="false"></label>
       <div id="songParts" class="parts"></div>
       <div id="songList" class="songs"></div>
     </div>
   </section>
 </main>
+
+<dialog id="libDlg" class="lib">
+  <form id="songForm" method="dialog" hidden>
+    <div class="lib-head"><h3 id="songFormTitle">Add a song</h3></div>
+    <label class="lib-field"><span>Song name</span><input id="songName" required autocomplete="off" placeholder="e.g. Let It Rain"></label>
+    <label class="lib-field grow"><span>Lyrics <em>Leave an empty line between slides. A line on its own like <b>Chorus</b> or <b>[Verse 2]</b> names the part. Long parts are split into two lines per slide.</em></span>
+      <textarea id="songLyrics" required spellcheck="false" placeholder="[Verse 1]&#10;Let it rain, let it rain&#10;Open the floodgates of heaven&#10;&#10;[Chorus]&#10;..."></textarea></label>
+    <p id="songPreview" class="lib-note"></p>
+    <div class="lib-actions"><button type="button" id="songDelete" class="danger" hidden>Delete song</button><span class="sp"></span>
+      <button type="button" data-close>Cancel</button><button type="submit" class="primary">Save song</button></div>
+  </form>
+  <form id="slideForm" method="dialog" hidden>
+    <div class="lib-head"><h3>Your slides</h3></div>
+    <div id="slideList" class="lib-list"></div>
+    <label class="lib-field"><span>Button name <em>what the button in Service says</em></span><input id="slideLabel" required maxlength="18" autocomplete="off" placeholder="e.g. Announcements"></label>
+    <label class="lib-field"><span>Small heading <em>optional, above the main text</em></span><input id="slideKicker" autocomplete="off" placeholder="e.g. This week"></label>
+    <label class="lib-field"><span>Main text</span><textarea id="slideTitle" required rows="3" placeholder="e.g. Youth service, Friday 6pm"></textarea></label>
+    <label class="lib-field"><span>Bottom line <em>optional</em></span><input id="slideSub" autocomplete="off" placeholder="e.g. All are welcome"></label>
+    <div class="lib-actions"><button type="button" id="slideDelete" class="danger" hidden>Delete slide</button><span class="sp"></span>
+      <button type="button" id="slideNew" hidden>New slide</button><button type="button" data-close>Close</button><button type="submit" class="primary" id="slideSave">Add slide</button></div>
+  </form>
+  <p id="libErr" class="lib-err" hidden></p>
+</dialog>
 
 <script type="module" src="js/app.js"></script>
 </body>

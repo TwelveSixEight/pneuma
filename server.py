@@ -183,6 +183,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(401, {"error": "Enter the PIN first (reload the page)."})
         if self.path == "/api/display":
             return self.display_post()
+        if self.path == "/api/library":
+            return self.library_post()
         if self.path not in ("/api/ai", "/api/jev", "/api/stt"):
             return self.send_json(404, {"error": "not found"})
         key = read_key()
@@ -219,6 +221,28 @@ class Handler(SimpleHTTPRequestHandler):
             choice = (data.get("choices") or [{}])[0]
             return {"content": (choice.get("message") or {}).get("content") or "", "model": data.get("model"), "usage": data.get("usage")}
         return self.relay(OPENROUTER_URL, payload, key, shape)
+
+    def library_post(self):
+        """Songs and slides added or edited in the console: saved to media/songs.json and media/slides.json."""
+        try:
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        except (ValueError, json.JSONDecodeError):
+            return self.send_json(400, {"error": "bad request"})
+        files = {"songs": "songs.json", "slides": "slides.json"}
+        for kind, name in files.items():
+            if kind not in req:
+                continue
+            items = req[kind]
+            if not isinstance(items, list):
+                return self.send_json(400, {"error": f"{kind} must be a list"})
+            path = os.path.join(PUBLIC, "media", name)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(items, f, ensure_ascii=False, indent=1)
+            if os.path.exists(path):  # one step back, in case a save goes wrong
+                os.replace(path, path + ".bak")
+            os.replace(tmp, path)
+        return self.send_json(200, {"ok": True})
 
     def deepgram_token(self):
         """Swap the Deepgram key (kept here) for a 30-second token the browser uses to open the live connection."""

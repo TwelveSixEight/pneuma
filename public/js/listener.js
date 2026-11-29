@@ -4,7 +4,11 @@
 
 export const LISTENERS = {
   deepgram: { label: 'Listener: Deepgram live (~26¢/hr, instant)', kind: 'deepgram' },
-  assembly: { label: 'Listener: AssemblyAI live (~30¢/hr, faster)', kind: 'assemblyai' },
+  // AssemblyAI, tried on a recorded sermon (Nov 2026): all three show a word ~0.9 s after it's said. 3.7 Agent's first
+  // words come soonest and it reads about as well as 3.6 Pro; 3.7 Realtime misheard most ("goats and bulls" → "God and Bush").
+  assembly: { label: 'Listener: AssemblyAI 3.7 Agent (~45¢/hr, fastest)', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime-agent', mode: 'min_latency' },
+  assembly36: { label: 'Listener: AssemblyAI 3.6 Pro (~30¢/hr)', kind: 'assemblyai', model: 'universal-3-6-pro', mode: 'min_latency' },
+  assembly37: { label: 'Listener: AssemblyAI 3.7 Realtime (~30¢/hr)', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime' },
   whisper: { label: 'Listener: Whisper turbo on Groq (~4¢/hr)', model: 'openai/whisper-large-v3-turbo', provider: { order: ['groq'], allow_fallbacks: true } },
   chrome: { label: 'Listener: Chrome only (free)', model: null },
 };
@@ -286,10 +290,17 @@ export class DeepgramListener {
   }
 }
 
-/* ---------------- AssemblyAI live streaming (Universal-Streaming v3) ---------------- */
+/* ---------------- AssemblyAI live streaming (v3) ---------------- */
+// AssemblyAI keeps a "turn" open until he pauses, and a pastor hardly does: on a recorded sermon a turn ran 25–35 s.
+// Every ~1 s it re-sends the whole turn, revising earlier words (and their count: 61 → 66 → 62 words). Counting words
+// to decide what's finished doubled some ("for for") and swallowed others, a "next" among them. So words are
+// matched by when they were said: once a word is SETTLE_MS behind the newest one it's taken as finished, and
+// anything that started before the last finished word is never handed over again.
+const SETTLE_MS = 1400, SETTLE_MIN = 4;
+const norm = (t) => t.toLowerCase().replace(/[^a-z0-9']/g, '');
 export class AssemblyAIListener {
-  constructor({ onInterim, onFinal, onStatus, onError }) {
-    Object.assign(this, { onInterim, onFinal, onStatus, onError });
+  constructor({ model, mode, onInterim, onFinal, onStatus, onError }) {
+    Object.assign(this, { model, mode, onInterim, onFinal, onStatus, onError });
     this.running = false;
   }
 
@@ -307,6 +318,7 @@ export class AssemblyAIListener {
     this.ratio = this.ctx.sampleRate / RATE;
     this.carry = 0;
     this.out = [];
+    this.backlog = []; // audio heard while (re)connecting: sent once the connection is open, so his first words aren't lost
     this.node.port.onmessage = (e) => this.push(e.data);
     await this.connect();
   }
@@ -315,9 +327,8 @@ export class AssemblyAIListener {
     const r = await fetch('/api/assembly-token');
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.token) throw new Error(d.error || 'could not get an AssemblyAI token');
-    const params = new URLSearchParams({
-      sample_rate: String(RATE), format_turns: 'true', speech_model: 'universal-3-6-pro', token: d.token,
-    });
+    const params = new URLSearchParams({ sample_rate: String(RATE), speech_model: this.model, token: d.token });
+    if (this.mode) params.set('mode', this.mode);
     if (this.keyterms?.length) params.set('keyterms_prompt', JSON.stringify(this.keyterms));
     const ws = new WebSocket(`wss://streaming.assemblyai.com/v3/ws?${params}`);
     ws.binaryType = 'arraybuffer';
@@ -326,13 +337,17 @@ export class AssemblyAIListener {
       ws.onopen = ok;
       ws.onerror = () => fail(new Error('could not connect to AssemblyAI'));
     });
+    // a new connection counts time from zero again
+    this.turn = null; this.closed = -1; this.done = []; this.doneEnd = -1; this.sentMs = 0; this.statusAt = 0;
+    for (const b of this.backlog.splice(0)) this.send(b);
     this.onStatus?.('connected');
     ws.onmessage = (e) => this.message(JSON.parse(e.data));
     ws.onerror = () => {};
     ws.onclose = (e) => {
       if (!this.running) return;
+      this.finishTurn(this.lastWords || []); // what was heard so far still counts
       this.onError?.(`connection closed (${e.code}${e.reason ? ' ' + e.reason : ''}), reconnecting`);
-      setTimeout(() => this.running && this.connect().catch((err) => this.onError?.(err.message)), 800);
+      setTimeout(() => this.running && this.connect().catch((err) => this.onError?.(err.message)), 300);
     };
   }
 
@@ -347,11 +362,59 @@ export class AssemblyAIListener {
   }
 
   message(m) {
+    if (m.type === 'Begin') { this.served = m.configuration?.model || this.model; return; }
+    if (m.type === 'Error' || (m.error && m.type !== 'Turn')) { this.onError?.(String(m.error || m.message || 'error')); return; }
     if (m.type !== 'Turn') return;
-    const text = (m.transcript || '').trim();
-    if (!text) return;
-    if (m.end_of_turn) this.onFinal?.(text);
-    else this.onInterim?.(text);
+    const words = (m.words || []).filter((w) => w.text);
+    if (m.turn_order <= this.closed) return; // a turn already handed over (a second, formatted end of the same turn)
+    if (m.turn_order !== this.turn) { if (this.turn != null) this.finishTurn(this.lastWords || []); this.turn = m.turn_order; this.done = []; this.doneEnd = -1; }
+    this.lastWords = words;
+    const newest = words.length ? words[words.length - 1].end : 0;
+    if (newest && performance.now() - this.statusAt > 1000) {
+      this.statusAt = performance.now();
+      const behind = Math.max(0, this.sentMs - newest) / 1000;
+      this.onStatus?.(`${behind.toFixed(1)}s behind`);
+    }
+    if (m.end_of_turn) { this.finishTurn(words); this.closed = m.turn_order; this.turn = null; return; }
+    let k = this.cut(words);
+    const settled = [];
+    while (k < words.length && words[k].end <= newest - SETTLE_MS) settled.push(words[k++]);
+    if (settled.length >= SETTLE_MIN) this.handOver(settled, true);
+    else k -= settled.length;
+    this.onInterim?.(words.slice(k).map((w) => w.text).join(' '));
+  }
+
+  // Where the words not yet handed over begin in this revision of the turn. Times drift a little between revisions
+  // and words get re-heard, so the last words handed over are looked for near where their time puts them.
+  cut(words) {
+    if (!this.done.length) return 0;
+    let byTime = words.findIndex((w) => w.start >= this.doneEnd - 150);
+    if (byTime < 0) byTime = words.length;
+    const tail = this.done.slice(-5);
+    let best = byTime, bestScore = -Infinity;
+    for (let k = Math.max(0, byTime - 8); k <= Math.min(words.length, byTime + 8); k++) {
+      let score = -Math.abs(k - byTime) * 0.1;
+      for (let j = 1; j <= tail.length; j++) if (words[k - j] && norm(words[k - j].text) === tail[tail.length - j]) score++;
+      if (score > bestScore) { bestScore = score; best = k; }
+    }
+    return best;
+  }
+
+  handOver(list, soft) {
+    if (!list.length) return;
+    this.done.push(...list.map((w) => norm(w.text)));
+    this.doneEnd = list[list.length - 1].end;
+    this.onFinal?.(list.map((w) => w.text).join(' '), { soft });
+  }
+
+  finishTurn(words) {
+    if (words.length) this.handOver(words.slice(this.cut(words)), false);
+    this.lastWords = []; this.done = []; this.doneEnd = -1;
+  }
+
+  send(pcm) {
+    this.ws.send(pcm);
+    this.sentMs += (pcm.byteLength / 2 / RATE) * 1000;
   }
 
   push(frame) {
@@ -363,16 +426,18 @@ export class AssemblyAIListener {
       pos += this.ratio;
     }
     this.carry = pos - frame.length;
-    if (this.out.length < RATE / 10) return; // send every ~100 ms
+    if (this.out.length < RATE / 20) return; // send every ~50 ms (AssemblyAI recommends 50–100 ms)
     const pcm = new Int16Array(this.out.length);
     for (let i = 0; i < this.out.length; i++) pcm[i] = Math.max(-1, Math.min(1, this.out[i])) * 0x7fff;
     this.out = [];
-    if (this.ws?.readyState === 1) this.ws.send(pcm.buffer);
+    if (this.ws?.readyState === 1) this.send(pcm.buffer);
+    else { this.backlog.push(pcm.buffer); if (this.backlog.length > 100) this.backlog.shift(); } // keep the last ~5 s
   }
 
   stop() {
     if (!this.running) return;
     this.running = false;
+    this.finishTurn(this.lastWords || []);
     try { this.ws?.send(JSON.stringify({ type: 'Terminate' })); } catch {}
     try { this.ws?.close(); } catch {}
     try { this.node.port.onmessage = null; this.src.disconnect(); this.node.disconnect(); this.ctx.close(); } catch {}

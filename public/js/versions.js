@@ -145,3 +145,19 @@ export function versionKeyFor(abbr) {
   for (const v of VERSIONS.values()) if (v.abbr.toUpperCase().startsWith(abbr)) return v.key; // NIV2011, NLT2015…
   return null;
 }
+
+/* ---------------- "other translations say goodness": which one? ---------------- */
+// The verse in every version this computer can show, fetched at once (local ones instantly, online ones through the
+// server's cache), so the one he quoted can be found by its words. Each answer is remembered for the verse.
+const everyCache = new Map();
+export function verseInEvery(payload) {
+  const id = payload.label;
+  if (!everyCache.has(id)) {
+    if (everyCache.size > 40) everyCache.clear();
+    everyCache.set(id, Promise.all([...VERSIONS.values()].filter((v) => v.kind !== 'kjv').map((v) => Promise.race([
+      inVersion(payload, v.key).then((p) => ({ key: v.key, abbr: v.abbr, text: p.verses.filter((x) => !x.kjv).map((x) => x.t).join(' ') })),
+      new Promise((ok) => setTimeout(() => ok(null), 4000)),
+    ]).catch(() => null))).then((list) => list.filter((x) => x?.text)));
+  }
+  return everyCache.get(id);
+}
