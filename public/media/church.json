@@ -1,0 +1,13 @@
+{
+  "name": "Christ Embrace Ministries",
+  "logo": "media/logo.png",
+  "slides": [
+    { "id": "welcome", "label": "Welcome", "kicker": "Christ Embrace Ministries", "title": "Welcome to Church", "sub": "We're glad you're here. You are family." },
+    { "id": "praise", "label": "Praise", "kicker": "Praise", "title": "Let every thing that hath breath praise the LORD.", "sub": "Psalm 150:6", "quote": true },
+    { "id": "worship", "label": "Worship", "kicker": "Worship", "title": "They that worship him must worship him in spirit and in truth.", "sub": "John 4:24", "quote": true },
+    { "id": "prayer", "label": "Prayer", "kicker": "Prayer", "title": "Call unto me, and I will answer thee.", "sub": "Jeremiah 33:3", "quote": true },
+    { "id": "testimony", "label": "Testimony", "kicker": "Testimony Time", "title": "Let the redeemed of the LORD say so.", "sub": "Psalm 107:2", "quote": true },
+    { "id": "offering", "label": "Offering", "kind": "offering", "kicker": "Offering", "title": "God loveth a cheerful giver.", "sub": "2 Corinthians 9:7",
+      "momo": { "network": "MTN MoMo", "number": "024 319 2528", "names": ["Christ Embrace Ministries", "Christiana Opoku Afriyie"] } }
+  ]
+}
