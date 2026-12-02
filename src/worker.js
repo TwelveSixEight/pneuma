@@ -9,6 +9,7 @@
  *   /api/stt               speech-to-text through OpenRouter
  *   /api/deepgram-token    short-lived Deepgram token
  *   /api/assembly-token    short-lived AssemblyAI token
+ *   /api/elevenlabs-token  single-use ElevenLabs token
  *   /api/yv/*              YouVersion Platform
  *   /api/nlt/passage       New Living Translation (Tyndale)
  *   /api/display           POST the current slide
@@ -315,6 +316,22 @@ async function handleAssemblyToken(env) {
   }
 }
 
+async function handleElevenLabsToken(env) {
+  const key = env.ELEVENLABS_API_KEY;
+  if (!key) return json({ error: "No ElevenLabs key is configured." }, 400);
+  try {
+    const res = await fetch("https://api.elevenlabs.io/v1/single-use-token/realtime_scribe", {
+      method: "POST",
+      headers: { "xi-api-key": key },
+    });
+    const text = await res.text();
+    if (!res.ok) return json({ error: `ElevenLabs ${res.status}: ${text.slice(0, 300)}` }, 502);
+    return json({ token: JSON.parse(text).token });
+  } catch (e) {
+    return json({ error: `Could not reach ElevenLabs: ${e.message}` }, 502);
+  }
+}
+
 /* ---------------- cache helpers (per-colo Cache API, best effort) ---------------- */
 
 async function cacheGet(key) {
@@ -483,6 +500,7 @@ export default {
         hasKey: !!env.OPENROUTER_API_KEY,
         hasDeepgram: !!env.DEEPGRAM_API_KEY,
         hasAssembly: !!env.ASSEMBLYAI_API_KEY,
+        hasElevenLabs: !!env.ELEVENLABS_API_KEY,
         hasYouVersion: !!env.YOUVERSION_API_KEY,
         projectorUrl: `${url.origin}/display.html`,
         supabase: accounts ? { url: env.SUPABASE_URL, key: env.SUPABASE_PUBLISHABLE_KEY } : null,
@@ -490,6 +508,7 @@ export default {
     }
     if (path === "/api/deepgram-token" && request.method === "GET") return handleDeepgramToken(env);
     if (path === "/api/assembly-token" && request.method === "GET") return handleAssemblyToken(env);
+    if (path === "/api/elevenlabs-token" && request.method === "GET") return handleElevenLabsToken(env);
     if (path.startsWith("/api/yv/") && request.method === "GET") return handleYouVersion(request, env, url);
     if (path === "/api/nlt/passage" && request.method === "GET") return handleNlt(request, env, url);
     if (path === "/api/display/stream" && request.method === "GET") return handleDisplayStream(request, env, channelOf(url, accounts));
