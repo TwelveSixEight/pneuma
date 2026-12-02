@@ -8,7 +8,7 @@ import { acct, signOut, switchChurch, projectorLink, newProjectorLink } from './
 import { notify, dismiss, showProblem } from './notify.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
-import { ProListener, DeepgramListener, AssemblyAIListener, LISTENERS } from './listener.js';
+import { ProListener, DeepgramListener, AssemblyAIListener, ElevenLabsListener, LISTENERS } from './listener.js';
 import { searchAll, searchSongs, warmUp } from './lookup.js';
 import { icon, paintIcons } from './icons.js';
 import { enhanceSelects } from './dropdown.js';
@@ -1216,7 +1216,8 @@ let pro = null, voice = null;
 const liveKind = () => LISTENERS[$('listener').value]?.kind;
 const dgMode = () => liveKind() === 'deepgram' && ai.hasDeepgram;
 const asMode = () => liveKind() === 'assemblyai' && ai.hasAssembly;
-const liveMode = () => dgMode() || asMode();
+const elMode = () => liveKind() === 'elevenlabs' && ai.hasElevenLabs;
+const liveMode = () => dgMode() || asMode() || elMode();
 const proMode = () => liveMode() || ($('listener').value !== 'chrome' && !liveKind() && ai.hasKey);
 
 async function startListening() {
@@ -1257,6 +1258,9 @@ async function startListening() {
   if (liveKind() === 'assemblyai' && !ai.hasAssembly) {
     showError('AssemblyAI isn’t set up yet: add ASSEMBLYAI_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.', { kind: 'warn' });
   }
+  if (liveKind() === 'elevenlabs' && !ai.hasElevenLabs) {
+    showError('ElevenLabs isn’t set up yet: add ELEVENLABS_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.', { kind: 'warn' });
+  }
   if (dgMode()) {
     // Deepgram live: words arrive as they're spoken, so no Chrome helper is needed
     pro = new DeepgramListener({
@@ -1279,6 +1283,18 @@ async function startListening() {
       onError: (msg) => setStatus(`Listening · AssemblyAI: ${msg.slice(0, 80)}`, true),
     });
     try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start AssemblyAI', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
+  } else if (elMode()) {
+    // ElevenLabs live: words arrive as they're spoken, so no Chrome helper is needed
+    const L = LISTENERS[$('listener').value];
+    const name = L.label.replace('Listener: ', '').replace(/ \(.*/, '');
+    pro = new ElevenLabsListener({
+      model: L.model,
+      onInterim: (t) => liveInterim(t),
+      onFinal: (t, o) => liveFinal(t, o),
+      onStatus: (s) => setStatus(`Listening · ${name}${s === 'connected' ? '' : ` · ${s}`}`, true),
+      onError: (msg) => setStatus(`Listening · ElevenLabs: ${msg.slice(0, 80)}`, true),
+    });
+    try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start ElevenLabs', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
   } else if (proMode()) {
     const L = LISTENERS[$('listener').value];
     pro = new ProListener({
@@ -2008,6 +2024,7 @@ try {
   ai.hasKey = st.hasKey;
   ai.hasDeepgram = st.hasDeepgram;
   ai.hasAssembly = st.hasAssembly;
+  ai.hasElevenLabs = st.hasElevenLabs;
   if (st.projectorUrl) $('openDisplay').title = `Projector on another screen: open ${globalThis.PNEUMA_CHANNEL ? projectorLink() : st.projectorUrl} there`;
   if (st.hasYouVersion) loadYouVersion().then((added) => { if (added.length) fillVersions(); });
 } catch { ai.hasKey = false; }
@@ -2018,6 +2035,7 @@ try { savedListener = localStorage.getItem('pneuma-listener4'); } catch {}
 $('listener').value = LISTENERS[savedListener] ? savedListener : 'whisper';
 if ($('listener').value === 'deepgram' && !ai.hasDeepgram) $('listener').value = 'whisper';
 if (LISTENERS[$('listener').value]?.kind === 'assemblyai' && !ai.hasAssembly) $('listener').value = 'whisper';
+if (LISTENERS[$('listener').value]?.kind === 'elevenlabs' && !ai.hasElevenLabs) $('listener').value = 'whisper';
 // The pro listener works in any modern browser; only Chrome-only mode needs Google Chrome/Edge
 const problem = await browserProblem();
 if (problem && !proMode()) showError(problem, { kind: 'warn', sticky: true });

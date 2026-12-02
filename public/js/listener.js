@@ -9,6 +9,13 @@ export const LISTENERS = {
   assembly: { label: 'Listener: AssemblyAI 3.7 Agent (~45¢/hr, fastest)', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime-agent', mode: 'min_latency' },
   assembly36: { label: 'Listener: AssemblyAI 3.6 Pro (~30¢/hr)', kind: 'assemblyai', model: 'universal-3-6-pro', mode: 'min_latency' },
   assembly37: { label: 'Listener: AssemblyAI 3.7 Realtime (~30¢/hr)', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime' },
+  // Backup. Tried on the same sermon (Dec 2026) in 3 s pieces: ~22% of words differ from 3.7 Agent ("forgiving" for
+  // "forgiven"), drops ~11% of words, text 2.7–5.7 s late. Got "goats and bulls" right where Parakeet didn't.
+  // ElevenLabs, same sermon streamed live (Dec 2026): v3 Live differs from 3.7 Agent on ~9% of words (v2: ~14%),
+  // finished text 0.3–1.1 s after the words. Both still write "forgiving" for "forgiven" in places.
+  elevenlabs: { label: 'Listener: ElevenLabs Scribe v3 Live', kind: 'elevenlabs', model: 'scribe_v3_live' },
+  elevenlabs2: { label: 'Listener: ElevenLabs Scribe v2 Realtime', kind: 'elevenlabs', model: 'scribe_v2_realtime' },
+  azure: { label: 'Listener: Azure LLM Speech (~36¢/hr, backup)', model: 'microsoft/azure-llm-speech' },
   whisper: { label: 'Listener: Whisper turbo on Groq (~4¢/hr)', model: 'openai/whisper-large-v3-turbo', provider: { order: ['groq'], allow_fallbacks: true } },
   chrome: { label: 'Listener: Chrome only (free)', model: null },
 };
@@ -439,6 +446,124 @@ export class AssemblyAIListener {
     this.running = false;
     this.finishTurn(this.lastWords || []);
     try { this.ws?.send(JSON.stringify({ type: 'Terminate' })); } catch {}
+    try { this.ws?.close(); } catch {}
+    try { this.node.port.onmessage = null; this.src.disconnect(); this.node.disconnect(); this.ctx.close(); } catch {}
+  }
+}
+
+/* ---------------- ElevenLabs Scribe live streaming ---------------- */
+// Audio goes up as base64 JSON every ~100 ms. ElevenLabs sends the words of the open segment as partial_transcript
+// (the whole segment each time) and a committed_transcript once the segment is closed. It closes a segment when he
+// pauses (VAD); a pastor hardly pauses, so after COMMIT_TRY_S we close it ourselves at the next quiet moment, and
+// always by COMMIT_MAX_S, so finished text never waits long.
+const COMMIT_TRY_S = 4, COMMIT_MAX_S = 7;
+export class ElevenLabsListener {
+  constructor({ model, onInterim, onFinal, onStatus, onError }) {
+    Object.assign(this, { model, onInterim, onFinal, onStatus, onError });
+    this.running = false;
+  }
+
+  async start(stream) {
+    this.running = true;
+    this.ctx = new AudioContext();
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+    await this.ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    this.src = this.ctx.createMediaStreamSource(stream);
+    this.node = new AudioWorkletNode(this.ctx, 'pneuma-tap');
+    const mute = this.ctx.createGain();
+    mute.gain.value = 0;
+    this.src.connect(this.node).connect(mute).connect(this.ctx.destination);
+    this.ratio = this.ctx.sampleRate / RATE;
+    this.carry = 0;
+    this.out = [];
+    this.backlog = [];
+    this.node.port.onmessage = (e) => this.push(e.data);
+    await this.connect();
+  }
+
+  async connect() {
+    const r = await fetch('/api/elevenlabs-token');
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.token) throw new Error(d.error || 'could not get an ElevenLabs token');
+    const params = new URLSearchParams({
+      model_id: this.model, token: d.token, audio_format: 'pcm_16000', language_code: 'en',
+      commit_strategy: 'vad', vad_silence_threshold_secs: '0.5',
+    });
+    for (const t of this.keyterms || KEYTERMS) params.append('keyterms', t);
+    const ws = new WebSocket(`wss://api.elevenlabs.io/v1/speech-to-text/realtime?${params}`);
+    this.ws = ws;
+    await new Promise((ok, fail) => {
+      ws.onopen = ok;
+      ws.onerror = () => fail(new Error('could not connect to ElevenLabs'));
+    });
+    this.openSec = 0; this.partial = '';
+    for (const b of this.backlog.splice(0)) this.send(b, false);
+    this.onStatus?.('connected');
+    ws.onmessage = (e) => this.message(JSON.parse(e.data));
+    ws.onerror = () => {};
+    ws.onclose = (e) => {
+      if (!this.running) return;
+      if (this.partial) this.onFinal?.(this.partial, { soft: false }); // what was heard so far still counts
+      this.partial = '';
+      this.onError?.(`connection closed (${e.code}${e.reason ? ' ' + e.reason : ''}), reconnecting`);
+      setTimeout(() => this.running && this.connect().catch((err) => this.onError?.(err.message)), 300);
+    };
+  }
+
+  /** words to expect (the verse on screen); ElevenLabs takes them when connecting, so they apply from the next connection */
+  setKeyterms(list) {
+    this.keyterms = [...new Set([...KEYTERMS, ...list])].slice(0, 100);
+  }
+
+  message(m) {
+    const t = m.message_type;
+    if (t === 'partial_transcript') { this.partial = (m.text || '').trim(); this.onInterim?.(this.partial); return; }
+    if (t === 'committed_transcript') {
+      const text = (m.text || '').trim();
+      this.partial = ''; this.openSec = 0;
+      this.onInterim?.('');
+      if (text) this.onFinal?.(text, { soft: false });
+      return;
+    }
+    if (t === 'session_started' || t === 'committed_transcript_with_timestamps') return;
+    if (t && /error|exceeded|limited|throttled|overflow|exhausted|unaccepted/.test(t)) this.onError?.(`${t}: ${m.error || m.message || ''}`.trim());
+  }
+
+  send(pcm, commit) {
+    let bin = '';
+    const bytes = new Uint8Array(pcm);
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    this.ws.send(JSON.stringify({ message_type: 'input_audio_chunk', audio_base_64: btoa(bin), commit, sample_rate: RATE }));
+    this.openSec += pcm.byteLength / 2 / RATE;
+    if (commit) this.openSec = 0;
+  }
+
+  push(frame) {
+    let pos = this.carry;
+    while (pos + this.ratio <= frame.length) {
+      let s = 0; const a = Math.floor(pos), b = Math.floor(pos + this.ratio);
+      for (let i = a; i < b; i++) s += frame[i];
+      this.out.push(s / Math.max(1, b - a));
+      pos += this.ratio;
+    }
+    this.carry = pos - frame.length;
+    if (this.out.length < RATE / 10) return; // ~100 ms per message
+    let e = 0;
+    const pcm = new Int16Array(this.out.length);
+    for (let i = 0; i < this.out.length; i++) { pcm[i] = Math.max(-1, Math.min(1, this.out[i])) * 0x7fff; e += this.out[i] * this.out[i]; }
+    const quiet = Math.sqrt(e / this.out.length) < 0.01;
+    this.out = [];
+    if (this.ws?.readyState === 1) {
+      const commit = !!this.partial && (this.openSec >= COMMIT_MAX_S || (this.openSec >= COMMIT_TRY_S && quiet));
+      this.send(pcm.buffer, commit);
+    } else { this.backlog.push(pcm.buffer); if (this.backlog.length > 50) this.backlog.shift(); } // keep the last ~5 s
+  }
+
+  stop() {
+    if (!this.running) return;
+    this.running = false;
+    if (this.partial) this.onFinal?.(this.partial, { soft: false });
     try { this.ws?.close(); } catch {}
     try { this.node.port.onmessage = null; this.src.disconnect(); this.node.disconnect(); this.ctx.close(); } catch {}
   }
