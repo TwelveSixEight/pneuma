@@ -79,7 +79,10 @@
   </section>
 
   <section class="panel" data-panel="detected">
-    <div class="ph"><span class="dot c-purple"><i data-icon="radar" data-size="14"></i></span><h2>Detected</h2><span class="ph-aside">click to project</span></div>
+    <div class="ph"><span class="dot c-purple"><i data-icon="radar" data-size="14"></i></span>
+      <div class="ph-tabs" role="tablist" id="leftTabs"><button type="button" role="tab" data-tab="detected" class="on" aria-selected="true">Detected</button><button type="button" role="tab" data-tab="bible" aria-selected="false" title="Browse the Bible by hand: click a verse to put it up">Bible</button></div>
+      <span class="ph-aside" id="tabAside">click to project</span></div>
+    <div id="biblePane" class="bb-host" hidden></div>
     <div id="queue" class="queue">
       <div class="empty-state">
         <div class="shapes" aria-hidden="true"><i class="s1"></i><i class="s2"></i><i class="s3"></i></div>

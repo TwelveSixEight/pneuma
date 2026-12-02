@@ -3,6 +3,7 @@ import { detectReferences, detectStrongs, NEXT_RE, normalize, bookCue } from './
 import { decide, ENGINES, onScreenWords, anticipate, askWord, WORD_CUE, setPreachingNotes } from './ai.js';
 import * as store from './store.js';
 import { initStudio, LAYOUTS } from './studio.js';
+import { bibleBrowser } from './biblepane.js';
 import { acct, signOut, switchChurch, projectorLink, newProjectorLink } from './account.js';
 import { notify, dismiss, showProblem } from './notify.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
@@ -1061,6 +1062,9 @@ function addFinal(text, items, { soft = false } = {}) {
   // the marks show what went on screen; after the sentence, only what was heard and left in the list (once each)
   const shownHere = new Set([...html.matchAll(/ON SCREEN<\/span> <b>([^<]+)<\/b>/g)].map((m) => m[1]));
   const label = (it) => (it.kind === 'verse' ? refLabel(it.ref) : it.id);
+  const tab = document.querySelector('#leftTabs [data-tab="detected"]');
+  if (tab) tab.innerHTML = `Detected${state.items.length ? ` <span class="n">${state.items.length}</span>` : ''}`;
+  biblePane?.refresh(); // the verse on screen is marked in the Bible tab too
   items = items.filter((it, i) => !shownHere.has(label(it)) && !insideLive(it.ref || {}) && items.findIndex((x) => label(x) === label(it)) === i);
   if (items.length) html += ` <mark>listed: ${items.map((it) => esc(it.kind === 'verse' ? refLabel(it.ref) : it.id)).join(', ')}</mark>`;
   // pieces of one long sentence (taken as finished every few words) continue the same paragraph
@@ -1712,6 +1716,7 @@ function showSong(si, pi = 0, { auto = false } = {}) {
   if (!part) return;
   if (auto) placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(song.name)}</b> · ${esc(part.group || `part ${pi + 1}`)} · being sung`, 'proj-line');
   if (!auto && (state.live?.type !== 'song' || state.live?.title !== song.name)) noteOperator(`put up the song ${song.name}`);
+  verseFontName: () => ({ thasadith: 'Thasadith', instrument: 'Instrument Serif' })[service.font] || 'Newsreader',
   service.song = { si, pi };
   show({ type: 'song', title: song.name, group: /^(chorus|bridge|pre-?chorus)$/i.test(part.group || '') ? part.group : '', lines: part.lines });
   markService('song');
@@ -1719,6 +1724,23 @@ function showSong(si, pi = 0, { auto = false } = {}) {
   renderParts();
 }
 // Following the singing: the last words heard are matched against each part's lines by word pairs ("let it", "it
+// the Bible tab beside Detected: browse by hand, click a verse to put it up (shift-click for several)
+var biblePane = bibleBrowser({
+  icon, esc,
+  liveRef: () => (state.blank ? null : liveVerse()),
+  onPick: (r) => { noteOperator(`put up ${refLabel(r)} from the Bible tab (screen had ${liveName()})`); project({ kind: 'verse', ref: r, anchor: true }); },
+});
+$('biblePane').append(biblePane.el);
+function setLeftTab(t) {
+  for (const b of $('leftTabs').querySelectorAll('[data-tab]')) { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', String(b.dataset.tab === t)); }
+  $('queue').hidden = t !== 'detected';
+  $('biblePane').hidden = t !== 'bible';
+  $('tabAside').textContent = t === 'bible' ? 'click a verse to put it up' : 'click to project';
+  try { localStorage.setItem('pneuma-left-tab', t); } catch {}
+  if (t === 'bible') biblePane.refresh();
+}
+$('leftTabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) setLeftTab(b.dataset.tab); };
+try { if (localStorage.getItem('pneuma-left-tab') === 'bible') setLeftTab('bible'); } catch {}
 // rain", "is raining"), so Chorus 1 ("let it rain") and Chorus 2 ("it is raining") are told apart. While a song is up
 // it moves to the part being sung; with the logo, a service slide or nothing up, a song he starts singing goes up.
 // Never over a verse or word study: the sermon is never interrupted by a lyric-like sentence.
@@ -1947,6 +1969,7 @@ new ResizeObserver(() => { frame.style.transform = `scale(${frame.parentElement.
 /* ---------------- boot ---------------- */
 await loadData(setStatus);
 setStatus('Indexing verses…');
+  if (document.querySelector('dialog[open]')) return; // the slide editor / song editor has its own keys
 await new Promise((r) => setTimeout(r));
 buildSearchIndex();
 warmUp(); // the search bar's indexes
@@ -1966,6 +1989,7 @@ function fillVersions() {
   sel.innerHTML = '';
   for (const v of VERSIONS.values()) sel.add(new Option(`${v.abbr} · ${v.name}${v.kind === 'yv' ? ' (YouVersion)' : ''}`, v.key));
   sel.value = VERSIONS.has(version.key) ? version.key : 'KJV';
+biblePane.refresh();
 }
 try { version.key = version.base = localStorage.getItem('pneuma-version') || 'KJV'; } catch {}
 fillVersions();

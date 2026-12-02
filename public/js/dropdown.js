@@ -20,6 +20,8 @@ function enhance(sel) {
   menu.className = 'dd-menu';
   menu.setAttribute('role', 'listbox');
   menu.hidden = true;
+  // a popover sits in the top layer: above modal dialogs (the slide editor), which a menu in <body> would be hidden behind
+  if (menu.showPopover) menu.popover = 'manual';
   wrap.append(btn);
   sel.classList.add('dd-native');
   sel.tabIndex = -1;
@@ -85,6 +87,7 @@ function enhance(sel) {
     closeOpen();
     sync();
     menu.hidden = false;
+    try { menu.showPopover?.(); } catch {}
     btn.setAttribute('aria-expanded', 'true');
     wrap.classList.add('open');
     place();
@@ -92,6 +95,7 @@ function enhance(sel) {
     openDd = dd;
   }
   function close() {
+    try { menu.hidePopover?.(); } catch {}
     menu.hidden = true;
     btn.setAttribute('aria-expanded', 'false');
     wrap.classList.remove('open');
