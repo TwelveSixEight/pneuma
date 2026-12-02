@@ -4,11 +4,12 @@ import { decide, ENGINES, onScreenWords, anticipate, askWord, WORD_CUE, setPreac
 import * as store from './store.js';
 import { initStudio, LAYOUTS } from './studio.js';
 import { bibleBrowser } from './biblepane.js';
+import { ask } from './confirm.js';
 import { acct, signOut, switchChurch, projectorLink, newProjectorLink } from './account.js';
 import { notify, dismiss, showProblem } from './notify.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
-import { ProListener, DeepgramListener, AssemblyAIListener, ElevenLabsListener, LISTENERS } from './listener.js';
+import { ProListener, DeepgramListener, AssemblyAIListener, ElevenLabsListener, LISTENERS, safeCut, endsOpenNumber } from './listener.js';
 import { searchAll, searchSongs, warmUp } from './lookup.js';
 import { icon, paintIcons } from './icons.js';
 import { enhanceSelects } from './dropdown.js';
@@ -18,7 +19,7 @@ import { record, initSessions, sessionsReady } from './sessions.js';
 import { initPages, renderChurch, go } from './pages.js';
 import { initQuick } from './quick.js';
 import { penLogo } from './logo.js';
-import './layout.js'; // resizable / collapsible panels
+import { openSec } from './layout.js'; // resizable / collapsible panels
 
 const $ = (id) => document.getElementById(id);
 paintIcons();
@@ -81,18 +82,37 @@ function loadSession() {
 }
 // wipe the session (transcript, detected list, history, projector screen) for a fresh start
 const EMPTY_TRANSCRIPT = $('transcript').innerHTML, EMPTY_QUEUE = $('queue').innerHTML;
-$('clearBtn').onclick = async () => {
-  const title = await record.end();
-  if (title) notify('ok', 'Saved to Sessions', title, { actions: [{ label: 'Open', run: () => { location.hash = 'sessions'; } }] });
+function wipeLive() {
   Object.assign(state, { live: null, blank: false, ctx: null, cue: null, items: [], recentBooks: [] });
   state.recent = new Map(); state.shown = new Map(); state.word = null;
   showSeq++; shownPayload = null; // the version-rewritten copy of the slide is what the TVs were still being sent
   lastWordBase = null;
   ai.finals = [];
-  transcript.innerHTML = EMPTY_TRANSCRIPT;
+  transcript.innerHTML = EMPTY_TRANSCRIPT; followTranscript = true;
+  renderQueue();
+  const q = $('queue'); if (q) q.innerHTML = EMPTY_QUEUE;
   if (version.temp) setVersion(version.base, { reshow: false });
   try { localStorage.removeItem(SESSION_KEY); } catch {}
   showError('');
+  broadcast();
+  renderQueue();
+}
+$('clearBtn').onclick = async () => {
+  const title = await record.end();
+  if (title) notify('ok', 'Saved to Sessions', title, { actions: [{ label: 'Open', run: () => { location.hash = 'sessions'; } }] });
+  wipeLive();
+};
+// trash icon in the transcript header: same wipe, but without saving to Sessions
+$('clearLiveBtn').onclick = async () => {
+  if (transcript.querySelector('.empty') && !state.live && !state.items.length) return;
+  if (!(await ask($('clearLiveBtn'), { title: 'Clear without saving?', body: 'The transcript, detected list and screen are emptied. Nothing goes to Sessions.', ok: 'Clear' }))) return;
+  wipeLive();
+};
+// trash icon in the "On screen now" header: projector back to empty, transcript untouched
+$('clearScreenBtn').onclick = () => {
+  if (!state.live && !state.blank) return;
+  state.live = null; state.blank = false; state.word = null;
+  showSeq++; shownPayload = null; lastWordBase = null;
   broadcast();
   renderQueue();
 };
@@ -352,11 +372,13 @@ let softDone = 0; // words of Chrome's current sentence already taken as finishe
 function chromeInterim(full) {
   const w = full.trim().split(/\s+/).filter(Boolean);
   if (w.length - softDone >= SOFT_AT) {
-    const upto = w.length - SOFT_KEEP, piece = w.slice(softDone, upto).join(' ');
-    softDone = upto;
-    clearTimeout(interimTimer);
-    dropQueuedInterim();
-    onFinal(piece, { soft: true });
+    const upto = softDone + safeCut(w.slice(softDone), w.length - SOFT_KEEP - softDone), piece = w.slice(softDone, upto).join(' ');
+    if (upto > softDone) { // 0: only a reference so far, it stays grey until it's whole
+      softDone = upto;
+      clearTimeout(interimTimer);
+      dropQueuedInterim();
+      onFinal(piece, { soft: true });
+    }
   }
   const rest = w.slice(softDone).join(' ');
   setInterim(rest);
@@ -384,9 +406,9 @@ function liveFinal(text, { soft = false } = {}) {
 // a finished sentence replaces its interim: never check the stale interim after it (a "next" in it would step twice)
 function dropQueuedInterim() { clearTimeout(queuedTimer); queuedTimer = null; queuedInterim = null; }
 
-// Mid-sentence detection. Chrome streams "interim" words while the pastor talks.
-// A reference counts as settled once another word has come after it, so "John 3:1…" never
-// fires before "…6" arrives. If the pastor pauses right after a reference, we fire after ~0.7s.
+// Mid-sentence detection. The listener streams "interim" words while the pastor talks.
+// A full reference ("John 3:16") fires at once; a bare chapter waits for another word after it,
+// so "John 3:1…" never fires before "…6" arrives. If the pastor pauses right after it, we fire after ~0.4s.
 let interimTimer = null;
 let tail = ''; // last few words of the previous piece: a reference is often split across two ("Song of" | "Solomon chapter five")
 function handleInterim(text) {
@@ -394,7 +416,8 @@ function handleInterim(text) {
   ai.heardWords = ai.words + countWords(text);
   const words = text.trim().split(/\s+/);
   if (words.length > 1) handleText(`${tail} ${words.slice(0, -1).join(' ')}`, { interim: true, fresh: words.slice(0, -1).join(' '), settled: false });
-  interimTimer = setTimeout(() => handleText(`${tail} ${text}`, { interim: true, fresh: text }), 700);
+  // "Acts ten forty…" may still get its "three": a tens number at the end waits a little longer
+  interimTimer = setTimeout(() => handleText(`${tail} ${text}`, { interim: true, fresh: text }), endsOpenNumber(text) ? 1200 : 400);
   followAlong(text);
   quickQuote(text);
   meaningCheck(text);
@@ -535,13 +558,13 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
   }
   // Partial speech can still change, so only act on it when we're sure; the final text catches the rest
   if (interim) items = items.filter((it) => it.confidence === 'high');
-  // still talking: a reference with fewer than 2 words after it may still turn into a survey ("Leviticus 4, 5" →
-  // ", 6 on to 21") or a range; it goes up once he's moved on, or after a short pause (the 0.7s timer)
+  // still talking: a bare chapter with fewer than 2 words after it may still turn into a survey
+  // ("Leviticus 4, 5" → ", 6 on to 21") or a range; it goes up once he's moved on, or after a short
+  // pause (the 0.4s timer). A full reference ("John 3:16") goes up the instant it's heard.
   if (interim && !settled) {
     const said = normalize(text);
-    const unsettled = (it) => it.kind === 'verse' && it.heard && countWords(said.slice(said.lastIndexOf(it.heard) + it.heard.length)) < 2;
-    // the newest reference isn't finished yet: wait for it, and don't let an older one go up meanwhile
-    if (items.some(unsettled)) items = items.filter((it) => it.kind !== 'verse');
+    const wordsAfter = (heard) => countWords(said.slice(said.lastIndexOf(heard) + heard.length));
+    items = items.filter((it) => it.kind !== 'verse' || it.ref.v1 || !it.heard || wordsAfter(it.heard) >= 2);
   }
   ingest(items);
   return items;
@@ -1021,10 +1044,11 @@ function cardHTML(it, i) {
   const live = !state.blank && liveKey && (it.kind === 'verse' ? refLabel(versePayload(it.ref).ref) === liveKey : it.id === liveKey);
   const badge = it.confidence ? `<span class="badge ${it.confidence}">${it.confidence}</span>` : '';
   const liveTag = live ? '<span class="live-tag">LIVE</span>' : '';
+  const key = esc(it.key ?? itemKey(it));
   if (it.kind === 'verse') {
     const p = versePayload(it.ref);
     const meta = it.heard ? `heard “${it.heard}”` : '';
-    return `<div class="card k-verse ${live ? 'live' : ''}" data-i="${i}">
+    return `<div class="card k-verse ${live ? 'live' : ''}" data-i="${i}" data-key="${key}">
       <div class="top"><span class="chip">${icon('book', 13)}</span>
         <span class="title">${esc(it.ref.v1 ? p.label : `${BOOKS[it.ref.book]} ${it.ref.ch}`)}${badge}${liveTag}</span><span class="meta">${esc(meta)}</span></div>
       <div class="body">${esc(p.verses.map((v) => v.t).join(' '))}</div></div>`;
@@ -1032,23 +1056,80 @@ function cardHTML(it, i) {
   // Greek/Hebrew: the word, how it sounds and what it means in a few words; not the whole dictionary entry
   const e = strongsEntry(it.id), g = strongsPayload(it.id).g || e.d.split(/[;,]/)[0];
   const he = it.id[0] === 'H';
-  return `<div class="card k-strongs word-card ${live ? 'live' : ''}" data-i="${i}">
+  return `<div class="card k-strongs word-card ${live ? 'live' : ''}" data-i="${i}" data-key="${key}">
     <div class="top"><span class="chip">${icon('translate', 13)}</span>
       <span class="title">${he ? 'Hebrew' : 'Greek'} · ${esc(it.id)}${badge}${liveTag}</span><span class="meta">${esc(it.why || '')}</span></div>
     <div class="wrow"><span class="lemma ${he ? 'he' : 'gr'}" dir="${he ? 'rtl' : 'ltr'}">${esc(e.l)}</span>
       <span class="wtxt"><i>${esc(e.x)}</i><b>${esc(g)}</b></span></div></div>`;
 }
 
+// The queue used to rewrite innerHTML on every call — several times per second while he talks —
+// which restarted the card entry animation on every card (the "flashing"). Now the DOM is only
+// touched when something visible actually changed, and existing cards are kept so only new ones animate.
+let lastQueueSig = null;
+function queueSig() {
+  if (!state.items.length) return 'empty';
+  const liveKey = state.blank ? 'blank' : state.live
+    ? (state.live.type === 'verse' ? refLabel(state.live.ref) : state.live.id || state.live.label || state.live.type) : '';
+  return `${state.items.map((it) => `${it.key}|${it.confidence}|${it.heard || it.why || ''}`).join('\n')}\n@${liveKey}`;
+}
 function renderQueue() {
   const q = $('queue');
-  q.innerHTML = state.items.length ? state.items.map(cardHTML).join('') : EMPTY_QUEUE;
+  const sig = queueSig();
+  if (sig !== lastQueueSig) {
+    lastQueueSig = sig;
+    const st = q.scrollTop;
+    if (!state.items.length) {
+      if (q.dataset.empty !== '1') { q.innerHTML = EMPTY_QUEUE; q.dataset.empty = '1'; }
+    } else {
+      q.dataset.empty = '';
+      const existing = new Map();
+      q.querySelectorAll('.card').forEach((el) => { if (el.dataset.key) existing.set(el.dataset.key, el); });
+      // drop nodes from a previous version without keys (or duplicates, keeping the first)
+      q.querySelectorAll('.card').forEach((el) => { if (!el.dataset.key) el.remove(); });
+      const seen = new Set();
+      state.items.forEach((it, i) => {
+        const key = it.key ?? itemKey(it);
+        if (seen.has(key)) return;
+        seen.add(key);
+        const html = cardHTML(it, i);
+        // data-i is just the click index, not visible content: ignore it when deciding whether to update
+        const norm = html.replace(/ data-i="[^"]*"/, '');
+        let el = existing.get(key);
+        if (el) {
+          existing.delete(key);
+          if (el._html !== norm) {
+            const tmp = document.createElement('template');
+            tmp.innerHTML = html.trim();
+            const fresh = tmp.content.firstChild;
+            if (fresh) { el.className = fresh.className; el.innerHTML = fresh.innerHTML; }
+            el._html = norm;
+          }
+          el.dataset.i = String(i);
+          if (el.dataset.key !== key) el.dataset.key = key;
+        } else {
+          const tmp = document.createElement('template');
+          tmp.innerHTML = html.trim();
+          el = tmp.content.firstChild;
+          if (!el) return;
+          el._html = norm;
+          el.dataset.i = String(i);
+          el.dataset.key = key;
+        }
+        if (el.parentNode !== q || q.children[i] !== el) q.insertBefore(el, q.children[i] || null);
+      });
+      for (const el of existing.values()) el.remove();
+    }
+    q.scrollTop = st;
+  }
+  biblePane?.refresh(); // the verse on screen is marked in the Bible too
   renderSearch();
   saveSession();
 }
 $('queue').addEventListener('click', (e) => {
   const c = e.target.closest('.card');
   if (!c) return;
-  const it = state.items[+c.dataset.i];
+  const it = (c.dataset.key && state.items.find((x) => (x.key ?? itemKey(x)) === c.dataset.key)) || state.items[+c.dataset.i];
   noteOperator(`picked ${itemKey(it)} from Detected (screen had ${liveName()})`);
   project({ ...it, anchor: true }); // the operator chose it: that is the passage now
 });
@@ -1056,21 +1137,44 @@ $('queue').addEventListener('click', (e) => {
 /* ---------------- transcript ---------------- */
 const transcript = $('transcript');
 let interimEl = null;
+// final sentences bloom word by word (marks like ON SCREEN appear at once)
+function streamWords(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) {
+    const n = walker.currentNode;
+    if (n.parentElement === root) nodes.push(n);
+  }
+  let i = 0;
+  for (const n of nodes) {
+    const frag = document.createDocumentFragment();
+    n.textContent.split(/(\s+)/).forEach((part) => {
+      if (!part) return;
+      if (/^\s+$/.test(part)) { frag.appendChild(document.createTextNode(' ')); return; }
+      const s = document.createElement('span');
+      s.className = 'tw';
+      s.style.setProperty('--i', Math.min(i++, 32));
+      s.textContent = part;
+      frag.appendChild(s);
+    });
+    n.replaceWith(frag);
+  }
+}
 function addFinal(text, items, { soft = false } = {}) {
   transcript.querySelector('.muted')?.remove();
   let html = sentenceHTML(text);
   // the marks show what went on screen; after the sentence, only what was heard and left in the list (once each)
   const shownHere = new Set([...html.matchAll(/ON SCREEN<\/span> <b>([^<]+)<\/b>/g)].map((m) => m[1]));
   const label = (it) => (it.kind === 'verse' ? refLabel(it.ref) : it.id);
-  const tab = document.querySelector('#leftTabs [data-tab="detected"]');
-  if (tab) tab.innerHTML = `Detected${state.items.length ? ` <span class="n">${state.items.length}</span>` : ''}`;
-  biblePane?.refresh(); // the verse on screen is marked in the Bible tab too
   items = items.filter((it, i) => !shownHere.has(label(it)) && !insideLive(it.ref || {}) && items.findIndex((x) => label(x) === label(it)) === i);
   if (items.length) html += ` <mark>listed: ${items.map((it) => esc(it.kind === 'verse' ? refLabel(it.ref) : it.id)).join(', ')}</mark>`;
   // pieces of one long sentence (taken as finished every few words) continue the same paragraph
   const last = (interimEl?.parentNode === transcript ? interimEl.previousElementSibling : transcript.lastElementChild);
   if (last?.classList.contains('open')) {
-    last.insertAdjacentHTML('beforeend', ` ${html}`);
+    const add = document.createElement('span');
+    add.innerHTML = ` ${html}`;
+    last.appendChild(add);
+    streamWords(add);
     last.classList.toggle('open', soft);
     scrollTranscript();
     return;
@@ -1078,9 +1182,10 @@ function addFinal(text, items, { soft = false } = {}) {
   const p = document.createElement('p');
   p.innerHTML = html;
   if (soft) p.classList.add('open');
+  streamWords(p);
   transcript.insertBefore(p, interimEl?.parentNode === transcript ? interimEl : null);
   while (transcript.children.length > 200) transcript.firstChild.remove();
-  transcript.scrollTop = transcript.scrollHeight;
+  scrollTranscript();
 }
 // Shows what the AI understood (mishearings fixed) and what it found, right in the transcript
 function addAILine(meant, items) {
@@ -1089,12 +1194,34 @@ function addAILine(meant, items) {
 }
 function setInterim(text) {
   if (!interimEl) { interimEl = document.createElement('p'); interimEl.className = 'interim'; transcript.appendChild(interimEl); }
-  interimEl.textContent = text;
+  // grow the grey text: keep the settled prefix still, stream only the new tail
+  const words = text.split(/\s+/).filter(Boolean);
+  const prev = interimEl._words || [];
+  let keep = 0;
+  while (keep < prev.length && keep < words.length && prev[keep] === words[keep]) keep++;
+  if (keep !== prev.length || keep !== words.length) {
+    interimEl.innerHTML = '';
+    words.forEach((w, i) => {
+      if (i) interimEl.appendChild(document.createTextNode(' '));
+      const s = document.createElement('span');
+      s.textContent = w;
+      if (i >= keep) s.className = 'tw fast';
+      interimEl.appendChild(s);
+    });
+    interimEl._words = words;
+  }
   scrollTranscript();
 }
-let scrollQueued = false;
+// Follow the newest words unless the operator scrolled up to read back. Whether they did is decided only by
+// their own wheel/touch/drag, never by the gap at the moment text lands: a big sentence (or a smooth scroll
+// still in flight) used to look like "reading back" and the transcript stopped following for good.
+let scrollQueued = false, followTranscript = true;
+const userScrolled = () => requestAnimationFrame(() => {
+  followTranscript = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 60;
+});
+for (const ev of ['wheel', 'touchmove', 'pointerup', 'keyup']) transcript.addEventListener(ev, userScrolled, { passive: true });
 function scrollTranscript() {
-  if (scrollQueued) return;
+  if (!followTranscript || scrollQueued) return;
   scrollQueued = true;
   requestAnimationFrame(() => { scrollQueued = false; transcript.scrollTop = transcript.scrollHeight; });
 }
@@ -1103,7 +1230,7 @@ function scrollTranscript() {
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 // On iPad/iPhone the built-in recognizer and the listener can't share the mic, so it's only used in Chrome-only mode there
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, listening = false, restarts = [], gotSpeech = false;
+let rec = null, lane = null, listening = false, restarts = [], gotSpeech = false;
 
 // Chromium, Brave, Opera etc. expose the API but have no Google speech service behind it.
 async function browserProblem() {
@@ -1191,6 +1318,7 @@ function setVersion(key, { temp = false, reshow = true } = {}) {
   if ($('version')) $('version').value = key;
   preload(key);
   if (reshow && state.live && !state.blank) show(state.live, false); // re-show what's up in the new version
+  biblePane?.refresh(); // the Bible's words follow the version
 }
 // Messages for the operator (js/notify.js). A message's first sentence (or the part before a colon) is its title.
 function split(msg) {
@@ -1262,10 +1390,10 @@ async function startListening() {
     showError('ElevenLabs isn’t set up yet: add ELEVENLABS_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.', { kind: 'warn' });
   }
   if (dgMode()) {
-    // Deepgram live: words arrive as they're spoken, so no Chrome helper is needed
+    // Deepgram live: stable words stream in as they settle (like AssemblyAI), so no Chrome helper is needed
     pro = new DeepgramListener({
-      onInterim: (t) => chromeInterim(t), // same as Chrome: long turns turn white every few words
-      onFinal: (t) => chromeFinal(t),
+      onInterim: (t) => liveInterim(t),
+      onFinal: (t, o) => liveFinal(t, o),
       onStatus: () => setStatus('Listening · Deepgram live', true),
       onError: (msg) => setStatus(`Listening · Deepgram: ${msg.slice(0, 80)}`, true),
     });
@@ -1315,11 +1443,12 @@ async function startListening() {
     });
     try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start listening', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
   }
+  if (liveMode() && SR && !IOS && $('fastRefs').checked) startFastLane(); // Chrome only listens for references here
   if (liveMode() || (IOS && proMode())) { /* Deepgram/AssemblyAI live, or iPad: the listener alone */ } else if (SR) startChrome(); else if (!proMode()) { showError(SR_ERRORS['service-not-allowed']); stopListening(); return; }
   setMic(true);
   setStatus('Listening', true);
   // Chrome's own recognizer can't be pointed at a device: it always hears the system default input
-  if (rec && $('audioIn').value && $('audioIn').value !== defaultInputId) {
+  if ((rec || lane) && $('audioIn').value && $('audioIn').value !== defaultInputId) {
     notice('Chrome’s instant reference catching still uses the system default input. Set the mixer as the default input in Sound settings too.');
   }
 }
@@ -1346,6 +1475,11 @@ async function fillInputs() {
   sel.value = opts.some(([v]) => v === saved) ? saved : '';
 }
 try { $('voiceFocus').checked = localStorage.getItem('pneuma-voice-focus') !== 'off'; } catch {}
+try { $('fastRefs').checked = localStorage.getItem('pneuma-fast-refs') !== 'off'; } catch {}
+$('fastRefs').onchange = () => {
+  try { localStorage.setItem('pneuma-fast-refs', $('fastRefs').checked ? 'on' : 'off'); } catch {}
+  if (listening) { stopListening(); startListening(); }
+};
 $('voiceFocus').onchange = () => {
   try { localStorage.setItem('pneuma-voice-focus', $('voiceFocus').checked ? 'on' : 'off'); } catch {}
   if (listening) { stopListening(); startListening(); }
@@ -1398,8 +1532,45 @@ function startChrome() {
   try { rec.start(); } catch {}
 }
 
+// Instant references: the live listeners send their words about once a second, Chrome's recognizer many times a
+// second. Alongside a live listener, a second Chrome recognizer listens only for references: a full one it hears
+// ("John three sixteen") goes up at once. Its text never enters the transcript, and the main listener's own
+// detection still follows (and corrects it if Chrome misheard). A reference ending on "thirty"/"forty" waits for
+// the next word, so "Ephesians four thirty… two" never shows 4:30 first.
+function startFastLane() {
+  lane = new SR();
+  lane.lang = $('lang').value;
+  lane.continuous = true;
+  lane.interimResults = true;
+  lane.onresult = (e) => {
+    for (let i = e.resultIndex; i < e.results.length; i++) laneCheck(e.results[i][0].transcript, e.results[i].isFinal);
+  };
+  lane.onerror = () => {}; // a helper: its problems never stop the listening
+  lane.onend = () => { if (listening && lane) setTimeout(() => { try { lane?.start(); } catch {} }, 250); };
+  try { lane.start(); } catch {}
+}
+function laneCheck(text, final) {
+  if (!text?.trim()) return;
+  const said = normalize(text);
+  const items = [];
+  for (const r of detectReferences(text, callCtx())) {
+    if (!r.ref?.v1 || r.confidence !== 'high' || r.passing || r.heard === 'next verse') continue;
+    const after = said.lastIndexOf(r.heard) >= 0 ? countWords(said.slice(said.lastIndexOf(r.heard) + r.heard.length)) : 1;
+    if (!final && after < 1 && endsOpenNumber(text)) continue; // "…four thirty": the "two" may still be coming
+    items.push({ kind: 'verse', ...r, ref: fixJohn(r.ref, r.heard), again: true, fast: true }); // he just said it
+  }
+  if (!items.length) return;
+  items.sort((x, y) => (y.at ?? -1) - (x.at ?? -1)); // the one said last is where he's going
+  ingest(items.slice(0, 1));
+}
+
 function stopListening() {
   listening = false;
+  clearTimeout(interimTimer); // a held reference must not fire (and project) after stop
+  dropQueuedInterim();
+  softDone = 0;
+  const l = lane; lane = null;
+  try { l?.abort(); } catch {}
   try { rec?.abort(); } catch {}
   rec = null;
   pro?.stop();
@@ -1454,7 +1625,8 @@ function setMic(on) {
   $('micBtn').innerHTML = `${icon(on ? 'micOff' : 'mic')}<span>${on ? 'Stop listening' : 'Start listening'}</span>`;
   $('micBtn').classList.toggle('live', on);
 }
-function setStatus(t, live = false) { $('status').textContent = t; $('status').classList.toggle('listening', live); }
+function setStatus(t, live = false) { if (live && !listening) return; // late callbacks from a stopped session never resurrect the indicator
+  $('status').textContent = t; $('status').classList.toggle('listening', live); }
 
 $('micBtn').onclick = () => (listening ? stopListening() : startListening());
 $('lang').onchange = () => { if (listening) { stopListening(); startListening(); } };
@@ -1696,8 +1868,8 @@ const isLiveSlide = (s) => !state.blank && state.live?.type === 'slide' && state
 const LAYOUT_ICON = Object.fromEntries(LAYOUTS.map(([v, , ic]) => [v, ic]));
 const slideIcon = (s) => SVC_ICON[s.id] || LAYOUT_ICON[s.layout] || 'screen';
 function renderServiceButtons() {
-  $('svcBtns').innerHTML = service.slides.map((s, i) => `<button data-i="${i}" data-id="${esc(s.id)}" title="${esc(s.title || '')}">${icon(slideIcon(s), 20)}${esc(s.label || 'Untitled')}</button>`).join('')
-    + `<button data-logo="1" data-id="logo" title="L">${icon('image', 20)}Logo</button>`;
+  $('svcBtns').innerHTML = service.slides.map((s, i) => `<button data-i="${i}" data-id="${esc(s.id)}" title="${esc(s.title || '')}">${icon(slideIcon(s), 20)}<span>${esc(s.label || 'Untitled')}</span></button>`).join('')
+    + `<button data-logo="1" data-id="logo" title="L">${icon('image', 20)}<span>Logo</span></button>`;
   if (isVerseLike(state.live) || !state.live) return;
   if (state.live.type === 'slide') markService(state.live.slide?.id);
 }
@@ -1712,6 +1884,20 @@ const studio = initStudio({
   service, store, icon, esc, slideIcon, showSlide, isLive: isLiveSlide,
   payloadFor: (s) => ({ ...slidePayload(s), theme: service.theme, font: service.font, brand: brand() }),
   lookName: () => THEMES[service.theme][1],
+  songPayload: (song, i, st) => ({ ...songPayload(song, i, st), theme: service.theme, font: service.font, brand: brand() }),
+  parseLyrics, lyricsText,
+  lyricsOffset: (text, per, i) => lyricSlides(text, per)[i]?.range,
+  saveSong, deleteSong,
+  hasSong: (song) => service.songs.includes(song),
+  showSong: (song, i) => { const si = service.songs.indexOf(song); if (si >= 0) showSong(si, i); },
+  songLiveAt: (song) => (service.song && service.songs[service.song.si] === song && state.live?.type === 'song' && !state.blank ? service.song.pi : -1),
+  bible: {
+    version: () => ({ key: version.key, abbr: VERSIONS.get(version.key)?.abbr || 'KJV' }),
+    versions: () => [...VERSIONS.values()],
+    setVersion: (key) => setVersion(key),
+    textOf: (book, ch, key) => bibleText(book, ch, key),
+  },
+  verseFontName: () => ({ thasadith: 'Thasadith', instrument: 'Instrument Serif' })[service.font] || 'Newsreader',
   lookColor: (k) => {
     if (service.theme === 'classic') return { text: '#f4f1ea', accent: '#e8c07a', bg: '#05070d' }[k];
     return service.profile.colors[service.theme][k];
@@ -1719,12 +1905,38 @@ const studio = initStudio({
   onSlidesChanged: () => { renderServiceButtons(); renderChurch(); },
   onProfileChanged: () => { setPreachingNotes(service.profile.preaching); renderSetupNudge(); broadcast(); $('churchName').textContent = service.profile.name || 'Pneuma'; renderChurch(); },
 });
+// the Bible under the preview: browse by hand, click a verse to put it up (shift-click for several). Songs and
+// scripture never go up at the same time, so opening it folds Service and Songs away, and they fold it (js/layout.js).
+// Its words are in the projector's version; the chip in it changes that version.
+var biblePane = bibleBrowser({
+  icon, esc,
+  liveRef: () => (state.blank ? null : liveVerse()),
+  onPick: (r) => { noteOperator(`put up ${refLabel(r)} from the Bible (screen had ${liveName()})`); project({ kind: 'verse', ref: r, anchor: true }); },
+  version: () => ({ key: version.key, abbr: VERSIONS.get(version.key)?.abbr || 'KJV' }),
+  versions: () => [...VERSIONS.values()],
+  setVersion: (key) => { showError(''); setVersion(key); },
+  textOf: (book, ch, key) => bibleText(book, ch, key),
+});
+// a whole chapter in another version, for reading in the Bible (blank where that version leaves a verse out)
+async function bibleText(book, ch, key) {
+  const p = await inVersion(versePayload({ book, ch, v1: 1, v2: verseCount(book, ch) }, 999), key);
+  return p.verses.map((v) => (v.kjv ? '' : v.t));
+}
+$('biblePane').append(biblePane.el);
+addEventListener('pneuma-sec', (e) => { if (e.detail.id === 'bible' && e.detail.open) { biblePane.refresh(); biblePane.focus(); } });
 $('addSlideBtn').onclick = (e) => { e.stopPropagation(); studio.openSlides(state.live?.type === 'slide' ? state.live.slide?.id : null); };
-$('nudgeBtn').onclick = () => studio.openSetup();
+$('nudgeBtn').onclick = () => studio.openSetup(!service.profile.name ? 'church' : !service.profile.logo ? 'logo' : 'colours');
 initSessions({ church: () => service.profile.name || '', reshow: (p) => { noteOperator(`put ${p.label} back up from a past session`); show(p, false); } });
-initPages({ service, where: store.where, plan: () => acct.church?.plan || 'free', openSetup: () => studio.openSetup(), openSlides: () => studio.openSlides(), addSong: () => $('addSongBtn').click() });
+initPages({ service, where: store.where, plan: () => acct.church?.plan || 'free', openSetup: (section) => studio.openSetup(section), openSlides: () => studio.openSlides(), addSong: () => $('addSongBtn').click() });
 initQuick({ go });
 
+// what a song part looks like on the TVs: its words, the song's own look, and whether its name / part labels show
+function songPayload(song, pi, style) {
+  const part = song.parts[pi] || { lines: [] };
+  const group = !song.hideParts && /^(chorus|bridge|pre-?chorus)$/i.test(part.group || '') ? part.group : '';
+  const st = style || song.style;
+  return { type: 'song', title: song.name, group, lines: part.lines, hideTitle: !!song.hideTitle, ...(st && Object.keys(st).length ? { style: st } : {}) };
+}
 // songs: click a song to show its first part; ← → (or click a part) to move through it
 function showSong(si, pi = 0, { auto = false } = {}) {
   const song = service.songs[si];
@@ -1732,31 +1944,13 @@ function showSong(si, pi = 0, { auto = false } = {}) {
   if (!part) return;
   if (auto) placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(song.name)}</b> · ${esc(part.group || `part ${pi + 1}`)} · being sung`, 'proj-line');
   if (!auto && (state.live?.type !== 'song' || state.live?.title !== song.name)) noteOperator(`put up the song ${song.name}`);
-  verseFontName: () => ({ thasadith: 'Thasadith', instrument: 'Instrument Serif' })[service.font] || 'Newsreader',
   service.song = { si, pi };
-  show({ type: 'song', title: song.name, group: /^(chorus|bridge|pre-?chorus)$/i.test(part.group || '') ? part.group : '', lines: part.lines });
+  show(songPayload(song, pi));
   markService('song');
   document.querySelectorAll('#songList .song').forEach((c) => c.classList.toggle('live', +c.dataset.si === si));
   renderParts();
 }
 // Following the singing: the last words heard are matched against each part's lines by word pairs ("let it", "it
-// the Bible tab beside Detected: browse by hand, click a verse to put it up (shift-click for several)
-var biblePane = bibleBrowser({
-  icon, esc,
-  liveRef: () => (state.blank ? null : liveVerse()),
-  onPick: (r) => { noteOperator(`put up ${refLabel(r)} from the Bible tab (screen had ${liveName()})`); project({ kind: 'verse', ref: r, anchor: true }); },
-});
-$('biblePane').append(biblePane.el);
-function setLeftTab(t) {
-  for (const b of $('leftTabs').querySelectorAll('[data-tab]')) { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', String(b.dataset.tab === t)); }
-  $('queue').hidden = t !== 'detected';
-  $('biblePane').hidden = t !== 'bible';
-  $('tabAside').textContent = t === 'bible' ? 'click a verse to put it up' : 'click to project';
-  try { localStorage.setItem('pneuma-left-tab', t); } catch {}
-  if (t === 'bible') biblePane.refresh();
-}
-$('leftTabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) setLeftTab(b.dataset.tab); };
-try { if (localStorage.getItem('pneuma-left-tab') === 'bible') setLeftTab('bible'); } catch {}
 // rain", "is raining"), so Chorus 1 ("let it rain") and Chorus 2 ("it is raining") are told apart. While a song is up
 // it moves to the part being sung; with the logo, a service slide or nothing up, a song he starts singing goes up.
 // Never over a verse or word study: the sermon is never interrupted by a lyric-like sentence.
@@ -1815,7 +2009,7 @@ function renderSongs() {
 $('songSearch').oninput = renderSongs;
 $('songList').onclick = (e) => {
   const ed = e.target.closest('[data-edit]');
-  if (ed) { openSongEditor(+ed.dataset.edit); return; }
+  if (ed) { studio.openSong(service.songs[+ed.dataset.edit]); return; }
   const c = e.target.closest('[data-si]');
   if (c) showSong(+c.dataset.si, +c.dataset.pi || 0);
 };
@@ -1862,10 +2056,10 @@ function renderAccount() {
       <span class="sp"></span><button type="button" data-a="out">Sign out</button></div>`;
 }
 $('acctBox').onclick = async (e) => {
-  const a = e.target.closest('[data-a]')?.dataset.a;
+  const btn = e.target.closest('[data-a]'), a = btn?.dataset.a;
   if (a === 'copy') { await navigator.clipboard?.writeText(projectorLink()).catch(() => {}); e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = 'Copy'; }, 1500); }
-  if (a === 'out' && confirm('Sign out of Pneuma on this computer?')) signOut();
-  if (a === 'rotate' && confirm('Make a new projector link? TVs using the old link stop showing slides until you open the new one on them.')) {
+  if (a === 'out' && await ask(btn, { title: 'Sign out on this computer?', ok: 'Sign out', danger: false })) signOut();
+  if (a === 'rotate' && await ask(btn, { title: 'Make a new projector link?', body: 'TVs using the old link stop showing slides until you open the new one on them.', ok: 'Make new link', danger: false })) {
     try { await newProjectorLink(); renderAccount(); broadcast(); notify('ok', 'New projector link made', 'Open it on each TV; the old link has stopped working.'); } catch (err) { showError(err, { context: 'Couldn’t make a new link' }); }
   }
 };
@@ -1877,55 +2071,42 @@ $('acctBox').onchange = (e) => { if (e.target.dataset.a === 'switch' && e.target
 // names the part, and a long part is cut into two lines per slide like the imported songs.
 
 const PART_NAME = /^\[?\s*((?:verse|chorus|pre-?chorus|bridge|tag|intro|outro|refrain|ending|hook|interlude|vamp)(?:\s*\d+)?)\s*\]?\s*:?$/i;
-function parseLyrics(text) {
+// the slides a song's words make, each with where its words are in the text (so the editor can point at them)
+function lyricSlides(text, per = 2) {
+  text = String(text || '').replace(/\r/g, '');
+  const blocks = [];
+  let pos = 0;
+  for (const m of text.matchAll(/\n\s*\n/g)) { blocks.push([pos, m.index]); pos = m.index + m[0].length; }
+  blocks.push([pos, text.length]);
   const parts = [];
   let pending = ''; // a part name typed on its own, before an empty line: it names the slide after it
-  for (const block of text.replace(/\r/g, '').split(/\n\s*\n/)) {
-    let lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+  for (const [a, b] of blocks) {
+    let lines = [], off = a;
+    for (const raw of text.slice(a, b).split('\n')) { const t = raw.trim(); if (t) lines.push({ t, s: off, e: off + raw.length }); off += raw.length + 1; }
     let group = pending;
     pending = '';
-    const m = lines[0]?.match(PART_NAME);
+    const m = lines[0]?.t.match(PART_NAME);
     if (m) { group = m[1].replace(/^\w/, (c) => c.toUpperCase()); lines = lines.slice(1); }
     if (!lines.length) { pending = group; continue; }
-    for (let i = 0; i < lines.length; i += 2) parts.push({ group: i ? '' : group, lines: lines.slice(i, i + 2) });
+    for (let i = 0; i < lines.length; i += per) {
+      const sl = lines.slice(i, i + per);
+      parts.push({ group: i ? '' : group, lines: sl.map((x) => x.t), range: [sl[0].s, sl[sl.length - 1].e] });
+    }
   }
   return parts;
 }
-const lyricsText = (song) => song.parts.map((p) => `${p.group ? `[${p.group}]\n` : ''}${p.lines.join('\n')}`).join('\n\n');
+function parseLyrics(text, per = 2) { return lyricSlides(text, per).map(({ group, lines }) => ({ group, lines })); }
+function lyricsText(song) { return song.parts.map((p) => `${p.group ? `[${p.group}]\n` : ''}${p.lines.join('\n')}`).join('\n\n'); }
 
 async function saveLibrary(body) {
   try {
     for (const [part, value] of Object.entries(body)) await store.save(part, value);
     return true;
   } catch (err) {
-    $('libErr').hidden = false;
-    $('libErr').textContent = `Couldn’t save: ${err.message}.`;
     showProblem(err, 'Song not saved', { key: 'library' });
     return false;
   }
 }
-let editing = null; // the song being edited, or null for a new one
-function openLib(form) {
-  $('libErr').hidden = true;
-  $('songForm').hidden = form !== 'song';
-  if (!$('libDlg').open) $('libDlg').showModal();
-}
-function openSongEditor(si = null) {
-  editing = si == null ? null : service.songs[si];
-  $('songFormTitle').textContent = editing ? `Edit “${editing.name}”` : 'Add a song';
-  $('songName').value = editing?.name || '';
-  $('songLyrics').value = editing ? lyricsText(editing) : '';
-  $('songDelete').hidden = !editing;
-  songPreview();
-  openLib('song');
-  $(editing ? 'songLyrics' : 'songName').focus();
-}
-function songPreview() {
-  const parts = parseLyrics($('songLyrics').value);
-  $('songPreview').textContent = parts.length ? `${parts.length} slide${parts.length === 1 ? '' : 's'}: ${parts.map((p) => p.group).filter(Boolean).join(', ') || 'no part names'}` : '';
-}
-$('songLyrics').oninput = songPreview;
-$('addSongBtn').onclick = (e) => { e.stopPropagation(); openSongEditor(); };
 async function commitSongs(songs, liveSong) {
   if (!(await saveLibrary({ songs }))) return false;
   service.songs = songs; // a new list: song search and singing-along rebuild their index from it
@@ -1935,26 +2116,22 @@ async function commitSongs(songs, liveSong) {
   renderSongs();
   return true;
 }
-$('songForm').onsubmit = async (e) => {
-  e.preventDefault();
-  const name = $('songName').value.trim(), parts = parseLyrics($('songLyrics').value);
-  if (!name || !parts.length) return;
+// songs are made and edited in the slide editor (js/studio.js), with the same canvas and look controls as slides
+async function saveSong(song) {
   const liveSong = service.song ? service.songs[service.song.si] : null;
-  const song = { ...(editing || { category: 'song' }), name, parts };
-  const songs = editing ? service.songs.map((x) => (x === editing ? song : x)) : [...service.songs, song];
-  if (!(await commitSongs(songs, liveSong && liveSong === editing ? song : liveSong))) return;
-  noteOperator(`${editing ? 'edited' : 'added'} the song ${name}`);
-  if (liveSong === editing && service.song) showSong(service.song.si, service.song.pi); // the TVs show the new words
-  $('libDlg').close();
-};
-$('songDelete').onclick = async () => {
-  if (!editing || !confirm(`Delete “${editing.name}”? This can’t be undone from here.`)) return;
+  const isNew = !service.songs.includes(song);
+  const songs = isNew ? [...service.songs, song] : [...service.songs];
+  if (!(await commitSongs(songs, liveSong))) return false;
+  if (isNew) noteOperator(`added the song ${song.name}`);
+  if (liveSong === song && service.song && !state.blank && state.live?.type === 'song') showSong(service.song.si, service.song.pi); // the TVs show the new words and look
+  return true;
+}
+async function deleteSong(song) {
+  if (!service.songs.includes(song)) return true;
   const liveSong = service.song ? service.songs[service.song.si] : null;
-  if (!(await commitSongs(service.songs.filter((x) => x !== editing), liveSong === editing ? null : liveSong))) return;
-  $('libDlg').close();
-};
-
-$('libDlg').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) $('libDlg').close(); });
+  return commitSongs(service.songs.filter((x) => x !== song), liveSong === song ? null : liveSong);
+}
+$('addSongBtn').onclick = (e) => { e.stopPropagation(); studio.openSong(); };
 
 /* ---------------- buttons & keys ---------------- */
 // "Show on TVs": screen picker (js/screens.js)
@@ -1965,12 +2142,14 @@ $('wordViewBtn').onclick = toggleWordView;
 $('nextBtn').onclick = () => step(1);
 document.addEventListener('keydown', (e) => {
   if (e.target.matches?.('input, select, textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (document.querySelector('dialog[open]')) return; // the slide editor / song editor has its own keys
   if (e.key === 'ArrowRight') step(1);
   else if (e.key === 'ArrowLeft') step(-1);
   else if (e.key.toLowerCase() === 'b') $('blankBtn').click();
   else if (e.key.toLowerCase() === 'w') toggleWordView();
   else if (e.key.toLowerCase() === 'l') showLogo();
   else if (e.key.toLowerCase() === 't') setTheme(nextTheme());
+  else if (e.key.toLowerCase() === 'v') { e.preventDefault(); openSec('bible', $('biblePane').closest('.sec').classList.contains('collapsed')); }
   else if (e.key === '/') { e.preventDefault(); $('searchInput').focus(); }
 });
 document.addEventListener('keydown', (e) => {
@@ -1984,8 +2163,8 @@ new ResizeObserver(() => { frame.style.transform = `scale(${frame.parentElement.
 
 /* ---------------- boot ---------------- */
 await loadData(setStatus);
+biblePane.refresh();
 setStatus('Indexing verses…');
-  if (document.querySelector('dialog[open]')) return; // the slide editor / song editor has its own keys
 await new Promise((r) => setTimeout(r));
 buildSearchIndex();
 warmUp(); // the search bar's indexes
@@ -2005,7 +2184,6 @@ function fillVersions() {
   sel.innerHTML = '';
   for (const v of VERSIONS.values()) sel.add(new Option(`${v.abbr} · ${v.name}${v.kind === 'yv' ? ' (YouVersion)' : ''}`, v.key));
   sel.value = VERSIONS.has(version.key) ? version.key : 'KJV';
-biblePane.refresh();
 }
 try { version.key = version.base = localStorage.getItem('pneuma-version') || 'KJV'; } catch {}
 fillVersions();

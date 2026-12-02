@@ -11,7 +11,9 @@ routes = [
   { pattern = "pneuma.twelvesixeight.com", custom_domain = true }
 ]
 
-# The web app (index.html, display.html, css, js, data, media). Never contains server.py or .env.
+# The web app (index.html = console at /app, display.html, css, js, data, media) plus
+# landing.html (the marketing page, served at / by the worker and by server.py).
+# Never contains server.py or .env.
 [assets]
 directory = "./public"
 binding = "ASSETS"

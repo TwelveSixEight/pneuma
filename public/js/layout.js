@@ -93,20 +93,31 @@ panels.forEach((p, i) => {
   p.addEventListener('click', (e) => { if (state.c[i] && !e.target.closest('.collapse')) toggle(); });
   b.title = state.c[i] ? 'Expand' : 'Collapse';
 });
+// The Bible and Service/Songs take turns: scripture and songs never go up at the same time, so opening one side
+// folds the other away. (First run: the Bible starts folded.)
+const RIVALS = { bible: ['service', 'songs'], service: ['bible'], songs: ['bible'] };
+if (!('bible' in state.s)) state.s.bible = true;
+const secs = {};
 document.querySelectorAll('.sec[data-sec]').forEach((sec) => {
   const id = sec.dataset.sec, ph = sec.querySelector(':scope > .ph');
   const b = chevron('Collapse');
   ph.append(b);
   ph.classList.add('clickable');
-  const set = (on) => { sec.classList.toggle('collapsed', on); b.title = on ? 'Expand' : 'Collapse'; };
+  const set = (on) => { state.s[id] = on; sec.classList.toggle('collapsed', on); b.title = on ? 'Expand' : 'Collapse'; };
+  secs[id] = set;
   set(!!state.s[id]);
   ph.addEventListener('click', (e) => {
     if (e.target.closest('button:not(.collapse), input, select, a')) return;
-    state.s[id] = !state.s[id];
-    set(state.s[id]);
-    save();
+    openSec(id, !!state.s[id]);
   });
 });
-
+/** open (or fold) a section of the right column; opening folds its rivals */
+export function openSec(id, open = true) {
+  if (!secs[id]) return;
+  secs[id](!open);
+  if (open) for (const r of RIVALS[id] || []) secs[r]?.(true);
+  save();
+  dispatchEvent(new CustomEvent('pneuma-sec', { detail: { id, open } }));
+}
 apply();
 matchMedia(WIDE).addEventListener('change', apply);

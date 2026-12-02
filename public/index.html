@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pneuma</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 76 52'%3E%3Crect x='5' y='5' width='66' height='42' fill='%230f0f10' stroke='%230d99ff' stroke-width='3'/%3E%3Ctext x='38' y='37' text-anchor='middle' font-family='GFS Didot,Didot,Georgia,serif' font-size='30' fill='%23e8c07a'%3E%CF%80%CE%B1%3C/text%3E%3Cg fill='%23fff' stroke='%230d99ff' stroke-width='1.5'%3E%3Crect x='1' y='1' width='9' height='9'/%3E%3Crect x='66' y='1' width='9' height='9'/%3E%3Crect x='1' y='42' width='9' height='9'/%3E%3Crect x='66' y='42' width='9' height='9'/%3E%3C/g%3E%3C/svg%3E">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@600&family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=GFS+Didot&family=Frank+Ruhl+Libre:wght@500&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&family=Sora:wght@600;700&family=PT+Serif:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=GFS+Didot&family=Frank+Ruhl+Libre:wght@500&family=JetBrains+Mono:wght@500&display=swap">
 <link rel="stylesheet" href="css/console.css">
 </head>
 <body>
@@ -58,6 +58,7 @@
     <span class="sep"></span>
     <button id="openDisplay" class="icon-btn" title="Show on TVs: pick which screens show the slides" aria-expanded="false"><i data-icon="tv"></i></button>
     <button id="blankBtn" class="icon-btn" title="Blank the screen (B)"><i data-icon="blank"></i></button>
+    <button id="clearLiveBtn" class="icon-btn" title="Clear everything — transcript, detected list and screen — without saving to Sessions"><i data-icon="trash"></i></button>
     <button id="quickBtn" class="icon-btn" title="Quick settings: listener, AI model, audio input" aria-expanded="false"><i data-icon="settings"></i></button>
     <span class="sep"></span>
     <button id="micBtn" class="primary" disabled><i data-icon="mic"></i><span>Start listening</span></button>
@@ -79,10 +80,7 @@
   </section>
 
   <section class="panel" data-panel="detected">
-    <div class="ph"><span class="dot c-purple"><i data-icon="radar" data-size="14"></i></span>
-      <div class="ph-tabs" role="tablist" id="leftTabs"><button type="button" role="tab" data-tab="detected" class="on" aria-selected="true">Detected</button><button type="button" role="tab" data-tab="bible" aria-selected="false" title="Browse the Bible by hand: click a verse to put it up">Bible</button></div>
-      <span class="ph-aside" id="tabAside">click to project</span></div>
-    <div id="biblePane" class="bb-host" hidden></div>
+    <div class="ph"><span class="dot c-purple"><i data-icon="radar" data-size="14"></i></span><h2>Detected</h2><span class="ph-aside">click to project</span></div>
     <div id="queue" class="queue">
       <div class="empty-state">
         <div class="shapes" aria-hidden="true"><i class="s1"></i><i class="s2"></i><i class="s3"></i></div>
@@ -102,7 +100,13 @@
     <div class="nav">
       <button id="prevBtn" title="Previous verse (←)"><i data-icon="prev" data-size="16"></i>Prev</button>
       <button id="nextBtn" title="Next verse (→)">Next<i data-icon="next" data-size="16"></i></button>
+      <button id="clearScreenBtn" class="clear-nav" title="Clear the projector (take everything off the screen)"><i data-icon="trash" data-size="16"></i></button>
       <button id="wordViewBtn" class="wide" title="W · switch a Hebrew/Greek word between the full card and the verse with the word highlighted" hidden>Word: in verse</button>
+    </div>
+
+    <div class="sec grow bible-sec" data-sec="bible" title="">
+      <div class="ph sub"><span class="dot c-blue"><i data-icon="book" data-size="14"></i></span><h2>Bible</h2><span class="ph-aside" id="bibleAside">V</span></div>
+      <div id="biblePane" class="bb-host"></div>
     </div>
 
     <div class="sec" data-sec="service">
@@ -132,18 +136,25 @@
 </section>
 
 <section class="page" data-view="church" hidden>
-  <div class="page-in">
+  <div class="page-in" id="churchPageWrap">
     <div class="page-head"><div><h1>Church</h1><p>What your slides look like, and what you can put on screen.</p></div></div>
-    <div id="churchPage" class="grid-2"></div>
+    <div id="churchPage"></div>
   </div>
 </section>
 
 <section class="page" data-view="settings" hidden>
-  <div class="page-in narrow">
+  <div class="page-in" id="settingsPage">
     <div class="page-head"><div><h1>Settings</h1><p>Saved on this computer.</p></div></div>
 
-    <div class="box">
-      <div class="box-head"><h2>Listening</h2><p>How Pneuma hears the sermon.</p></div>
+    <div class="set">
+    <aside class="set-side" id="setSide" aria-label="Settings sections">
+      <button type="button" data-pane="hearing" class="on">Hearing</button>
+      <button type="button" data-pane="screens">Screens</button>
+      <button type="button" data-pane="keyboard">Keyboard</button>
+    </aside>
+    <div class="set-main">
+    <div class="box" data-pane-box="hearing">
+      <div class="box-head"><span class="dot c-blue"><i data-icon="mic" data-size="13"></i></span><div class="grow"><h2>Listening</h2><p>How Pneuma hears the sermon.</p></div></div>
       <div class="set-row"><div><b>Listener</b><p>What turns speech into text. Whisper and AssemblyAI handle music in the room far better than Chrome’s.</p></div>
         <div class="field"><select id="listener" aria-label="Listener"></select></div></div>
       <div class="set-row"><div><b>Audio input</b><p>A cable from the mixer is clearer than the laptop’s microphone hearing the speakers.</p></div>
@@ -157,38 +168,42 @@
         </select></div></div>
       <div class="set-row"><div><b>Voice focus</b><p>Cleans Pneuma’s copy of the audio (keyboard bass, hiss, hum and room noise). Your recording isn’t affected. Turn off if words start getting dropped.</p></div>
         <label class="switch"><input type="checkbox" id="voiceFocus" checked><span class="track"></span></label></div>
+      <div class="set-row"><div><b>Instant references</b><p>With Deepgram, AssemblyAI or ElevenLabs, Chrome also listens just for “John three sixteen” and puts the verse up the moment it hears it, before the main listener’s text arrives. Uses the system default input.</p></div>
+        <label class="switch"><input type="checkbox" id="fastRefs" checked><span class="track"></span></label></div>
     </div>
 
-    <div class="box">
-      <div class="box-head"><h2>Detection</h2><p>Catching quotes, paraphrases and Hebrew or Greek words.</p></div>
+    <div class="box" data-pane-box="hearing" hidden>
+      <div class="box-head"><span class="dot c-purple"><i data-icon="radar" data-size="13"></i></span><div class="grow"><h2>Detection</h2><p>Catching quotes, paraphrases and Hebrew or Greek words.</p></div></div>
       <div class="set-row"><div><b>AI</b><p>Which AI checks what the pastor says for verses and word studies.</p></div>
         <div class="field"><select id="engine" aria-label="AI"></select></div></div>
       <p id="aiStatus" class="ai-status"></p>
     </div>
 
-    <div class="box">
-      <div class="box-head"><h2>Projector</h2></div>
+    <div class="box" data-pane-box="screens" hidden>
+      <div class="box-head"><span class="dot c-red"><i data-icon="tv" data-size="13"></i></span><div class="grow"><h2>Projector</h2></div></div>
       <div class="set-row"><div><b>Verse font</b><p>For verses and word studies on the TVs. Each service slide can have its own font.</p></div>
         <div class="field"><select id="slideFont" aria-label="Verse font">
           <option value="">Newsreader</option><option value="thasadith">Thasadith</option><option value="instrument">Instrument Serif</option>
         </select></div></div>
     </div>
 
-    <div class="box">
-      <div class="box-head"><h2>Display</h2></div>
+    <div class="box" data-pane-box="screens" hidden>
+      <div class="box-head"><span class="dot c-green"><i data-icon="screen" data-size="13"></i></span><div class="grow"><h2>Display</h2></div></div>
       <div class="set-row"><div><b>Interface size</b><p>How big the console looks on this screen. The projector isn’t affected.</p></div>
         <div class="ui-seg" id="uiScale" role="radiogroup" aria-label="Interface size">
           <button type="button" data-v="0.8">80%</button><button type="button" data-v="0.9">90%</button><button type="button" data-v="1">100%</button></div></div>
     </div>
 
-    <div class="box">
-      <div class="box-head"><h2>Keyboard</h2></div>
+    <div class="box" data-pane-box="keyboard" hidden>
+      <div class="box-head"><span class="dot c-orange"><i data-icon="keyboard" data-size="13"></i></span><div class="grow"><h2>Keyboard</h2></div></div>
       <div class="keys">
         <span><kbd>←</kbd><kbd>→</kbd> Previous or next verse, song part</span><span><kbd>B</kbd> Blank the screen</span>
         <span><kbd>L</kbd> Show the logo</span><span><kbd>T</kbd> Classic, dark or light slides</span>
-        <span><kbd>W</kbd> Word card or word in the verse</span><span><kbd>/</kbd> Search</span>
+        <span><kbd>W</kbd> Word card or word in the verse</span><span><kbd>/</kbd> Search</span><span><kbd>V</kbd> Open or fold the Bible</span>
       </div>
     </div>
+    </div><!-- /set-main -->
+    </div><!-- /set -->
   </div>
 </section>
 
@@ -210,18 +225,6 @@
 </section>
 </div>
 
-<dialog id="libDlg" class="lib">
-  <form id="songForm" method="dialog" hidden>
-    <div class="lib-head"><h3 id="songFormTitle">Add a song</h3></div>
-    <label class="lib-field"><span>Song name</span><input id="songName" required autocomplete="off" placeholder="e.g. Let It Rain"></label>
-    <label class="lib-field grow"><span>Lyrics <em>Leave an empty line between slides. A line on its own like <b>Chorus</b> or <b>[Verse 2]</b> names the part. Long parts are split into two lines per slide.</em></span>
-      <textarea id="songLyrics" required spellcheck="false" placeholder="[Verse 1]&#10;Let it rain, let it rain&#10;Open the floodgates of heaven&#10;&#10;[Chorus]&#10;..."></textarea></label>
-    <p id="songPreview" class="lib-note"></p>
-    <div class="lib-actions"><button type="button" id="songDelete" class="danger" hidden>Delete song</button><span class="sp"></span>
-      <button type="button" data-close>Cancel</button><button type="submit" class="primary">Save song</button></div>
-  </form>
-  <p id="libErr" class="lib-err" hidden></p>
-</dialog>
 
 <script src="js/fonts.js"></script>
 <script type="module" src="js/app.js"></script>

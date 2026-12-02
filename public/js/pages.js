@@ -2,7 +2,7 @@
 // left. The address keeps the section (#sessions …), so a reload stays where you were. The top bar (search, version,
 // Auto, screens, blank, listening) stays on every page: the service doesn't stop while you look something up.
 
-import { icon } from './icons.js';
+import { icon, paintIcons } from './icons.js';
 import { notify } from './notify.js';
 import { refreshList, sessionsThisMonth } from './sessions.js';
 
@@ -10,6 +10,14 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const VIEWS = ['live', 'sessions', 'church', 'settings', 'account'];
 let o = {};
+let churchCat = 'overview';
+
+function selectChurchCat(cat) {
+  const page = $('churchPage');
+  churchCat = cat;
+  page.querySelectorAll('[data-cat]').forEach((x) => x.classList.toggle('on', x.dataset.cat === cat));
+  page.querySelectorAll('[data-pane-box]').forEach((x) => { x.hidden = x.dataset.paneBox !== cat; });
+}
 
 export function go(view) {
   if (!VIEWS.includes(view)) view = 'live';
@@ -28,30 +36,112 @@ export function go(view) {
 export function renderChurch() {
   const s = o.service, p = s.profile;
   const sw = (c) => `<span class="sw" style="background:${esc(c.bg)}"><i style="background:${esc(c.text)}"></i><i style="background:${esc(c.accent)}"></i></span>`;
+  const slides = s.slides.length, giving = (p.giving || []).length;
+  const songItems = s.songs.filter((x) => x.category !== 'presentation' && (x.parts || []).length)
+    .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  const songs = songItems.length;
+  const dark = p.colors.dark || {};
+  const nl = (v) => esc(v || '').replace(/\n/g, '<br>');
+  const mini = (c, tag) => `
+    <div><span class="ch-mini-tag">${tag}</span>
+    <div class="ch-mini" style="--cbg:${esc(c.bg)};--cfg:${esc(c.text)};--cac:${esc(c.accent)}">
+      ${p.logo ? `<img class="ch-mini-logo" src="${esc(p.logo)}" alt="">` : ''}
+      <span class="ch-pill">Welcome</span>
+      <b>${esc(p.name || 'Your church')}</b>
+    </div></div>`;
+  const preview = (x) => {
+    const st = x.style || {};
+    const bg = st.bg || dark.bg || '#05070d', fg = st.text || dark.text || '#f4f1ea', ac = st.accent || dark.accent || '#e8c07a';
+    const open = `<div class="ch-slide" style="--cbg:${esc(bg)};--cfg:${esc(fg)};--cac:${esc(ac)}">`;
+    const pill = x.kicker ? `<span class="ch-pill">${esc(x.kicker)}</span>` : '';
+    const logo = (st.logo && p.logo) ? `<img class="ch-slide-logo" src="${esc(p.logo)}" alt="">` : '';
+    const t = nl((x.title || '').replace(/^[“"]|[”"]$/g, ''));
+    const sub = nl(x.sub || '');
+    switch (x.layout) {
+      case 'verse':
+        return `${open}${pill}<div class="ch-slide-quote"><span class="qm">“</span>${t || esc(x.label || '')}<span class="qm">”</span></div>${sub ? `<span class="ch-slide-ref">${sub}</span>` : ''}</div>`;
+      case 'giving': {
+        const g0 = (p.giving || []).find((y) => y.number || y.name);
+        return `${open}${pill}${t ? `<div class="ch-slide-quote"><span class="qm">“</span>${t}<span class="qm">”</span></div>` : ''}${g0 ? `<div class="ch-slide-momo"><b>${esc(g0.number || '')}</b><span>${esc(g0.name || g0.label || '')}</span></div>` : ''}</div>`;
+      }
+      case 'list':
+        return `${open}${pill}${t ? `<b class="ch-slide-ltitle">${t}</b>` : ''}<ul class="ch-items">${(x.items || []).filter(Boolean).slice(0, 4).map((i) => `<li><span>${esc(i)}</span></li>`).join('')}</ul>${sub ? `<span class="ch-slide-lead">${sub}</span>` : ''}</div>`;
+      case 'logo':
+        return `${open}${p.logo ? `<img class="ch-slide-logo-lg" src="${esc(p.logo)}" alt="">` : `<b class="ch-slide-title">${esc(p.name || '')}</b>`}${t ? `<span class="ch-slide-lead">${t}</span>` : ''}</div>`;
+      default:
+        return `${open}${logo}${pill}${t ? `<b class="ch-slide-title">${t}</b>` : `<b class="ch-slide-title">${esc(x.label || 'Untitled')}</b>`}${sub ? `<span class="ch-slide-lead">${sub}</span>` : ''}</div>`;
+    }
+  };
+  const slideCards = s.slides.map(preview).join('') || '<p class="muted">No slides yet.</p>';
+  const songRows = songItems.map((x) => {
+    const first = (x.parts && x.parts[0] && x.parts[0].lines) || [];
+    return `<div class="ch-song"><span class="dot c-green">${icon('music', 13)}</span>
+      <span class="ch-song-main"><b>${esc(x.name)}</b><span>${esc(first.slice(0, 2).join(' / ') || 'No lyrics yet')}</span></span>
+      <span class="ch-song-n">${(x.parts || []).length} part${(x.parts || []).length === 1 ? '' : 's'}</span></div>`;
+  }).join('') || '<p class="muted">No songs yet.</p>';
+  const giveRows = (p.giving || []).map((g) => `
+    <div class="ch-give"><b>${esc(g.label || 'Giving')}</b><code>${esc(g.number || '—')}</code>
+      <span>${esc(g.name || '')}</span>${g.note ? `<span class="muted">${esc(g.note)}</span>` : ''}</div>`).join('')
+    || '<p class="muted">No giving details yet. They show on the Offering slide.</p>';
   $('churchPage').innerHTML = `
-    <div class="box">
-      <div class="box-head row"><div><h2>Church details</h2><p>Name, logo, colours and giving details used on your slides.</p></div>
-        <button type="button" class="primary-ghost" data-a="setup">${icon('edit', 15)}Edit</button></div>
-      <div class="ch-id">
-        <div class="ch-logo${p.logo ? '' : ' none'}${p.logo && p.logoOnDark === 'white' ? ' mono' : ''}">${p.logo ? `<img src="${esc(p.logo)}" alt="">` : icon('church', 26)}</div>
-        <div><b>${esc(p.name || 'Your church')}</b><span>${p.name ? '' : 'Add your church’s name and logo. '}${(p.giving || []).length} giving option${(p.giving || []).length === 1 ? '' : 's'}</span></div>
+    <div class="set">
+    <aside class="set-side" aria-label="Church sections">
+      <button type="button" data-cat="overview" class="on">Overview</button>
+      <button type="button" data-cat="slides">Slides <em>${slides}</em></button>
+      <button type="button" data-cat="songs">Songs <em>${songs}</em></button>
+      <button type="button" data-cat="giving">Giving <em>${giving}</em></button>
+    </aside>
+    <div class="set-main">
+    <div data-pane-box="overview">
+      <div class="box ch-hero">
+        <button type="button" class="ch-logo lg${p.logo ? '' : ' none'}${p.logo && p.logoOnDark === 'white' ? ' mono' : ''}" data-a="setup" data-sec="logo" title="Change your logo">${p.logo ? `<img src="${esc(p.logo)}" alt="">` : icon('church', 32)}</button>
+        <div class="ch-hero-main">
+          <span class="label-s">Your church</span>
+          <b>${esc(p.name || 'Your church')}</b>
+          <span class="muted small">${p.name ? 'This is how your church shows up on screen.' : 'Add your church’s name and logo in setup.'}</span>
+        </div>
+        <div class="ch-hero-actions">
+          <button type="button" class="primary-ghost" data-a="setup" data-sec="church">${icon('edit', 15)}Edit name</button>
+          <button type="button" class="ch-link" data-a="setup" data-sec="preaching">Pastor notes</button>
+        </div>
       </div>
-      <div class="ch-colors"><div><span>Church dark</span>${sw(p.colors.dark)}</div><div><span>Church light</span>${sw(p.colors.light)}</div></div>
+      <div class="box">
+        <div class="box-head"><span class="dot c-purple"><i data-icon="sparkles" data-size="13"></i></span><div class="grow"><h2>Your look</h2><p>Dark and light themes, as the congregation sees them.</p></div>
+          <button type="button" class="primary-ghost" data-a="setup" data-sec="colours">${icon('edit', 15)}Edit colours</button></div>
+        <div class="ch-brand">${mini(p.colors.dark, 'Church dark')}${mini(p.colors.light, 'Church light')}</div>
+      </div>
+      <div class="ch-tiles">
+        <div style="--k:var(--blue)"><span>Service slides</span><b>${slides}</b></div>
+        <div style="--k:var(--green)"><span>Songs</span><b>${songs}</b></div>
+        <div style="--k:var(--orange)"><span>Giving options</span><b>${giving}</b></div>
+      </div>
+      <div class="ch-kept"><span class="dot c-blue">${icon('shield', 13)}</span><p><b>Where it’s kept.</b> Saved ${esc(o.where())}. ${o.service.mode === 'local' ? 'Everything is in the <b>library</b> folder next to Pneuma on this computer.' : o.service.mode === 'cloud' ? 'Everyone signed in to your church sees the same slides and songs.' : 'Only this browser has them.'}</p></div>
     </div>
-    <div class="box">
-      <div class="box-head row"><div><h2>Service slides</h2><p>Welcome, worship, offering, notices: anything you put up between verses.</p></div>
-        <button type="button" class="primary-ghost" data-a="slides">${icon('edit', 15)}Edit slides</button></div>
-      <div class="ch-chips">${s.slides.map((x) => `<span class="ch-chip">${esc(x.label || 'Slide')}</span>`).join('') || '<span class="muted">No slides yet.</span>'}</div>
+    <div data-pane-box="slides" hidden>
+      <div class="box">
+        <div class="box-head"><span class="dot c-orange"><i data-icon="church" data-size="13"></i></span><div class="grow"><h2>Service slides</h2><p>Welcome, worship, offering, notices: anything you put up between verses.</p></div>
+          <button type="button" class="primary-ghost" data-a="slides">${icon('edit', 15)}Edit slides</button></div>
+        <div class="ch-slides-grid">${slideCards}</div>
+      </div>
     </div>
-    <div class="box">
-      <div class="box-head row"><div><h2>Songs</h2><p>${s.songs.length} song${s.songs.length === 1 ? '' : 's'} with lyrics ready for the screen.</p></div>
-        <button type="button" class="primary-ghost" data-a="song">${icon('plus', 15)}Add a song</button></div>
-      <div class="ch-chips">${s.songs.slice(0, 24).map((x) => `<span class="ch-chip">${esc(x.name)}</span>`).join('')}${s.songs.length > 24 ? `<span class="ch-chip more">+${s.songs.length - 24} more</span>` : ''}${s.songs.length ? '' : '<span class="muted">No songs yet.</span>'}</div>
+    <div data-pane-box="songs" hidden>
+      <div class="box">
+        <div class="box-head"><span class="dot c-green"><i data-icon="music" data-size="13"></i></span><div class="grow"><h2>Songs</h2><p>${songs} song${songs === 1 ? '' : 's'} with lyrics ready for the screen.</p></div>
+          <button type="button" class="primary-ghost" data-a="song">${icon('plus', 15)}Add a song</button></div>
+        <div class="ch-songs">${songRows}</div>
+      </div>
     </div>
-    <div class="box">
-      <div class="box-head"><h2>Where it’s kept</h2><p>Saved ${esc(o.where())}.</p></div>
-      <p class="muted small">${o.service.mode === 'local' ? 'Everything is in the <b>library</b> folder next to Pneuma on this computer. Copy that folder to move your church to another laptop.' : o.service.mode === 'cloud' ? 'Everyone signed in to your church sees the same slides and songs.' : 'Only this browser has them. Use the laptop app or an account to keep them safe.'}</p>
-    </div>`;
+    <div data-pane-box="giving" hidden>
+      <div class="box">
+        <div class="box-head"><span class="dot c-red"><i data-icon="wallet" data-size="13"></i></span><div class="grow"><h2>Giving</h2><p>Mobile-money numbers and accounts, shown on the Offering slide.</p></div>
+          <button type="button" class="primary-ghost" data-a="setup" data-sec="giving">${icon('edit', 15)}Edit giving</button></div>
+        <div class="ch-giving">${giveRows}</div>
+      </div>
+    </div>
+    </div><!-- /set-main -->
+    </div><!-- /set -->`;
+  paintIcons($('churchPage'));
+  selectChurchCat(churchCat);
 }
 
 /* ---------------- Account: plan and billing ---------------- */
@@ -94,14 +184,25 @@ export function initPages(opts) {
   });
   addEventListener('hashchange', () => go(location.hash.slice(1)));
   $('churchPage').addEventListener('click', (e) => {
-    const a = e.target.closest('[data-a]')?.dataset.a;
-    if (a === 'setup') o.openSetup();
+    const c = e.target.closest('[data-cat]');
+    if (c) { selectChurchCat(c.dataset.cat); return; }
+    const btn = e.target.closest('[data-a]');
+    const a = btn?.dataset.a;
+    if (a === 'setup') o.openSetup(btn.dataset.sec || 'church');
     if (a === 'slides') o.openSlides();
     if (a === 'song') o.addSong();
   });
   $('billing').addEventListener('click', (e) => {
     if (e.target.closest('[data-plan]')) notify('info', 'Online payments open soon', 'Plans can’t be bought in the app yet. Until then, everything you see here keeps working on the free plan.');
   });
+
+  // settings sidebar: one section at a time on the right
+  $('setSide').onclick = (e) => {
+    const b = e.target.closest('[data-pane]');
+    if (!b) return;
+    $('setSide').querySelectorAll('[data-pane]').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('#settingsPage [data-pane-box]').forEach((x) => { x.hidden = x.dataset.paneBox !== b.dataset.pane; });
+  };
 
   // interface size (80 / 90 / 100%)
   const setScale = (v) => {

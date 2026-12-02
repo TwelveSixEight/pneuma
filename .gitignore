@@ -19,3 +19,6 @@ public/media/*.bak
 
 # The church's own setup, slides, songs and images (private, never deployed)
 library/
+
+# Listener logs written by the local server (debugging, never committed)
+logs/

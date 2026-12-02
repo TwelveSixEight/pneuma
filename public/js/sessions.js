@@ -6,6 +6,7 @@
 import * as store from './store.js';
 import { icon } from './icons.js';
 import { notify, showProblem } from './notify.js';
+import { ask } from './confirm.js';
 
 const CUR = 'pneuma-current-session';
 const GAP = 4 * 3600e3;
@@ -114,12 +115,19 @@ export const sessionsThisMonth = async () => {
 function renderRows() {
   const q = ($('sesFilter').value || '').trim().toLowerCase();
   const rows = list.filter((s) => !q || `${s.title || ''} ${s.auto || ''} ${fmtDate(s.startedAt)}`.toLowerCase().includes(q));
+  const totalMs = list.reduce((n, s) => n + (s.listenedMs || 0), 0);
+  $('sesWhere').textContent = list.length
+    ? `${list.length} service${list.length === 1 ? '' : 's'} · ${fmtDur(totalMs) || '0 min'} listening`
+    : 'Every service, saved with its transcript.';
   $('sesRows').innerHTML = rows.map((s) => {
     const live = cur && s.id === cur.id;
+    const d = new Date(s.startedAt);
     return `<button type="button" class="ses-row${open === s.id ? ' on' : ''}" data-id="${esc(s.id)}">
-      <span class="ses-date">${esc(fmtDate(s.startedAt))} · ${esc(fmtTime(s.startedAt))}${live ? '<em class="live-tag">NOW</em>' : ''}</span>
+      <span class="ses-cal"><b>${d.getDate()}</b><span>${d.toLocaleString(undefined, { month: 'short' })}</span></span>
+      <span class="ses-main"><span class="ses-date">${esc(fmtDate(s.startedAt))} · ${esc(fmtTime(s.startedAt))}${live ? '<em class="live-tag">NOW</em>' : ''}</span>
       <b>${esc(s.title || s.auto || 'Service')}</b>
-      <span class="ses-meta">${esc(fmtDur((s.endedAt || s.startedAt) - s.startedAt))} · ${s.shown || 0} on screen${s.listenedMs ? ` · ${esc(fmtDur(s.listenedMs))} listening` : ''}</span>
+      <span class="ses-meta">${esc(fmtDur((s.endedAt || s.startedAt) - s.startedAt))} · ${s.shown || 0} on screen${s.listenedMs ? ` · ${esc(fmtDur(s.listenedMs))} listening` : ''}</span></span>
+      <span class="ses-go">${icon('next', 14)}</span>
     </button>`;
   }).join('') || (q ? `<p class="muted pad">Nothing matches “${esc(q)}”.</p>` : '');
 }
@@ -169,7 +177,7 @@ async function openSession(id) {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'export') exportText(s);
     if (a === 'delete') {
-      if (!confirm(`Delete “${s.title || titleOf(s)}”? Its transcript can’t be brought back.`)) return;
+      if (!(await ask(e.target.closest('[data-a]'), { title: `Delete “${s.title || titleOf(s)}”?`, body: 'Its transcript can’t be brought back.' }))) return;
       try { await store.deleteSession(id); } catch (err) { return showProblem(err, 'Couldn’t delete it'); }
       list = list.filter((x) => x.id !== id);
       open = null;

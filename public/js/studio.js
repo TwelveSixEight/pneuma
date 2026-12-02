@@ -5,6 +5,7 @@
 // giving (a verse beside the giving details from Church setup), logo (the logo full screen), image (a picture).
 
 import { showProblem } from './notify.js';
+import { ask } from './confirm.js';
 import { bibleBrowser } from './biblepane.js';
 import { verseText, refLabel } from './bible.js';
 
@@ -33,13 +34,13 @@ export function initStudio(d) {
   const dlg = document.createElement('dialog');
   dlg.className = 'studio se';
   dlg.innerHTML = `
-  <div class="st-head"><h3>Slides</h3><span class="se-count" id="stCount"></span><span class="st-saved" id="stSaved"></span><span class="sp"></span>
-    <button type="button" class="se-toggle" id="stBibleBtn" aria-pressed="false" title="Browse the Bible and put verses on slides">${icon('book', 15)}Bible</button>
-    <button type="button" id="stSetup">${icon('church', 15)}Church setup</button>
+  <div class="st-head"><h3 id="stHead">Slides</h3><span class="se-count" id="stCount"></span><span class="st-saved" id="stSaved"></span><span class="sp"></span>
+    <button type="button" class="se-toggle" data-only="slides" id="stBibleBtn" aria-pressed="false" title="Browse the Bible and put verses on slides">${icon('book', 15)}Bible</button>
+    <button type="button" id="stSetup">${icon('church', 15)}Church</button>
     <button type="button" class="icon-btn" data-close title="Close (Esc)">${icon('close', 16)}</button></div>
   <div class="se-body" id="seBody">
     <aside class="se-strip"><div class="se-thumbs" id="stRows"></div>
-      <button type="button" class="se-new" id="stNew">${icon('plus', 14)}New slide</button></aside>
+      <button type="button" class="se-new" data-only="slides" id="stNew">${icon('plus', 14)}New slide</button></aside>
     <aside class="se-bible" id="stBible" hidden></aside>
     <section class="se-work">
       <div class="se-tools" id="stTools" role="toolbar" aria-label="Text style">
@@ -61,25 +62,38 @@ export function initStudio(d) {
         <div class="se-slide frame"><span class="frame-label">Slide <em id="stLook"></em></span>
           <div class="preview"><iframe id="stPrev" src="display.html?still" title="Slide preview" tabindex="-1"></iframe></div>
           <b class="h tl"></b><b class="h tr"></b><b class="h bl"></b><b class="h br"></b></div>
-        <div class="st-empty" id="stEmpty" hidden><p>No slides yet.</p><button type="button" class="primary" data-new>${icon('plus', 15)}Make your first slide</button></div>
+        <div class="st-empty" id="stEmpty" hidden><p data-only="slides">No slides yet.</p><button type="button" class="primary" data-only="slides" data-new>${icon('plus', 15)}Make your first slide</button>
+          <p data-only="song">Give the song a name and type or paste its words on the right.<br><small>Each paragraph becomes a slide.</small></p></div>
       </div>
       <div class="se-foot">
-        <div class="se-layouts" id="sLayout" role="radiogroup" aria-label="Layout">${LAYOUTS.map(([v, t]) => `<button type="button" data-v="${v}" title="${t} layout"><span class="lay lay-${v}"><i></i><i></i><i></i></span>${t}</button>`).join('')}</div>
+        <div class="se-layouts" data-only="slides" id="sLayout" role="radiogroup" aria-label="Layout">${LAYOUTS.map(([v, t]) => `<button type="button" data-v="${v}" title="${t} layout"><span class="lay lay-${v}"><i></i><i></i><i></i></span>${t}</button>`).join('')}</div>
+        <div class="se-songopts" data-only="song">
+          <span class="se-optlabel">Lines per slide</span>
+          <div class="se-step" title="Lines on each slide"><button type="button" data-lines="-1" title="Fewer">${icon('minus', 14)}</button><span class="se-step-v" id="sLines">2</span><button type="button" data-lines="1" title="More">${icon('plus', 14)}</button></div>
+          <span class="se-div"></span>
+          <button type="button" class="se-opt" id="sShowTitle" aria-pressed="true" title="The song's name at the bottom of each slide"><i></i>Song name</button>
+          <button type="button" class="se-opt" id="sShowParts" aria-pressed="true" title="Chorus / Bridge above those slides"><i></i>Chorus &amp; bridge labels</button>
+        </div>
         <span class="sp"></span>
-        <button type="button" class="icon-btn" id="stDup" title="Duplicate slide">${icon('layers', 16)}</button>
+        <button type="button" class="icon-btn" data-only="slides" id="stDup" title="Duplicate slide">${icon('layers', 16)}</button>
         <button type="button" class="icon-btn danger" id="stDel" title="Delete slide">${icon('trash', 16)}</button>
         <button type="button" class="primary" id="stShow">${icon('tv', 16)}Show on screen</button>
       </div>
     </section>
     <aside class="se-insp" id="stInsp">
-      <div class="st-sec"><h4>Content</h4>
+      <div class="st-sec se-song" data-only="song"><h4>Song</h4>
+        <label class="st-f">Name <input id="gName" autocomplete="off" placeholder="e.g. Let It Rain"></label>
+        <label class="st-f se-lyrics">Words <em>An empty line starts a new slide. A line like <b>Chorus</b> or <b>[Verse 2]</b> names the part.</em>
+          <textarea id="gLyrics" spellcheck="false" placeholder="[Verse 1]&#10;Let it rain, let it rain&#10;Open the floodgates of heaven&#10;&#10;[Chorus]&#10;…"></textarea></label>
+      </div>
+      <div class="st-sec" data-only="slides"><h4>Content</h4>
         <label class="st-f">Button name <em>on the console’s Service buttons</em><input id="sLabel" maxlength="22" autocomplete="off"></label>
         <label class="st-f" data-w="kicker">Small heading <input id="sKicker" autocomplete="off" placeholder="e.g. This week"></label>
         <label class="st-f" data-w="title"><span id="tTitle">Main text</span><textarea id="sTitle" rows="4"></textarea></label>
         <button type="button" class="se-from-bible" data-w="verse" id="sFromBible">${icon('book', 15)}Choose a verse from the Bible</button>
         <label class="st-f" data-w="items">Items <em>one per line</em><textarea id="sItems" rows="5"></textarea></label>
         <label class="st-f" data-w="sub"><span id="tSub">Bottom line</span><input id="sSub" autocomplete="off"></label>
-        <p class="st-note" data-w="giving">Numbers and account names come from Church setup.<button type="button" data-setup>Edit giving details</button></p>
+        <p class="st-note" data-w="giving">Numbers and account names come from Church setup.<button type="button" data-setup="giving">Edit giving details</button></p>
       </div>
       <div class="st-sec"><h4>Background</h4>
         <div class="se-bg"><button type="button" class="se-bg-img" id="bgThumb" title="Upload a picture"></button>
@@ -89,7 +103,7 @@ export function initStudio(d) {
       </div>
       <div class="st-sec"><h4>Logo</h4>
         <label class="switch"><input type="checkbox" id="sLogo"><span class="track"></span>Show the church logo</label>
-        <p class="st-note" id="noLogo" hidden>No logo yet.<button type="button" data-setup>Add one</button></p>
+        <p class="st-note" id="noLogo" hidden>No logo yet.<button type="button" data-setup="logo">Add one</button></p>
       </div>
       <p class="st-tip" id="stTip"></p>
     </aside>
@@ -99,21 +113,30 @@ export function initStudio(d) {
   document.body.append(dlg);
   const q = (id) => dlg.querySelector('#' + id);
   let cur = -1;
-  const slide = () => service.slides[cur];
+  // two kinds of thing are edited here: the service slides, or one song (its parts are the filmstrip, its look is
+  // shared by all of them). target() is what the format bar, background and logo change.
+  let mode = 'slides', song = null;
+  const slide = () => (mode === 'slides' ? service.slides[cur] : null);
+  const target = () => (mode === 'song' ? song : slide());
+  const items = () => (mode === 'song' ? song?.parts || [] : service.slides);
   const SIZES = { min: 60, max: 160, step: 5 };
 
   // the 1600×900 slide scaled to whatever box it's in (the canvas, and each thumbnail)
   const fitFrame = (f) => new ResizeObserver(() => { f.style.transform = `scale(${f.parentElement.clientWidth / 1600})`; }).observe(f.parentElement);
   const prev = q('stPrev');
   fitFrame(prev);
-  const send = (f, s) => { try { f.contentWindow?.receive?.(d.payloadFor(s)); } catch {} };
-  const paint = () => { if (slide()) send(prev, slide()); };
+  // what the projector would get for item i (st: a look to try without saving it)
+  const payload = (i, st) => (mode === 'song' ? d.songPayload(song, i, st)
+    : d.payloadFor(st ? { ...service.slides[i], style: st } : service.slides[i]));
+  const send = (f, i, st) => { try { if (items()[i]) f.contentWindow?.receive?.(payload(i, st)); } catch {} };
+  const paint = () => send(prev, cur);
   prev.addEventListener('load', paint);
 
   // saving: a moment after the last change
   let saveT = 0;
   function saved(text, cls = '') { for (const el of document.querySelectorAll('.st-saved')) { el.textContent = text; el.className = `st-saved ${cls}`; } }
   function changed({ rows = false } = {}) {
+    if (mode === 'song') return songChanged({ rows });
     paint();
     if (rows) renderRows(); else updateRow(cur);
     d.onSlidesChanged();
@@ -126,22 +149,26 @@ export function initStudio(d) {
   }
 
   // filmstrip: each slide drawn by the projector page itself, so the thumbnail is exactly what the TVs show
+  const rowName = (it, i) => (mode === 'song' ? it.group || (i ? '' : 'Start') : it.label || 'Untitled');
   function renderRows() {
-    q('stRows').innerHTML = service.slides.map((s, i) => `<div class="se-thumb ${i === cur ? 'on' : ''} ${d.isLive(s) ? 'live' : ''}" draggable="true" data-i="${i}" title="${esc(s.label || 'Untitled')}">
+    const list = items(), song_ = mode === 'song';
+    const liveAt = song_ ? d.songLiveAt?.(song) ?? -1 : -1;
+    q('stRows').innerHTML = list.map((it, i) => `<div class="se-thumb ${i === cur ? 'on' : ''} ${(song_ ? i === liveAt : d.isLive(it)) ? 'live' : ''}" ${song_ ? '' : 'draggable="true"'} data-i="${i}" title="${esc(song_ ? it.lines.join(' / ') : rowName(it, i))}">
       <span class="se-n">${i + 1}</span><div class="se-mini"><iframe src="display.html?still" tabindex="-1" aria-hidden="true" loading="lazy"></iframe></div>
-      <b>${esc(s.label || 'Untitled')}</b></div>`).join('');
-    q('stCount').textContent = service.slides.length ? `${service.slides.length}` : '';
-    q('stRows').querySelectorAll('iframe').forEach((f, i) => { fitFrame(f); f.addEventListener('load', () => send(f, service.slides[i])); });
+      <b>${esc(rowName(it, i)) || '&nbsp;'}</b></div>`).join('');
+    q('stCount').textContent = list.length ? `${list.length}` : '';
+    q('stRows').querySelectorAll('iframe').forEach((f, i) => { fitFrame(f); f.addEventListener('load', () => send(f, i)); });
   }
   function updateRow(i) {
-    const row = q('stRows').querySelector(`[data-i="${i}"]`), s = service.slides[i];
-    if (!row || !s) return;
-    row.querySelector('b').textContent = s.label || 'Untitled';
-    row.title = s.label || 'Untitled';
-    send(row.querySelector('iframe'), s);
+    const row = q('stRows').querySelector(`[data-i="${i}"]`), it = items()[i];
+    if (!row || !it) return;
+    row.querySelector('b').textContent = rowName(it, i);
+    if (mode === 'slides') row.title = rowName(it, i);
+    send(row.querySelector('iframe'), i);
   }
+  const repaintRows = () => items().forEach((_, i) => updateRow(i));
   function select(i) {
-    cur = Math.max(-1, Math.min(i, service.slides.length - 1));
+    cur = Math.max(-1, Math.min(i, items().length - 1));
     for (const r of q('stRows').querySelectorAll('[data-i]')) r.classList.toggle('on', +r.dataset.i === cur);
     q('stRows').querySelector('.on')?.scrollIntoView({ block: 'nearest' });
     fill();
@@ -149,13 +176,23 @@ export function initStudio(d) {
     bible?.refresh();
   }
   function fill() {
-    const s = slide();
-    dlg.classList.toggle('empty', !s);
-    q('stEmpty').hidden = !!s;
+    const s = slide(), t = target();
+    dlg.classList.toggle('empty', !items()[cur]);
+    dlg.classList.toggle('song-mode', mode === 'song');
+    q('stEmpty').hidden = !!items()[cur];
     q('stLook').textContent = d.lookName();
-    q('stTip').textContent = `Changes save automatically ${store.where()}. Drag the slides on the left to reorder the Service buttons.`;
+    q('stTip').textContent = mode === 'song' ? `Changes save automatically ${store.where()}. The look applies to every slide of this song.`
+      : `Changes save automatically ${store.where()}. Drag the slides on the left to reorder the Service buttons.`;
+    if (!t) return;
+    const st = t.style || (t.style = {});
+    if (mode === 'song') {
+      q('sLines').textContent = song.linesPer || 2;
+      for (const b of dlg.querySelectorAll('[data-lines]')) b.disabled = +b.dataset.lines < 0 ? (song.linesPer || 2) <= 1 : (song.linesPer || 2) >= 6;
+      q('sShowTitle').setAttribute('aria-pressed', String(!song.hideTitle));
+      q('sShowParts').setAttribute('aria-pressed', String(!song.hideParts));
+    }
+    fillLook(st);
     if (!s) return;
-    const st = s.style || (s.style = {});
     const layout = s.layout || 'title', w = WORDS[layout] || WORDS.title;
     q('sLabel').value = s.label || '';
     seg('sLayout', layout);
@@ -166,7 +203,9 @@ export function initStudio(d) {
     q('tTitle').textContent = w.title || 'Main text';
     q('tSub').textContent = w.sub || '';
     for (const el of dlg.querySelectorAll('[data-w]')) el.hidden = el.dataset.w === 'verse' ? !(layout === 'verse' || layout === 'giving') : !w[el.dataset.w];
-    // format bar: the words' look only matters on layouts with words
+  }
+  // format bar, background and logo: the same for a slide and a song
+  function fillLook(st) {
     const font = st.font || '';
     q('sFontName').textContent = font || 'Same as verses';
     q('sFontName').style.fontFamily = font ? `'${font}', var(--serif)` : '';
@@ -186,7 +225,7 @@ export function initStudio(d) {
     q('bgDel').hidden = !st.bgImage;
     q('fDim').hidden = !st.bgImage;
     q('sDim').value = st.dim ?? 40; q('oDim').textContent = `${st.dim ?? 40}%`;
-    q('sLogo').checked = !!st.logo;
+    q('sLogo').checked = mode === 'song' ? st.logo !== false : !!st.logo; // songs had the corner logo before they had a look
     q('noLogo').hidden = !!service.profile.logo;
   }
   function seg(id, v) { for (const b of q(id).querySelectorAll('button')) { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-pressed', String(b.dataset.v === v)); } }
@@ -204,11 +243,11 @@ export function initStudio(d) {
     if (s.layout === 'list' && !(s.items || []).length) s.items = ['First item', 'Second item'];
     fill(); changed(); bible?.refresh();
   };
-  const style = (key, val) => { const s = slide(); if (!s) return; s.style = { ...(s.style || {}) }; if (val === '' || val == null) delete s.style[key]; else s.style[key] = val; };
+  const style = (key, val) => { const s = target(); if (!s) return; s.style = { ...(s.style || {}) }; if (val === '' || val == null) delete s.style[key]; else s.style[key] = val; };
   q('stTools').addEventListener('click', (e) => {
-    const b = e.target.closest('button'); if (!b || !slide()) return;
+    const b = e.target.closest('button'); if (!b || !target()) return;
     if (b.dataset.size) {
-      const n = Math.max(SIZES.min, Math.min(SIZES.max, (slide().style?.size || 100) + SIZES.step * +b.dataset.size));
+      const n = Math.max(SIZES.min, Math.min(SIZES.max, (target().style?.size || 100) + SIZES.step * +b.dataset.size));
       style('size', n === 100 ? '' : n);
     } else if (b.id === 'sSizeVal') style('size', '');
     else if (b.closest('#sWeight')) style('weight', b.classList.contains('on') ? '' : b.dataset.v);
@@ -231,7 +270,7 @@ export function initStudio(d) {
   }
   const groups = [...new Set(fonts.map((f) => f[2]))];
   function openFonts() {
-    const curF = slide()?.style?.font || '';
+    const curF = target()?.style?.font || '';
     fonts.forEach((f) => globalThis.loadPneumaFont?.(f[0])); // each name is shown in its own typeface
     q('fontPop').innerHTML = `<button type="button" class="se-fopt ${curF ? '' : 'on'}" data-font=""><span>Same as verses</span><small>${esc(d.verseFontName?.() || 'Newsreader')}</small></button>`
       + groups.map((g) => `<div class="se-fgroup">${g}</div>${fonts.filter((f) => f[2] === g).map((f) => `<button type="button" class="se-fopt ${f[0] === curF ? 'on' : ''}" data-font="${esc(f[0])}"
@@ -244,8 +283,8 @@ export function initStudio(d) {
     style('font', b.dataset.font); q('fontPop').hidePopover(); fill(); changed();
   });
   q('fontPop').addEventListener('mouseover', (e) => { // try it on the canvas while hovering, without saving
-    const b = e.target.closest('[data-font]'); if (!b || !slide()) return;
-    send(prev, { ...slide(), style: { ...slide().style, font: b.dataset.font || undefined } });
+    const b = e.target.closest('[data-font]'); if (!b || !target()) return;
+    send(prev, cur, { ...target().style, font: b.dataset.font || undefined });
   });
   q('fontPop').addEventListener('toggle', (e) => { if (e.newState === 'closed') paint(); });
 
@@ -260,7 +299,7 @@ export function initStudio(d) {
   }
   function openColor(btn) {
     colorKey = btn.dataset.color;
-    const name = COLORS.find((c) => c[0] === colorKey)[1], v = slide()?.style?.[colorKey] || '';
+    const name = COLORS.find((c) => c[0] === colorKey)[1], v = target()?.style?.[colorKey] || '';
     const look = d.lookColor(colorKey);
     q('colorPop').innerHTML = `<div class="se-cp-head"><b>${name}</b><span>${v ? esc(v) : 'Follows the look'}</span></div>
       <button type="button" class="se-follow ${v ? '' : 'on'}" data-c=""><i style="background:${esc(look)}"></i>Follow the look <small>${esc(d.lookName())}</small></button>
@@ -275,31 +314,33 @@ export function initStudio(d) {
   });
 
   dlg.addEventListener('click', (e) => {
-    if (e.target.closest('[data-setup]')) openSetup();
+    const setup = e.target.closest('[data-setup]');
+    if (setup) openSetup(setup.dataset.setup || 'church');
     if (e.target.closest('[data-close]')) dlg.close();
     if (e.target.closest('[data-new]')) q('stNew').click();
   });
   q('sDim').oninput = () => { style('dim', +q('sDim').value); q('oDim').textContent = `${q('sDim').value}%`; changed(); };
-  q('sLogo').onchange = () => { style('logo', q('sLogo').checked || ''); changed(); };
+  q('sLogo').onchange = () => { style('logo', mode === 'song' ? (q('sLogo').checked ? '' : false) : q('sLogo').checked || ''); changed(); };
   q('bgUp').onclick = () => q('bgFile').click();
   q('bgThumb').onclick = () => q('bgFile').click();
   q('bgFile').onchange = async () => {
     const f = q('bgFile').files[0]; q('bgFile').value = '';
     if (!f) return;
     saved('Uploading picture…');
-    try { const url = await store.upload(f); style('bgImage', url); if (slide().style.dim == null) style('dim', 40); fill(); changed(); }
+    try { const url = await store.upload(f); style('bgImage', url); if (target().style.dim == null) style('dim', 40); fill(); changed(); }
     catch (err) { saved('Picture not added', 'err'); showProblem(err, 'Picture not added'); }
   };
   q('bgDel').onclick = () => { style('bgImage', ''); fill(); changed(); };
 
   // ---- the Bible beside the canvas: click a verse to put it on the slide (shift-click for several)
   let bible = null;
-  function toggleBible(on = q('stBible').hidden) {
+  function toggleBible(on = q('stBible').hidden, { remember = true } = {}) {
     if (on && !bible) {
       bible = bibleBrowser({
         icon, esc, key: 'pneuma-bible-editor1',
         hint: () => { const l = slide()?.layout; return l === 'verse' || l === 'giving' ? 'Click a verse to put it on this slide. Shift-click to take several.' : 'Click a verse to make a new verse slide.'; },
         onPick: pickVerse,
+        ...(d.bible || {}),
       });
       q('stBible').append(bible.el);
     }
@@ -307,13 +348,14 @@ export function initStudio(d) {
     q('seBody').classList.toggle('with-bible', on);
     q('stBibleBtn').setAttribute('aria-pressed', String(on));
     q('stBibleBtn').classList.toggle('on', on);
-    try { localStorage.setItem('pneuma-editor-bible', on ? '1' : ''); } catch {}
+    if (remember) try { localStorage.setItem('pneuma-editor-bible', on ? '1' : ''); } catch {}
     if (on) { bible.refresh(); bible.focus(); }
   }
-  function pickVerse(r) {
-    const words = [];
-    for (let v = r.v1; v <= (r.v2 || r.v1); v++) words.push(verseText(r.book, r.ch, v));
-    const label = refLabel({ book: r.book, ch: r.ch, v1: r.v1, v2: r.v2 });
+  function pickVerse(r, shown = {}) {
+    let words = shown.words;
+    if (!words) { words = []; for (let v = r.v1; v <= (r.v2 || r.v1); v++) words.push(verseText(r.book, r.ch, v)); }
+    // the reference names the version when it isn't the KJV ("John 3:16 NIV")
+    const label = refLabel({ book: r.book, ch: r.ch, v1: r.v1, v2: r.v2 }) + (shown.abbr && shown.abbr !== 'KJV' ? ` ${shown.abbr}` : '');
     let s = slide();
     if (!s || !(s.layout === 'verse' || s.layout === 'giving')) {
       service.slides.splice(cur + 1, 0, { id: `my-${Date.now().toString(36)}`, label: label.slice(0, 22), layout: 'verse', kicker: '', title: '', sub: '', style: { logo: !!service.profile.logo } });
@@ -341,17 +383,27 @@ export function initStudio(d) {
     service.slides.splice(cur + 1, 0, { ...structuredClone(s), id: `my-${Date.now().toString(36)}`, label: `${s.label} copy`.slice(0, 22) });
     cur += 1; changed({ rows: true }); select(cur);
   };
-  q('stDel').onclick = () => {
-    const s = slide(); if (!s || !confirm(`Delete the slide “${s.label}”?`)) return;
+  q('stDel').onclick = async () => {
+    if (mode === 'song') {
+      if (!song.name && !song.parts.length) return dlg.close();
+      if (!(await ask(q('stDel'), { title: `Delete “${song.name || 'this song'}”?`, body: 'Its words and look are removed from your songs.' }))) return;
+      clearTimeout(songT);
+      if (await d.deleteSong(song)) { song = null; dlg.close(); }
+      return;
+    }
+    const s = slide(); if (!s || !(await ask(q('stDel'), { title: `Delete the slide “${s.label}”?`, body: 'Its Service button goes too.' }))) return;
     service.slides.splice(cur, 1);
     cur = Math.min(cur, service.slides.length - 1);
     changed({ rows: true }); select(cur);
   };
-  q('stShow').onclick = () => { if (slide()) { d.showSlide(slide()); renderRows(); select(cur); } };
+  q('stShow').onclick = async () => {
+    if (mode === 'song') { if (song?.parts[cur] && await saveSongNow()) { d.showSong(song, cur); renderRows(); select(cur); } return; }
+    if (slide()) { d.showSlide(slide()); renderRows(); select(cur); }
+  };
   q('stRows').onclick = (e) => { const r = e.target.closest('[data-i]'); if (r) select(+r.dataset.i); };
   q('stRows').addEventListener('dblclick', (e) => { if (e.target.closest('[data-i]')) q('stShow').click(); });
   let dragFrom = -1;
-  q('stRows').addEventListener('dragstart', (e) => { const r = e.target.closest('[data-i]'); if (!r) return; dragFrom = +r.dataset.i; r.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+  q('stRows').addEventListener('dragstart', (e) => { const r = e.target.closest('[data-i]'); if (!r || mode === 'song') return; dragFrom = +r.dataset.i; r.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
   q('stRows').addEventListener('dragover', (e) => {
     const r = e.target.closest('[data-i]'); if (!r || dragFrom < 0) return;
     e.preventDefault();
@@ -372,11 +424,20 @@ export function initStudio(d) {
   // ↑ ↓ move through the slides when nothing is being typed
   dlg.addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (service.slides.length) select(Math.max(0, Math.min(service.slides.length - 1, cur + (e.key === 'ArrowDown' ? 1 : -1)))); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items().length) select(Math.max(0, Math.min(items().length - 1, cur + (e.key === 'ArrowDown' ? 1 : -1)))); }
   });
   q('stSetup').onclick = () => openSetup();
 
+  function setMode(m) {
+    mode = m;
+    for (const el of dlg.querySelectorAll('[data-only]')) el.hidden = el.dataset.only !== m;
+    q('stHead').textContent = m === 'song' ? 'Song' : 'Slides';
+    q('stDel').title = m === 'song' ? 'Delete song' : 'Delete slide';
+    if (m === 'song') toggleBible(false, { remember: false });
+  }
   function openSlides(id) {
+    flushSong();
+    setMode('slides');
     const i = service.slides.findIndex((s) => s.id === id);
     if (!dlg.open) dlg.showModal();
     saved('');
@@ -388,36 +449,123 @@ export function initStudio(d) {
     toggleBible(wantBible);
   }
 
+  /* ---- songs: the same canvas and look controls; the words on the right make the slides on the left ---- */
+  let songT = 0, rowsT = 0, songSaved = true;
+  function openSong(s = null) {
+    flushSong();
+    song = s || { category: 'song', name: '', lyrics: '', linesPer: 2, parts: [], style: {} };
+    song.style ||= {};
+    if (song.lyrics == null) song.lyrics = d.lyricsText(song); // songs made before the words were kept as typed
+    setMode('song');
+    if (!dlg.open) dlg.showModal();
+    saved(s ? '' : 'Not saved yet');
+    q('gName').value = song.name || '';
+    q('gLyrics').value = song.lyrics || '';
+    const live = d.songLiveAt?.(song) ?? -1;
+    cur = song.parts.length ? Math.max(0, live) : -1;
+    renderRows();
+    select(cur);
+    q(s ? 'gLyrics' : 'gName').focus();
+  }
+  function reparse() {
+    song.parts = d.parseLyrics(song.lyrics || '', song.linesPer || 2);
+    if (cur >= song.parts.length || cur < 0) cur = song.parts.length ? Math.min(Math.max(cur, 0), song.parts.length - 1) : -1;
+  }
+  // a song is kept once it has a name and some words; until then it's only a draft in this window
+  function songChanged({ rows = false } = {}) {
+    if (rows) { renderRows(); select(cur); } else { paint(); repaintRows(); }
+    songSaved = false;
+    if (!song.name.trim() || !song.parts.length) { saved(song.name.trim() ? 'Add the words to save it' : 'Give it a name to save it'); return; }
+    saved('Saving…');
+    clearTimeout(songT);
+    songT = setTimeout(saveSongNow, 700);
+  }
+  async function saveSongNow() {
+    clearTimeout(songT);
+    if (!song || !song.name.trim() || !song.parts.length) return false;
+    if (songSaved && d.hasSong(song)) return true;
+    const ok = await d.saveSong(song);
+    songSaved = ok;
+    saved(ok ? `Saved ${store.where()}` : 'Not saved', ok ? 'ok' : 'err');
+    return ok;
+  }
+  function flushSong() { if (mode === 'song' && song && !songSaved) saveSongNow(); }
+  q('gName').addEventListener('input', () => { song.name = q('gName').value; songChanged(); });
+  q('gLyrics').addEventListener('input', () => {
+    song.lyrics = q('gLyrics').value;
+    const before = song.parts.length;
+    reparse();
+    paint();
+    // the filmstrip is rebuilt a moment after typing stops (each thumbnail is a little projector page)
+    clearTimeout(rowsT);
+    rowsT = setTimeout(() => { if (mode === 'song') { renderRows(); select(cur); } }, before === song.parts.length ? 120 : 350);
+    dlg.classList.toggle('empty', !song.parts[cur]); q('stEmpty').hidden = !!song.parts[cur];
+    songSaved = false;
+    if (!song.name.trim() || !song.parts.length) { saved(song.name.trim() ? 'Add the words to save it' : 'Give it a name to save it'); return; }
+    saved('Saving…'); clearTimeout(songT); songT = setTimeout(saveSongNow, 900);
+  });
+  // clicking a slide on the left puts the cursor on its words
+  q('stRows').addEventListener('click', (e) => {
+    const r = e.target.closest('[data-i]'); if (!r || mode !== 'song') return;
+    const at = d.lyricsOffset?.(song.lyrics, song.linesPer || 2, +r.dataset.i);
+    if (at) { const ta = q('gLyrics'); ta.focus({ preventScroll: true }); ta.setSelectionRange(at[0], at[1]); }
+  });
+  dlg.querySelector('.se-songopts').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || !song) return;
+    if (b.dataset.lines) { song.linesPer = Math.max(1, Math.min(6, (song.linesPer || 2) + +b.dataset.lines)); reparse(); fill(); songChanged({ rows: true }); return; }
+    if (b.id === 'sShowTitle') song.hideTitle = !song.hideTitle || undefined;
+    if (b.id === 'sShowParts') song.hideParts = !song.hideParts || undefined;
+    fill(); songChanged();
+  });
+  dlg.addEventListener('close', () => { flushSong(); for (const p of dlg.querySelectorAll(':popover-open')) p.hidePopover(); });
+
   /* ---------------- church setup ---------------- */
+  // Focused editors: each one shows only the thing being changed (name, logo, colours, giving, pastor notes).
+  // No sidebar, no scrolling through every setting.
   const su = document.createElement('dialog');
   su.className = 'studio setup';
   su.innerHTML = `
-  <div class="st-head"><h3>Church setup</h3><span class="st-saved"></span><span class="sp"></span>
+  <div class="st-head"><h3 id="suHead">Church name</h3><span class="st-saved"></span><span class="sp"></span>
     <button type="button" class="icon-btn" data-close title="Close (Esc)">${icon('close', 16)}</button></div>
   <div class="su-body">
-    <div class="st-sec"><h4>Church</h4>
-      <label class="st-f">Church name <input id="uName" autocomplete="off" placeholder="e.g. Grace Chapel International"></label></div>
-    <div class="st-sec"><h4>Logo</h4>
+    <section class="su-sec" data-sec-box="church">
+      <p class="su-lead">The name your church goes by on the projector and in the console.</p>
+      <label class="st-f">Name <input id="uName" autocomplete="off" placeholder="e.g. Grace Chapel International"></label>
+    </section>
+    <section class="su-sec" data-sec-box="logo" hidden>
+      <p class="su-lead">Shown in the corner of slides and on the Logo slide.</p>
       <div class="su-logo" id="uLogoBoxes"><div class="box dk" id="uLogoDk">No logo</div><div class="box lt" id="uLogoLt">No logo</div></div>
       <div class="thumb" style="grid-template-columns:1fr"><div class="btns"><button type="button" id="uLogoUp">Upload logo…</button><button type="button" id="uLogoDel">Remove</button></div></div>
       <div class="st-f">On slides, show it in<div class="seg" id="uLogoMode"><button type="button" data-v="original">Its own colours</button><button type="button" data-v="white">One colour (white on dark)</button></div>
         <em>A logo made of white or single-colour artwork usually looks best in one colour.</em></div>
-      <input type="file" id="uLogoFile" accept="image/png,image/svg+xml,image/webp,image/jpeg" hidden></div>
-    <div class="st-sec"><h4>Church colours</h4>
-      <p class="st-note">Used by the Church dark and Church light looks (press T on the console to switch looks).</p>
+      <input type="file" id="uLogoFile" accept="image/png,image/svg+xml,image/webp,image/jpeg" hidden>
+    </section>
+    <section class="su-sec" data-sec-box="colours" hidden>
+      <p class="su-lead">Used by the Church dark and Church light looks (press T on the console to switch looks).</p>
       <div class="su-cols">${['dark', 'light'].map((m) => `<div class="su-look"><b style="font-size:12px">${m === 'dark' ? 'Church dark' : 'Church light'}</b>
         <div class="sample" id="uSample-${m}"><span>Welcome <i>home</i></span></div>
         ${COLORS.map(([k, t]) => `<div class="swatch"><input type="color" id="u-${m}-${k}"><code>${t}</code><span></span></div>`).join('')}</div>`).join('')}</div>
-      <div><button type="button" id="uColorsReset">Reset to Pneuma’s colours</button></div></div>
-    <div class="st-sec"><h4>Giving details</h4>
-      <p class="st-note">Shown on slides with the Giving layout, up to three. Mobile money, bank transfer, a giving link: anything you give by.</p>
-      <div class="give-list" id="uGive"></div><div><button type="button" id="uGiveAdd">+ Add a way to give</button></div></div>
-    <div class="st-sec"><h4>How your pastor preaches</h4>
-      <label class="st-f"><em>Optional. Helps the AI follow sermons: how verses are called, habits, phrases. Plain sentences.</em>
-        <textarea id="uPreach" rows="5" placeholder="e.g. He calls verses as “give me Romans 8”, then reads a few verses at a time. He often says “turn with me to…” a minute before reading."></textarea></label></div>
+      <div><button type="button" id="uColorsReset">Reset to Pneuma’s colours</button></div>
+    </section>
+    <section class="su-sec" data-sec-box="giving" hidden>
+      <p class="su-lead">Shown on slides with the Giving layout, up to three. Mobile money, bank transfer, a giving link: anything you give by.</p>
+      <div class="give-list" id="uGive"></div>
+      <div><button type="button" id="uGiveAdd">${icon('plus', 14)}Add a way to give</button></div>
+    </section>
+    <section class="su-sec" data-sec-box="preaching" hidden>
+      <p class="su-lead">Optional. Helps the AI follow sermons: how verses are called, habits, phrases. Plain sentences.</p>
+      <label class="st-f"><textarea id="uPreach" rows="12" placeholder="e.g. He calls verses as “give me Romans 8”, then reads a few verses at a time. He often says “turn with me to…” a minute before reading."></textarea></label>
+    </section>
   </div>`;
   document.body.append(su);
   const u = (id) => su.querySelector('#' + id);
+  const SETUP_TITLES = { church: 'Church name', logo: 'Church logo', colours: 'Church colours', giving: 'Giving details', preaching: 'How your pastor preaches' };
+  function showSetupSection(name = 'church') {
+    if (!SETUP_TITLES[name]) name = 'church';
+    for (const p of su.querySelectorAll('[data-sec-box]')) p.hidden = p.dataset.secBox !== name;
+    u('suHead').textContent = SETUP_TITLES[name];
+    su.querySelector('.su-body').scrollTop = 0;
+  }
   let profT = 0;
   function profileChanged() {
     d.onProfileChanged();
@@ -446,10 +594,16 @@ export function initStudio(d) {
     renderGive();
   }
   function renderGive() {
-    u('uGive').innerHTML = (service.profile.giving || []).map((g, i) => `<div class="give-row" data-g="${i}">
-      <input data-k="label" placeholder="How (e.g. MTN MoMo, Bank)" value="${esc(g.label)}"><input data-k="number" placeholder="Number / account" value="${esc(g.number)}">
-      <input data-k="name" placeholder="Account name" value="${esc(g.name)}"><button type="button" data-gdel="${i}" title="Remove">${icon('close', 14)}</button>
-      <input class="note" data-k="note" placeholder="Note, optional (e.g. reference: your name + Tithe)" value="${esc(g.note)}"></div>`).join('');
+    const giving = service.profile.giving || [];
+    u('uGive').innerHTML = giving.map((g, i) => `<div class="give-row" data-g="${i}">
+      <div class="give-head"><span>Giving option ${i + 1}</span><button type="button" data-gdel="${i}" title="Remove this option">${icon('close', 14)}</button></div>
+      <div class="give-grid">
+        <label>How<input data-k="label" placeholder="e.g. MTN MoMo, Bank" value="${esc(g.label)}"></label>
+        <label>Number / account<input data-k="number" placeholder="e.g. 024 000 0000" value="${esc(g.number)}"></label>
+        <label class="wide">Account name<input data-k="name" placeholder="Name on the account" value="${esc(g.name)}"></label>
+        <label class="wide"><span>Note <em>optional</em></span><input data-k="note" placeholder="e.g. reference: your name + Tithe" value="${esc(g.note)}"></label>
+      </div>
+    </div>`).join('');
   }
   u('uName').oninput = () => { service.profile.name = u('uName').value; profileChanged(); };
   u('uPreach').oninput = () => { service.profile.preaching = u('uPreach').value; profileChanged(); };
@@ -479,12 +633,13 @@ export function initStudio(d) {
   su.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) su.close(); });
   su.addEventListener('close', () => { if (dlg.open) fill(); });
 
-  function openSetup() {
+  function openSetup(section = 'church') {
     fillSetup();
+    showSetupSection(section);
     saved('');
     if (!su.open) su.showModal();
-    if (!service.profile.name) u('uName').focus();
+    if (section === 'church') { u('uName').focus(); u('uName').select(); }
   }
 
-  return { openSlides, openSetup };
+  return { openSlides, openSetup, openSong };
 }

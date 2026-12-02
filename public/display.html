@@ -75,7 +75,7 @@
   /* custom slides (made in the slide editor) */
   .left { text-align: left; align-items: flex-start; }
   #stage.custom-font .title, #stage.custom-font .quote, #stage.custom-font .lead, #stage.custom-font .items, #stage.custom-font .ref,
-  #stage.custom-font .caption { font-family: var(--sfont); }
+  #stage.custom-font .caption, #stage.custom-font .lyrics { font-family: var(--sfont); }
   .slogo { object-fit: contain; }
   .welcome-logo.slogo { height: 15cqh; max-width: 50cqw; margin-bottom: 6cqh; }
   .left .ref { justify-content: flex-start; }
@@ -317,7 +317,8 @@
     document.body.classList.toggle('blank', !p || !!p.blank);
     if (!p || p.blank) { current = null; stage.classList.add('hidden'); slideLook(null); return; }
     const sl = p.type === 'slide' ? p.slide || {} : null;
-    document.body.classList.toggle('with-logo', ['offering', 'song'].includes(p.type) || (p.type === 'service' && p.quote)
+    const look = sl ? sl.style : p.type === 'song' ? p.style : null; // slides and songs can each have their own look
+    document.body.classList.toggle('with-logo', p.type === 'offering' || (p.type === 'song' && p.style?.logo !== false) || (p.type === 'service' && p.quote)
       || !!(sl && sl.style?.logo && !['title', 'logo'].includes(sl.layout || 'title')));
     // same verse and word, new meaning: swap the word in place instead of redrawing the slide
     if (sameWordSlide(current, p) && !stage.classList.contains('hidden')) {
@@ -332,9 +333,9 @@
     hint.style.display = 'none';
     if (!STILL) stage.classList.add('hidden');
     setTimeout(() => {
-      slideLook(sl?.style);
-      stage.classList.toggle('center', ['service', 'song', 'logo'].includes(p.type) || (sl && sl.style?.align !== 'left' && (sl.layout !== 'giving' || !(p.giving || []).some((x) => x.number || x.name))));
-      stage.classList.toggle('left', !!(sl && sl.style?.align === 'left'));
+      slideLook(look);
+      stage.classList.toggle('center', ['service', 'logo'].includes(p.type) || (p.type === 'song' && look?.align !== 'left') || (sl && sl.style?.align !== 'left' && (sl.layout !== 'giving' || !(p.giving || []).some((x) => x.number || x.name))));
+      stage.classList.toggle('left', !!(look?.align === 'left'));
       if (sl) {
         const [html, fitSel, size, oneLine] = slideHTML(p);
         stage.innerHTML = html;
@@ -368,10 +369,11 @@
         // the number must stay on one line inside the card
         fitLine(stage.querySelector('.momo-num'), Math.round(frameW() * 0.06));
       } else if (p.type === 'song') {
+        const st = p.style || {}, w = st.weight ? ` style="font-weight:${+st.weight}"` : '';
         stage.innerHTML = `${p.group ? `<div class="song-group">${esc(p.group)}</div>` : ''}
-          <div class="lyrics">${p.lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
-          <div class="song-title">${esc(p.title)}</div>`;
-        fit(stage.querySelector('.lyrics'), Math.round(frameW() * 0.058), 20);
+          <div class="lyrics"${w}>${p.lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
+          ${p.hideTitle ? '' : `<div class="song-title">${esc(p.title)}</div>`}`;
+        fit(stage.querySelector('.lyrics'), Math.round(frameW() * 0.058 * (st.size || 100) / 100), 20);
       } else if (p.type === 'logo') {
         stage.innerHTML = `<div class="logo-screen">${LOGO ? `<img class="slogo" src="${esc(LOGO)}" alt="${esc(p.name)}">` : `<div class="title">${esc(p.name || '')}</div>`}</div>`;
       } else if (p.type === 'verse') {

@@ -26,9 +26,11 @@ import time
 import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PUBLIC = os.path.join(ROOT, "public")  # the web app itself (also what Cloudflare serves)
+SITE = os.path.join(ROOT, "site", "index.html")  # the landing page, served at /
 # The church's own things: setup (name, logo, colours, giving), slides, songs and uploaded images. Outside public/, so
 # they are never deployed or put in the open-source code. One file each, so a database can replace them later.
 LIBRARY = os.path.join(ROOT, "library")
@@ -70,6 +72,39 @@ def read_key():
     return read_env("OPENROUTER_API_KEY")
 
 
+def make_tls_context():
+    """A CA store for outbound HTTPS.
+
+    Python.org builds on macOS often ship without CA roots, which makes the ElevenLabs
+    (and other) token requests fail with CERTIFICATE_VERIFY_FAILED. Use certifi when it
+    is installed, otherwise the system bundle macOS and most Linux distros provide.
+    """
+    candidates = []
+    try:
+        import certifi  # optional: only used when someone installed it
+        candidates.append(certifi.where())
+    except Exception:
+        pass
+    candidates += [
+        os.environ.get("SSL_CERT_FILE"),
+        "/etc/ssl/cert.pem",
+        "/private/etc/ssl/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/usr/local/etc/openssl/cert.pem",
+        "/opt/homebrew/etc/openssl@3/cert.pem",
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            try:
+                return ssl.create_default_context(cafile=path)
+            except Exception:
+                pass
+    return ssl.create_default_context()
+
+
+TLS_CONTEXT = make_tls_context()
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=PUBLIC, **kwargs)
@@ -86,6 +121,18 @@ class Handler(SimpleHTTPRequestHandler):
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def serve_file(self, path, ctype="text/html; charset=utf-8"):
+        try:
+            with open(path, "rb") as f:
+                body = f.read()
+        except OSError:
+            return self.send_json(404, {"error": "not found"})
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -126,7 +173,7 @@ class Handler(SimpleHTTPRequestHandler):
         FAILED_PINS["count"] = 0
         self.send_response(303)
         self.send_header("Set-Cookie", f"pn_pin={pin_token()}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Strict")
-        self.send_header("Location", "/")
+        self.send_header("Location", "/app")
         self.end_headers()
 
     # ---- projector relay: the console posts each slide, projector screens anywhere on the network receive it
@@ -163,6 +210,17 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
     def do_GET(self):
+        u = urlparse(self.path)
+        if u.path == "/":
+            return self.serve_file(SITE)  # landing page: public, no PIN
+        if u.path == "/app":
+            self.send_response(302)
+            self.send_header("Location", "/app/" + (("?" + u.query) if u.query else ""))
+            self.end_headers()
+            return
+        if u.path.startswith("/app/"):
+            # the console lives under /app so the landing page can live at /
+            self.path = "/" + u.path[len("/app/"):] + (("?" + u.query) if u.query else "")
         if not self.authed():
             return self.pin_page()
         if self.path == "/api/display/stream":
@@ -192,6 +250,22 @@ class Handler(SimpleHTTPRequestHandler):
             return self.sessions_get()
         return super().do_GET()
 
+    # ---- listener log: raw speech-service messages next to what the transcript showed, written to
+    # logs/listen-log.jsonl on this computer, so a gap in the transcript can be traced afterwards
+    def listen_log_post(self):
+        if not self.is_local():
+            return self.send_json(403, {"error": "only from this computer"})
+        try:
+            body = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4_000_000))
+            entries = json.loads(body)
+        except (ValueError, json.JSONDecodeError):
+            return self.send_json(400, {"error": "bad request"})
+        os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+        with open(os.path.join(ROOT, "logs", "listen-log.jsonl"), "a", encoding="utf-8") as f:
+            for e in entries if isinstance(entries, list) else []:
+                f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        return self.send_json(200, {"ok": True})
+
     def do_POST(self):
         if self.path == "/pin" and WIFI:
             return self.check_pin()
@@ -205,6 +279,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.upload_post()
         if self.path.startswith("/api/sessions/"):
             return self.session_post()
+        if self.path == "/api/listen-log":
+            return self.listen_log_post()
         if self.path not in ("/api/ai", "/api/jev", "/api/stt"):
             return self.send_json(404, {"error": "not found"})
         key = read_key()
@@ -366,7 +442,7 @@ class Handler(SimpleHTTPRequestHandler):
         req = urllib.request.Request("https://api.deepgram.com/v1/auth/grant", data=b"{}", method="POST",
                                      headers={"Authorization": f"Token {key}", "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with urllib.request.urlopen(req, timeout=10, context=TLS_CONTEXT) as r:
                 data = json.loads(r.read())
         except urllib.error.HTTPError as e:
             return self.send_json(502, {"error": f"Deepgram {e.code}: {e.read().decode(errors='replace')[:300]}"})
@@ -383,7 +459,7 @@ class Handler(SimpleHTTPRequestHandler):
         req = urllib.request.Request("https://token.assemblyai.com/v1/token", data=body, method="POST",
                                      headers={"Authorization": key, "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with urllib.request.urlopen(req, timeout=10, context=TLS_CONTEXT) as r:
                 data = json.loads(r.read())
         except urllib.error.HTTPError as e:
             return self.send_json(502, {"error": f"AssemblyAI {e.code}: {e.read().decode(errors='replace')[:300]}"})
@@ -399,7 +475,7 @@ class Handler(SimpleHTTPRequestHandler):
         req = urllib.request.Request("https://api.elevenlabs.io/v1/single-use-token/realtime_scribe", data=b"", method="POST",
                                      headers={"xi-api-key": key})
         try:
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with urllib.request.urlopen(req, timeout=10, context=TLS_CONTEXT) as r:
                 data = json.loads(r.read())
         except urllib.error.HTTPError as e:
             return self.send_json(502, {"error": f"ElevenLabs {e.code}: {e.read().decode(errors='replace')[:300]}"})
@@ -431,7 +507,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, hit[1])
         req = urllib.request.Request(url, headers={"X-YVP-App-Key": key, "Accept": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=8) as r:
+            with urllib.request.urlopen(req, timeout=8, context=TLS_CONTEXT) as r:
                 data = json.loads(r.read())
         except urllib.error.HTTPError as e:
             msg = "this Bible isn't enabled for your YouVersion app key" if e.code == 403 else e.read().decode(errors="replace")[:200]
@@ -460,7 +536,7 @@ class Handler(SimpleHTTPRequestHandler):
         # fetch the whole chapter once (about the same time as one verse)
         url = f"{NLT_URL}?ref={quote(f'{book}.{ch}')}&version={ver}&key={quote(read_env('NLT_API_KEY') or 'TEST')}"
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"Accept": "text/html", "User-Agent": "Pneuma/1.0 (church projection)"}), timeout=8) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"Accept": "text/html", "User-Agent": "Pneuma/1.0 (church projection)"}), timeout=8, context=TLS_CONTEXT) as r:
                 page = r.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as e:
             return self.send_json(502, {"error": f"NLT API {e.code}"})
@@ -497,7 +573,7 @@ class Handler(SimpleHTTPRequestHandler):
         )
         t0 = time.time()
         try:
-            with urllib.request.urlopen(upstream, timeout=20) as r:
+            with urllib.request.urlopen(upstream, timeout=20, context=TLS_CONTEXT) as r:
                 data = json.loads(r.read())
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")[:500]

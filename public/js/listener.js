@@ -16,6 +16,9 @@ export const LISTENERS = {
   elevenlabs: { label: 'Listener: ElevenLabs Scribe v3 Live', kind: 'elevenlabs', model: 'scribe_v3_live' },
   elevenlabs2: { label: 'Listener: ElevenLabs Scribe v2 Realtime', kind: 'elevenlabs', model: 'scribe_v2_realtime' },
   azure: { label: 'Listener: Azure LLM Speech (~36¢/hr, backup)', model: 'microsoft/azure-llm-speech' },
+  // NVIDIA Parakeet TDT 0.6B v3 through OpenRouter's speech-to-text (Dec 2026): send a clip, get text; ~2.4–3 s per
+  // request whatever the clip length (it doesn't stream), ~6¢/hr. Got "2 Thessalonians 2 13… We are bound" right.
+  parakeet: { label: 'Listener: Parakeet v3 on OpenRouter (~6¢/hr)', model: 'nvidia/parakeet-tdt-0.6b-v3' },
   whisper: { label: 'Listener: Whisper turbo on Groq (~4¢/hr)', model: 'openai/whisper-large-v3-turbo', provider: { order: ['groq'], allow_fallbacks: true } },
   chrome: { label: 'Listener: Chrome only (free)', model: null },
 };
@@ -150,13 +153,15 @@ export class ProListener {
       if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
       text = (d.text || '').replace(/\s+/g, ' ').trim();
       if (HALLUCINATION.test(text)) text = '';
+      if (!this.running) return; // stopped while this piece was being transcribed: drop it silently
       this.latencies = [...this.latencies.slice(-9), performance.now() - t0];
       const avg = this.latencies.reduce((a, b) => a + b, 0) / this.latencies.length;
       this.onStatus?.(`${(avg / 1000).toFixed(1)}s`);
     } catch (err) {
-      this.onError?.(err.name === 'AbortError' ? 'speech service took too long' : err.message);
+      if (this.running) this.onError?.(err.name === 'AbortError' ? 'speech service took too long' : err.message);
     } finally {
       this.inFlight--;
+      if (!this.running) { this.results.clear(); this.queue.length = 0; return; } // nothing more after stop
       this.results.set(seq, text);
       while (this.results.has(this.nextEmit)) { // keep the transcript in spoken order
         const t = this.results.get(this.nextEmit);
@@ -196,11 +201,72 @@ const KEYTERMS = [
   'koinonia', 'shalom', 'ruach', 'Elohim', 'Yahweh', 'Adonai', 'El Shaddai', 'Selah', 'zoe', 'kai', 'metanoia',
 ];
 
+// Bible words speech recognition tends to miss; Deepgram is told to listen for them (it allows up to ~100 terms)
+
+// Deepgram commits: stable chunks stream out at once, but if he talks on without a pause
+// (no is_final yet) the tail is committed anyway after a few seconds, so white text never lags far.
+const DG_COMMIT_MAX_MS = 2500, DG_COMMIT_MIN_WORDS = 4, DG_COMMIT_KEEP = 3, DG_HOLD_MAX = 14;
+// self-recovery: this much speech-level audio with no words back means Deepgram went blank
+const BLANK_MS = 2500, VOICED_RMS = 0.02, RING_SEC = 12, RECOVER_GAP_MS = 6000;
+
+// Where a running sentence may be cut into a finished piece. Never inside a spoken number or right after a
+// reference word: "…Ephesians four thirty" | "two" made the finished piece say Ephesians 4:30 and pull 4:32 off
+// the screen. The cut moves back until the words on both sides of it are ordinary words; 0 means wait.
+const NUMBERISH = /^(?:\d+(?::\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|first|second|third|1st|2nd|3rd|chapter|chapters|verse|verses|and|to|through|thru|of)$/i;
+const isNumberish = (w) => NUMBERISH.test(String(w).toLowerCase().replace(/[^a-z0-9:]/g, ''));
+export function safeCut(words, cut) {
+  while (cut > 0 && (isNumberish(words[cut - 1]) || isNumberish(words[cut] ?? ''))) cut--;
+  return cut;
+}
+// the words end on a tens number ("Acts ten forty", "Ephesians four thirty"): the units may still be coming
+export const endsOpenNumber = (text) => /\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\W*$/i.test(text.trim());
+
+// Listener log: every raw message from the speech service next to what the transcript was given, so a gap can
+// be traced to the service (never sent the words) or to us (got them, lost them). In the browser console:
+// pneumaLog() downloads it as a file.
+const LISTEN_LOG = [];
+let logSent = 0, logTimer = null;
+export function logListen(kind, data) {
+  LISTEN_LOG.push({ t: Math.round(performance.now()), at: new Date().toISOString().slice(11, 23), kind, ...data });
+  if (LISTEN_LOG.length > 4000) { const cut = LISTEN_LOG.length - 4000; LISTEN_LOG.splice(0, cut); logSent = Math.max(0, logSent - cut); }
+  // on the local server it's also written to logs/listen-log.jsonl every few seconds (the hosted app ignores it)
+  if (!logTimer) logTimer = setTimeout(sendLog, 3000);
+}
+function sendLog() {
+  logTimer = null;
+  const fresh = LISTEN_LOG.slice(logSent);
+  if (!fresh.length) return;
+  logSent = LISTEN_LOG.length;
+  fetch('/api/listen-log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fresh), keepalive: fresh.length < 300 }).catch(() => {});
+}
+if (typeof window !== 'undefined') {
+  window.pneumaLog = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(LISTEN_LOG, null, 1)], { type: 'application/json' }));
+    a.download = `pneuma-listener-log-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
+    a.click();
+    return `${LISTEN_LOG.length} entries`;
+  };
+}
+
 export class DeepgramListener {
-  constructor({ onInterim, onFinal, onStatus, onError }) {
-    Object.assign(this, { onInterim, onFinal, onStatus, onError });
+  constructor({ onInterim, onFinal, onStatus, onError, keyterms }) {
+    Object.assign(this, { onStatus, onError, keyterms });
+    this.onInterim = (t) => { logListen('grey', { text: t }); onInterim?.(t); };
+    this.onFinal = (t, o) => {
+      logListen('white', { text: t, soft: !!o?.soft });
+      try { onFinal?.(t, o); } catch (err) { logListen('error', { text: t, error: String(err?.stack || err) }); throw err; }
+    };
     this.running = false;
-    this.segments = []; // finished pieces of the current utterance
+    this.pending = ''; // latest unstable tail (grey only, never committed)
+    this.pendingSince = 0;
+    this.chunkDone = 0; // words of Deepgram's current chunk already handed over
+    this.held = []; // words Deepgram locked in since his last real pause (still grey)
+    this.ring = []; // the last ~12 s of audio sent, so a fresh connection can be given what the old one missed
+    this.voicedBlank = 0; // ms of speech-level audio sent since Deepgram last returned any words
+    this.lastTextAt = performance.now();
+    this.lastRecover = 0;
+    this.recentWhite = []; // last words turned white: a resent stretch doesn't repeat them
   }
 
   async start(stream) {
@@ -220,6 +286,8 @@ export class DeepgramListener {
     this.node.port.onmessage = (e) => this.push(e.data);
     await this.connect();
     this.keepAlive = setInterval(() => { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ type: 'KeepAlive' })); }, 4000);
+    this.commitTimer = setInterval(() => { if (this.running) { this.maybeCommit(); this.watchBlank(); } }, 1000);
+    logListen('start', { listener: 'deepgram' });
   }
 
   async connect() {
@@ -231,46 +299,164 @@ export class DeepgramListener {
       endpointing: '300', utterance_end_ms: '1000', vad_events: 'true',
       encoding: 'linear16', sample_rate: String(RATE), channels: '1',
     });
-    for (const k of KEYTERMS) params.append('keyterm', k);
+    for (const k of this.keyterms ?? KEYTERMS) params.append('keyterm', k);
     const ws = new WebSocket(`wss://api.deepgram.com/v1/listen?${params}`, ['bearer', d.token]);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
+    this.chunkDone = 0; // a new connection starts a new chunk
+    this.heardBest = null; this.flushed = null; // its audio timestamps start again from 0
     await new Promise((ok, fail) => {
       ws.onopen = ok;
       ws.onerror = () => fail(new Error('could not connect to Deepgram'));
     });
     this.onStatus?.('connected');
-    ws.onmessage = (e) => this.message(JSON.parse(e.data));
+    this.replay();
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      logListen('dg', { type: m.type, final: m.is_final, speech_final: m.speech_final, start: m.start, dur: m.duration, text: m.channel?.alternatives?.[0]?.transcript });
+      this.message(m);
+    };
     ws.onerror = () => {};
     ws.onclose = (e) => {
+      logListen('close', { code: e.code, reason: e.reason });
       if (!this.running) return;
-      this.onError?.(`connection closed (${e.code}${e.reason ? ' ' + e.reason : ''}), reconnecting`);
-      setTimeout(() => this.running && this.connect().catch((err) => this.onError?.(err.message)), 800);
+      this.flush(); // commit the trailing tail so words aren't lost across the reconnect
+      const recovering = e.code === 4000;
+      if (!recovering) this.onError?.(`connection closed (${e.code}${e.reason ? ' ' + e.reason : ''}), reconnecting`);
+      if (this.replayFrom == null) this.replayFrom = -1; // a dropped connection: resend just what never went out
+      this.junction = this.recentWhite.slice(-8);
+      const retry = (n) => this.running && this.ws?.readyState !== 1 && this.connect().catch((err) => {
+        this.onError?.(err.message);
+        if (n < 20) setTimeout(() => retry(n + 1), Math.min(5000, 500 * (n + 1)));
+      });
+      setTimeout(() => retry(0), recovering ? 0 : 300);
     };
   }
 
+  // Deepgram locks in a few words at every short breath (is_final) and says when he has really paused
+  // (speech_final). Everything since the last real pause stays on the grey line: the locked-in words plus
+  // what's still being heard, so grey shows the whole sentence the instant it's spoken. It turns white
+  // when he pauses, or once the line gets long (never cutting through "four thirty | two"), or if he
+  // talks on for a few seconds with nothing locked in. What's been handed over is counted per Deepgram
+  // chunk (not matched by word), so repeated words ("holy, holy, holy") are never swallowed.
   message(m) {
     if (m.type === 'UtteranceEnd') return this.flush();
     if (m.type !== 'Results') return;
-    const text = (m.channel?.alternatives?.[0]?.transcript || '').trim();
+    let words = (m.channel?.alternatives?.[0]?.transcript || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length) { this.voicedBlank = 0; this.lastTextAt = performance.now(); }
+    // first words after a reconnect: the resent audio starts a little before where the words stopped, so the
+    // words already turned white at the seam are skipped once (only here, so a repeated "holy" is never eaten)
+    if (words.length && this.junction?.length) {
+      const j = this.junction.map(norm);
+      let skip = 0;
+      for (let n = Math.min(j.length, words.length); n > 0 && !skip; n--) {
+        if (words.slice(0, n).every((w, i) => norm(w) === j[j.length - n + i])) skip = n;
+      }
+      this.junction = null;
+      if (skip) { this.chunkDone = Math.max(this.chunkDone, skip); logListen('seam', { skipped: words.slice(0, skip).join(' ') }); }
+    }
+    // Deepgram sometimes takes back words it already sent: an interim "…teaching you first John one nine. What is"
+    // came back as an empty final for the same audio, and the words were lost. A blank or much shorter result for
+    // the same stretch of audio never erases what was heard; the longest version of it counts.
+    const best = this.heardBest;
+    if (best && best.start === m.start && words.length < best.words.length * 0.6) words = best.words;
+    else if (!best || best.start !== m.start || words.length >= best.words.length) this.heardBest = { start: m.start, words };
+    if (m.is_final) this.heardBest = null;
+    // words of this stretch of audio already turned white at a pause (UtteranceEnd) are not handed over again
+    if (this.flushed && this.flushed.start !== m.start) this.flushed = null;
+    if (this.flushed) this.chunkDone = Math.max(this.chunkDone, this.flushed.n);
+    if (m.is_final) this.flushed = null;
     if (!m.is_final) {
-      // words as they're spoken: shown live and checked by the rules instantly ("verse three")
-      const live = [...this.segments, text].join(' ').trim();
-      if (live) this.onInterim?.(live);
+      const tail = words.slice(this.chunkDone);
+      if (tail.length && !this.pending) this.pendingSince = Date.now();
+      this.pending = tail.join(' ');
+      this.showGrey();
+      this.maybeCommit();
       return;
     }
-    if (text) this.segments.push(text);
-    if (m.speech_final || this.segments.join(' ').split(/\s+/).length > 25) this.flush();
-    else if (this.segments.length) this.onInterim?.(this.segments.join(' '));
+    this.held.push(...words.slice(this.chunkDone));
+    this.chunkDone = 0; // the next chunk's interims start from nothing
+    this.pending = ''; this.pendingSince = 0;
+    if (m.speech_final) this.commit(this.held.length);
+    else if (this.held.length >= DG_HOLD_MAX) this.commit(safeCut(this.held, this.held.length - DG_COMMIT_KEEP));
+    this.showGrey();
   }
 
+  showGrey() {
+    this.onInterim?.([...this.held, ...(this.pending ? this.pending.split(' ') : [])].join(' '));
+  }
+
+  // hand over the first n locked-in words as white text
+  commit(n) {
+    if (n <= 0) return;
+    const piece = this.held.splice(0, n).join(' ');
+    this.recentWhite = [...this.recentWhite, ...piece.split(/\s+/)].slice(-8);
+    this.onFinal?.(piece, { soft: this.held.length > 0 || !!this.pending });
+  }
+
+  // he talks on and Deepgram locks nothing in for a few seconds: turn the older words white anyway (keeps the
+  // last few grey), so white text is never far behind his voice
+  maybeCommit() {
+    if (!this.pending || Date.now() - this.pendingSince < DG_COMMIT_MAX_MS) return;
+    const tail = this.pending.split(/\s+/).filter(Boolean);
+    const line = [...this.held, ...tail];
+    if (line.length < DG_COMMIT_MIN_WORDS) return;
+    const cut = safeCut(line, line.length - DG_COMMIT_KEEP);
+    if (cut <= 0) return; // only a reference so far: keep it grey until it's whole
+    const fromTail = Math.max(0, cut - this.held.length);
+    this.chunkDone += fromTail;
+    this.pending = tail.slice(fromTail).join(' ');
+    this.pendingSince = Date.now();
+    this.held = line.slice(0, Math.max(cut, this.held.length));
+    this.commit(cut);
+    this.showGrey();
+  }
+
+  // he stopped, or the connection dropped: everything still grey turns white
   flush() {
-    const t = this.segments.join(' ').trim();
-    this.segments = [];
-    if (t) this.onFinal?.(t);
+    this.held.push(...(this.pending ? this.pending.split(/\s+/).filter(Boolean) : []));
+    this.pending = ''; this.pendingSince = 0;
+    // usually no final follows for these; if one does for the same audio, its words are skipped (only for that audio)
+    if (this.heardBest) this.flushed = { start: this.heardBest.start, n: this.heardBest.words.length };
+    this.heardBest = null;
+    this.chunkDone = 0;
+    if (this.held.length) this.commit(this.held.length);
+    this.onInterim?.('');
+  }
+
+  // Deepgram sometimes goes blank: its voice detector hears him, but it returns no words for seconds on end (a
+  // log showed 4 s of empty results right after "What is", taking "an anchor? 2 Thessalonians 2:13…" with it).
+  // After 4 s of speech with no words back, a fresh connection is opened and given the audio from where the
+  // words stopped, so that stretch is transcribed after all (a second or two late) instead of lost.
+  watchBlank() {
+    if (this.ws?.readyState !== 1 || this.voicedBlank < BLANK_MS) return;
+    const now = performance.now();
+    if (now - this.lastRecover < RECOVER_GAP_MS) return;
+    this.lastRecover = now;
+    this.replayFrom = this.lastTextAt - 600;
+    logListen('recover', { blankMs: Math.round(this.voicedBlank), resendSec: +((now - this.replayFrom) / 1000).toFixed(1) });
+    this.voicedBlank = 0;
+    try { this.ws.close(4000, 'blank'); } catch {}
+  }
+
+  // a new connection is open: send it the audio it needs before the live audio carries on
+  replay() {
+    const from = this.replayFrom;
+    this.replayFrom = null;
+    if (from == null) return;
+    const since = performance.now() - RING_SEC * 1000;
+    const list = this.ring.filter((c) => c.t >= since && (from === -1 ? !c.sent : c.t >= from || !c.sent));
+    for (const c of list) { this.ws.send(c.pcm.buffer); c.sent = true; }
+    if (list.length) logListen('resent', { sec: +(list.length / 10).toFixed(1) });
   }
 
   push(frame) {
+    // audio health for the log: the page held the mic audio back (stall), or the upload is falling behind (queued)
+    const now = performance.now();
+    if (this.lastFrameAt && now - this.lastFrameAt > 250) logListen('stall', { ms: Math.round(now - this.lastFrameAt) });
+    this.lastFrameAt = now;
+    if (this.ws?.bufferedAmount > 64000 && now - (this.queuedLogAt || 0) > 2000) { this.queuedLogAt = now; logListen('queued', { bytes: this.ws.bufferedAmount, sec: +(this.ws.bufferedAmount / (RATE * 2)).toFixed(1) }); }
+    if (this.ws && this.ws.readyState !== 1 && now - (this.droppedLogAt || 0) > 1000) { this.droppedLogAt = now; logListen('audio-dropped', { state: this.ws.readyState }); }
     let pos = this.carry;
     while (pos + this.ratio <= frame.length) {
       let s = 0; const a = Math.floor(pos), b = Math.floor(pos + this.ratio);
@@ -283,13 +469,21 @@ export class DeepgramListener {
     const pcm = new Int16Array(this.out.length);
     for (let i = 0; i < this.out.length; i++) pcm[i] = Math.max(-1, Math.min(1, this.out[i])) * 0x7fff;
     this.out = [];
-    if (this.ws?.readyState === 1) this.ws.send(pcm.buffer);
+    let e = 0; for (let i = 0; i < pcm.length; i += 4) e += (pcm[i] / 32768) ** 2;
+    const chunk = { t: performance.now(), pcm, sent: false };
+    this.ring.push(chunk);
+    if (this.ring.length > RING_SEC * 10) this.ring.shift();
+    if (this.ws?.readyState === 1 && this.replayFrom == null) {
+      this.ws.send(pcm.buffer); chunk.sent = true;
+      if (Math.sqrt(e / (pcm.length / 4)) > VOICED_RMS) this.voicedBlank += pcm.length / (RATE / 1000);
+    }
   }
 
   stop() {
     if (!this.running) return;
     this.running = false;
     clearInterval(this.keepAlive);
+    clearInterval(this.commitTimer);
     this.flush();
     try { this.ws?.send(JSON.stringify({ type: 'CloseStream' })); } catch {}
     try { this.ws?.close(); } catch {}

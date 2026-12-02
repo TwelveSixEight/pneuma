@@ -73,7 +73,7 @@ async function isAuthed(request, env) {
   return diff === 0;
 }
 
-const PIN_PAGE = (msg = "", next = "/") => `<!doctype html>
+const PIN_PAGE = (msg = "", next = "/app") => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -110,15 +110,13 @@ h1{margin:0 0 7px;font-size:25px;line-height:1.15;font-weight:700;letter-spacing
 input{width:100%;padding:14px 46px 14px 16px;background:var(--raise);border:1px solid var(--line);border-radius:var(--r);color:var(--fg);font:500 24px/1 var(--mono);letter-spacing:.42em;caret-color:var(--blue);transition:border-color .12s,background .12s}
 input::placeholder{color:#5c5c64}
 input:hover{border-color:var(--line-2)}
-input:focus{outline:none;border-color:var(--line-2);background:#1c1c20}
-input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+input:focus{border-color:var(--line-2);background:#1c1c20}
 .enter{position:absolute;right:12px;top:50%;transform:translateY(-50%);padding:3px 6px;border:1px solid var(--line-2);border-bottom-width:2px;border-radius:var(--r);background:var(--panel);color:var(--muted);font:500 11px/1 var(--mono)}
 .err{min-height:16px;margin:8px 0 0;display:flex;align-items:center;gap:7px;font-size:12px;line-height:1.35;color:var(--red)}
 .err:not(:empty)::before{content:'';width:6px;height:6px;flex:none;background:var(--red)}
 .primary{margin-top:6px;width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;background:var(--blue);border:1px solid var(--blue);border-radius:var(--r);color:#fff;font:600 13px/1 Inter,system-ui,sans-serif;cursor:pointer;box-shadow:2px 2px 0 #075a99;transition:background .12s,transform .08s,box-shadow .08s}
 .primary:hover{background:#2aa6ff}
 .primary:active{transform:translate(1px,1px);box-shadow:1px 1px 0 #075a99}
-.primary:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .primary .arw{font:500 15px/1 var(--mono)}
 .foot{margin-top:18px;padding-top:13px;border-top:1px solid var(--line);display:flex;align-items:center;gap:7px;font:500 10px/1.4 var(--mono);letter-spacing:.02em;color:var(--muted)}
 .foot .dot{width:6px;height:6px;flex:none;background:var(--green)}
@@ -163,8 +161,8 @@ input:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 </html>`;
 
 const safeNext = (raw) => {
-  const s = String(raw || "/");
-  return s.startsWith("/") && !s.startsWith("//") ? s : "/";
+  const s = String(raw || "/app");
+  return s.startsWith("/") && !s.startsWith("//") ? s : "/app";
 };
 
 const redirect = (location, status = 302) =>
@@ -479,19 +477,20 @@ export default {
     // call that spends money needs a signed-in person. Without SUPABASE_URL the old shared PIN protects everything.
     const accounts = !!(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY);
     if (accounts) {
-      if (path === "/pin") return redirect("/", 302);
+      if (path === "/pin") return redirect("/app", 302);
       const open = path === "/api/status" || path === "/api/display/stream";
       if (path.startsWith("/api/") && !open && !(await signedInUser(request, env))) {
         return json({ error: "Sign in again (your session ended)." }, 401);
       }
     } else if (pin) {
       if (path === "/pin") return handlePin(request, env, url);
-      if (!(await isAuthed(request, env))) {
+      // the landing page stays public; the console (/app) and API stay behind the PIN
+      if (path !== "/" && !(await isAuthed(request, env))) {
         if (path.startsWith("/api/")) return json({ error: "Enter the PIN first (reload the page)." }, 401);
         return redirect(`/pin?next=${encodeURIComponent(path + url.search)}`, 302);
       }
     } else if (path === "/pin") {
-      return redirect("/", 302);
+      return redirect("/app", 302);
     }
 
     // API
@@ -522,9 +521,21 @@ export default {
       return json({ error: "not found" }, 404);
     }
 
-    // static app (exact paths; "/" maps to index.html)
+    // landing page at the root, console under /app (same as server.py)
+    if (path === "/") {
+      const landing = new URL(request.url);
+      landing.pathname = "/landing.html";
+      return env.ASSETS.fetch(new Request(landing, request));
+    }
+    if (path === "/app") return redirect(`/app/${url.search}`, 302);
+    if (path.startsWith("/app/")) {
+      const app = new URL(request.url);
+      app.pathname = path === "/app/" ? "/index.html" : `/${path.slice("/app/".length)}`;
+      return env.ASSETS.fetch(new Request(app, request));
+    }
+    // static app (exact paths)
     const assetUrl = new URL(request.url);
-    if (assetUrl.pathname === "/" || assetUrl.pathname.endsWith("/")) assetUrl.pathname += "index.html";
+    if (assetUrl.pathname.endsWith("/")) assetUrl.pathname += "index.html";
     return env.ASSETS.fetch(new Request(assetUrl, request));
   },
 };
