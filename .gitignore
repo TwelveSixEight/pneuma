@@ -1,0 +1,21 @@
+# Secrets and machine-only files
+.env
+.env.*
+.dev.vars
+.certs/
+
+# Test recordings (not deployed)
+testclips/
+
+# Python
+__pycache__/
+*.pyc
+
+# Node / Wrangler
+node_modules/
+.wrangler/
+dist/
+public/media/*.bak
+
+# The church's own setup, slides, songs and images (private, never deployed)
+library/

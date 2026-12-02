@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projector</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Instrument+Serif:ital@0;1&family=Thasadith:ital,wght@0,400;0,700;1,400&family=Sora:wght@400;500;600;700&family=PT+Serif:wght@400;700&family=Inter+Tight:wght@500;600;700&family=Inter:wght@500;600&family=GFS+Didot&family=Frank+Ruhl+Libre:wght@500;700&display=swap">
+<style>
+  /* looks: classic (default, the original), branded dark, branded light; the console sends which one with every slide */
+  :root { --bg: #05070d; --fg: #f4f1ea; --muted: #a9a59b; --accent: #e8c07a; --soft: #d6d2c8; --line: #2a2720; }
+  /* "Church dark" / "Church light": the church's own colours (Church setup), sent with every slide; these are defaults */
+  body.dark { --bg: #0e1116; --fg: #f4f1ea; --accent: #e8c07a; }
+  body.light { --bg: #ffffff; --fg: #15130f; --accent: #9a6a1f; }
+  body.dark, body.light, #frame.custom { --muted: color-mix(in srgb, var(--fg) 62%, var(--bg)); --soft: color-mix(in srgb, var(--fg) 85%, var(--bg));
+    --line: color-mix(in srgb, var(--fg) 14%, transparent); }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden; cursor: none; transition: background .4s, color .4s; }
+  /* the logo in the corner on service slides and songs (nothing behind the text) */
+  body.blank #logo { opacity: 0; }
+  #logo { position: absolute; top: 4cqh; left: 3.2cqw; height: 8.5cqh; opacity: 0; transition: opacity .4s; }
+  body.with-logo #logo { opacity: 1; }
+  /* the church's logo (Church setup). "Single colour": white on dark slides, near-black on light ones */
+  body.logo-mono:not(.light) #logo, body.logo-mono:not(.light) .slogo { filter: brightness(0) invert(1); }
+  body.logo-mono.light #logo, body.logo-mono.light .slogo { filter: brightness(0); }
+  body.logo-mono:not(.light) .slogo { opacity: .92; } body.logo-mono.light .slogo { opacity: .85; }
+  body.with-logo.logo-mono:not(.light) #logo { opacity: .92; } body.with-logo.logo-mono.light #logo { opacity: .85; }
+  #logo:not([src]), #logo[src=""] { display: none; }
+  body.blank #logo { opacity: 0 !important; }
+  /* service slides, songs, offering, logo screen: centred */
+  .center { text-align: center; align-items: center; }
+  /* ---------- service slides ---------- */
+  .pill { display: inline-block; font-family: 'Inter Tight', Inter, sans-serif; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .26em; font-size: calc(1.25 * var(--u)); color: var(--accent); border: 2px solid var(--accent); padding: .75em 1.2em .7em 1.45em; }
+  .title { font-weight: 600; font-size: calc(7.2 * var(--u)); line-height: 1.08; max-width: 80cqw; text-wrap: balance; letter-spacing: -.015em; }
+  .lead { color: var(--muted); font-size: calc(2.6 * var(--u)); margin-top: 3.5cqh; font-style: italic; text-wrap: balance; }
+  .welcome-logo { height: 15cqh; max-width: 50cqw; object-fit: contain; margin-bottom: 7cqh; }
+  .quote { font-size: calc(5 * var(--u)); line-height: 1.2; font-weight: 500; max-width: 78cqw; text-wrap: balance; margin: 5cqh 0 4.5cqh; letter-spacing: -.01em; }
+  .quote .qm { color: var(--accent); }
+  .qref { margin: 0; }
+  .ref.qref { font-size: calc(3 * var(--u)); }
+
+  /* ---------- offering ---------- */
+  .offer { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 5cqw; align-items: center; }
+  .offer .quote { font-size: calc(4 * var(--u)); max-width: none; margin: 4.5cqh 0 3.5cqh; text-wrap: pretty; }
+  .momo { border: 2px solid var(--accent); padding: 5.2cqh 3.4cqw 5.6cqh; }
+  .momo-net { font-family: Sora, 'Inter Tight', sans-serif; font-weight: 600; font-size: calc(1.45 * var(--u)); letter-spacing: .2em;
+    text-transform: uppercase; color: var(--muted); }
+  .momo-num { font-family: Sora, 'Inter Tight', sans-serif; font-weight: 600; font-size: calc(6 * var(--u)); line-height: 1; color: var(--accent);
+    margin: 2.8cqh 0 4cqh; font-variant-numeric: tabular-nums lining-nums; white-space: nowrap; letter-spacing: -.01em; }
+  .momo-num span + span { margin-left: .3em; }
+  .momo-name { font-family: 'PT Serif', Georgia, serif; font-size: calc(2.5 * var(--u)); font-weight: 700; line-height: 1.2; letter-spacing: 0;
+    padding-top: 3cqh; border-top: 1px solid var(--line); }
+  .momo-alt { font-family: 'PT Serif', Georgia, serif; font-size: calc(1.9 * var(--u)); font-weight: 400; color: var(--muted); margin-top: 1cqh; }
+  .song-title { font-family: Inter, sans-serif; font-weight: 600; letter-spacing: .22em; text-transform: uppercase;
+    color: var(--muted); font-size: calc(1.4 * var(--u)); position: absolute; bottom: 5cqh; left: 0; right: 0; text-align: center; }
+  .song-group { font-family: Inter, sans-serif; font-weight: 600; letter-spacing: .28em; text-transform: uppercase; color: var(--accent); font-size: calc(1.3 * var(--u)); margin-bottom: 3.5cqh; }
+  .lyrics { font-weight: 600; line-height: 1.28; text-wrap: balance; }
+  .lyrics div { min-height: .6em; }
+  .logo-screen img { height: 26cqh; max-width: 70cqw; object-fit: contain; }
+  /* slide font: Newsreader (default), Thasadith or Instrument Serif; chosen in the console's settings (or ?font=) */
+  body { --serif: Newsreader, 'EB Garamond', Georgia, serif; font-family: var(--serif); font-optical-sizing: auto; }
+  body.font-instrument { --serif: 'Instrument Serif', Georgia, serif; }
+  body.font-instrument .text { letter-spacing: 0; line-height: 1.22; }
+  body.font-instrument .wgloss { font-size: calc(7 * var(--u)); }
+  body.font-thasadith { --serif: Thasadith, 'Inter Tight', sans-serif; }
+  body.font-thasadith .text { line-height: 1.3; font-weight: 400; letter-spacing: 0; }
+  body.font-thasadith .wgloss, body.font-thasadith .title, body.font-thasadith .ref .cv, body.font-thasadith .ref .bk { font-weight: 700; }
+  /* every slide fills the whole screen. Text is sized by --u: 1% of the width on a 16:9 screen (as in the console
+     preview), but on a squarer screen (a 4:3 projector) it grows with the height instead, so the slide uses the full
+     height rather than leaving the top and bottom empty. Widths, gaps and margins stay relative to the screen. */
+  #frame { position: absolute; inset: 0; container-type: size; overflow: hidden; background: var(--bg); color: var(--fg); transition: background .4s, color .4s; }
+  /* a slide's own background picture, dimmed so the words stay readable */
+  #bgimg { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transition: opacity .4s; }
+  #bgimg::after { content: ''; position: absolute; inset: 0; background: #000; opacity: var(--dim, .4); }
+  #bgimg.on { opacity: 1; }
+  /* custom slides (made in the slide editor) */
+  .left { text-align: left; align-items: flex-start; }
+  #stage.custom-font .title, #stage.custom-font .quote, #stage.custom-font .lead, #stage.custom-font .items, #stage.custom-font .ref,
+  #stage.custom-font .caption { font-family: var(--sfont); }
+  .slogo { object-fit: contain; }
+  .welcome-logo.slogo { height: 15cqh; max-width: 50cqw; margin-bottom: 6cqh; }
+  .left .ref { justify-content: flex-start; }
+  .ltitle { font-weight: 600; font-size: calc(5 * var(--u)); line-height: 1.1; letter-spacing: -.015em; margin: 3cqh 0 4cqh; text-wrap: balance; }
+  .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2.2cqh; font-size: calc(3.4 * var(--u)); line-height: 1.25; text-align: left; }
+  .items li { display: grid; grid-template-columns: 1.2em 1fr; align-items: baseline; }
+  .items li::before { content: ''; width: .38em; height: .38em; background: var(--accent); transform: translateY(-.12em); }
+  .center .items { justify-self: center; margin: 0 auto; }
+  .caption { position: absolute; left: 7.5cqw; right: 7.5cqw; bottom: 7cqh; font-size: calc(3.6 * var(--u)); font-weight: 600; line-height: 1.15; text-wrap: balance; }
+  .center .caption { text-align: center; }
+  .gives { display: grid; gap: 3cqh; }
+  .gives .momo { padding: 3.6cqh 3cqw 4cqh; }
+  .gives.many .momo-num { margin: 1.6cqh 0 2.4cqh; }
+  .logo-screen .lead { margin-top: 5cqh; font-style: normal; }
+  #frame * { --u: max(1cqw, calc(1cqh * 16 / 9)); }
+  #stage { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center;
+    padding: 8cqh 7.5cqw 6cqh; box-sizing: border-box; transition: opacity .35s ease; }
+  #stage.hidden { opacity: 0; }
+  /* the scripture reference: book in italic accent, chapter:verse upright, version small; no dash */
+  .ref { display: flex; align-items: baseline; gap: .45em; font-family: var(--serif); font-size: calc(3.2 * var(--u)); line-height: 1; margin-bottom: 3.6cqh; }
+  .ref .bk { color: var(--accent); font-weight: 500; }
+  .ref .cv { color: var(--fg); font-weight: 600; font-variant-numeric: lining-nums; }
+  .ref .tr { font-family: 'Inter Tight', Inter, sans-serif; font-size: .46em; font-weight: 600; letter-spacing: .18em; color: var(--muted);
+    align-self: center; margin-left: .55em; }
+  .center .ref { justify-content: center; }
+  .text { line-height: 1.3; font-weight: 450; letter-spacing: -.005em; text-wrap: pretty; font-variation-settings: 'opsz' 48; }
+  .text sup { font-family: 'Inter Tight', Inter, sans-serif; font-weight: 600; font-size: .38em; color: var(--accent); margin-right: .3em;
+    vertical-align: 1.05em; letter-spacing: .02em; }
+  .lang-he { font-family: 'Frank Ruhl Libre', 'Noto Serif Hebrew', serif; }
+  .lang-gr { font-family: 'GFS Didot', var(--serif); }
+
+  /* ---------- Greek / Hebrew word card ---------- */
+  .wcard { display: grid; grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 5.5cqw; align-items: center; }
+  .wtag { display: inline-flex; align-items: center; gap: .9cqw; font-family: 'Inter Tight', Inter, sans-serif; font-weight: 600;
+    font-size: calc(1.15 * var(--u)); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); margin-bottom: 3cqh; }
+  .wtag b { background: var(--accent); color: var(--bg); padding: .45em .75em .4em; letter-spacing: .2em; font-weight: 700; }
+  .lemma { font-size: calc(9.5 * var(--u)); line-height: 1.05; color: var(--fg); text-align: left; }
+  .lemma.lang-he { font-weight: 500; }
+  .xlit { font-size: calc(3.4 * var(--u)); font-style: italic; margin-top: 2cqh; color: var(--accent); font-weight: 450; }
+  .xlit span { font-style: normal; font-family: 'Inter Tight', Inter, sans-serif; font-size: .38em; color: var(--muted);
+    margin-left: 1em; letter-spacing: .1em; vertical-align: .3em; }
+  .alsos { margin-top: 5cqh; }
+  .alsos-label { display: block; font-family: 'Inter Tight', Inter, sans-serif; font-weight: 600; font-size: calc(1 * var(--u)); letter-spacing: .2em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 1.6cqh; }
+  .alsos-list { display: flex; flex-wrap: wrap; gap: .7cqw; }
+  .alsos-list span { font-size: calc(1.95 * var(--u)); line-height: 1; font-style: italic; color: var(--fg); border: 1.5px solid var(--line);
+    padding: .32em .55em .4em; }
+  .alsos-list span:first-child { border-color: var(--accent); color: var(--accent); }
+  .wright { border-left: 1px solid var(--line); padding-left: 5cqw; }
+  .wgloss { font-size: calc(6.2 * var(--u)); line-height: 1; font-weight: 500; letter-spacing: -.015em; margin-bottom: 4.5cqh; text-wrap: balance; }
+  .wgloss::first-letter { text-transform: uppercase; }
+  .senses { list-style: none; margin: 0; padding: 0; counter-reset: s; font-size: calc(2.5 * var(--u)); line-height: 1.28; }
+  .senses li { counter-increment: s; display: grid; grid-template-columns: 2.3em 1fr; align-items: baseline; margin: 0 0 1.5cqh; color: var(--soft); }
+  .senses li::before { content: counter(s); font-family: 'Inter Tight', Inter, sans-serif; font-weight: 700; font-size: .5em; color: var(--accent);
+    width: 1.9em; height: 1.9em; display: grid; place-items: center; border: 2px solid var(--accent); transform: translateY(-.25em); }
+  .senses.one li { grid-template-columns: 1fr; }
+  .senses.one li::before { display: none; }
+  .wkjv { margin-top: 3.5cqh; padding-top: 2.4cqh; border-top: 1px solid var(--line); font-family: 'Inter Tight', Inter, sans-serif;
+    font-size: calc(1.25 * var(--u)); color: var(--muted); letter-spacing: .04em; }
+  .wkjv b { font-weight: 600; letter-spacing: .18em; margin-right: 1em; font-size: .85em; }
+  @media (max-aspect-ratio: 1/1) { .wcard { grid-template-columns: 1fr; gap: 4cqh; } .wright { border: 0; padding: 0; } }
+
+  /* ---------- verse with the Greek/Hebrew word highlighted, then swapped for the meaning the pastor gives ---------- */
+  .hl { position: relative; display: inline-block; color: var(--accent); padding: 0 .08em;
+    background: linear-gradient(transparent 62%, color-mix(in srgb, var(--accent) 22%, transparent) 62%); line-height: 1.1; transition: color .4s; }
+  .hl .orig { display: inline-block; transition: all .5s ease; }
+  .hl .new { display: inline-block; max-width: 0; opacity: 0; overflow: hidden; vertical-align: bottom; white-space: nowrap;
+    transition: max-width .6s ease .15s, opacity .5s ease .25s; }
+  .swapped .hl .orig { position: absolute; left: 50%; transform: translateX(-50%); top: -.85em; font-size: .42em;
+    color: var(--muted); text-decoration: line-through; white-space: nowrap; }
+  .swapped .hl .new { max-width: 12em; opacity: 1; }
+  .wordbar { display: flex; align-items: center; gap: 2cqw; margin-top: 5.5cqh; padding-top: 3cqh; border-top: 1px solid var(--line); }
+  .wordbar .wl { font-size: calc(4.4 * var(--u)); line-height: 1; color: var(--fg); }
+  .wordbar .wmeta { display: grid; gap: .8cqh; min-width: 0; }
+  .wordbar .wx { font-size: calc(2.3 * var(--u)); font-style: italic; color: var(--accent); line-height: 1; }
+  .wordbar .wx span { font-style: normal; font-family: 'Inter Tight', Inter, sans-serif; font-size: .45em; letter-spacing: .18em;
+    color: var(--muted); margin-left: 1em; text-transform: uppercase; font-weight: 600; }
+  .wordbar .wn { font-size: calc(2 * var(--u)); color: var(--soft); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .credit { position: absolute; right: 2cqw; bottom: 1.6cqh; font-family: Inter, sans-serif; font-size: .8cqw; color: var(--muted); opacity: .5; }
+  .tag { font-family: Inter, sans-serif; font-size: calc(1.6 * var(--u)); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); margin-bottom: 2cqh; }
+  #hint { position: fixed; bottom: 2vh; left: 0; right: 0; text-align: center; font-family: Inter, sans-serif;
+    color: #555; font-size: 14px; cursor: default; }
+</style>
+</head>
+<body>
+<div id="frame">
+<div id="bgimg"></div>
+<img id="logo" alt="">
+<div id="stage" class="hidden"></div>
+</div>
+<div id="hint">Projector window — drag to the projector screen and press F11 (or double-click) for full screen.</div>
+<script src="js/fonts.js"></script>
+<script>
+  const stage = document.getElementById('stage');
+  const hint = document.getElementById('hint');
+  const frameEl = document.getElementById('frame');
+  // the width text is sized from: the real width on 16:9, more on a squarer screen (see --u in the CSS)
+  const frameW = () => Math.max(frameEl.clientWidth || innerWidth, (frameEl.clientHeight || innerHeight) * 16 / 9);
+  const ch = new BroadcastChannel('pneuma-display');
+  if (window !== window.top) hint.style.display = 'none'; // inside the console preview
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  // shrink the font until the text fits the stage; runs again once web fonts arrive (they change the text's size)
+  let lastFit = null;
+  function fit(el, maxPx, minPx) {
+    lastFit = [el, maxPx, minPx];
+    if (document.body.classList.contains('font-instrument')) maxPx = Math.round(maxPx * 1.18); // narrow letters: room to go bigger
+    let size = maxPx;
+    el.style.fontSize = size + 'px';
+    while (size > minPx && stage.scrollHeight > stage.clientHeight) { size -= 2; el.style.fontSize = size + 'px'; }
+  }
+  // one line of text (the MoMo number) shrunk until it fits its box's width
+  let lastLine = null;
+  function fitLine(el, maxPx) {
+    lastLine = [el, maxPx];
+    let size = maxPx;
+    el.style.fontSize = size + 'px';
+    while (el.scrollWidth > el.clientWidth && size > 20) { size -= 2; el.style.fontSize = size + 'px'; }
+  }
+  const refit = () => {
+    if (lastFit && lastFit[0].isConnected) fit(...lastFit);
+    if (lastLine && lastLine[0].isConnected) fitLine(...lastLine);
+  };
+  document.fonts?.addEventListener('loadingdone', refit);
+  document.fonts?.ready.then(refit);
+
+  // "Romans 8:28–30" → book in caps, chapter:verse bold
+  function refHTML(label, tr = '', cls = '') {
+    const m = String(label).match(/^(.*?)\s+(\d+(?::[\d–-]+)?)$/);
+    return `<div class="ref ${cls}"><span class="bk">${esc(m ? m[1] : label)}</span>${m ? `<span class="cv">${esc(m[2])}</span>` : ''}${tr ? `<span class="tr">${esc(tr)}</span>` : ''}</div>`;
+  }
+  const langCls = (lang) => (lang === 'Hebrew' ? 'lang-he' : 'lang-gr');
+  const clipTo = (t, n) => (t.length <= n ? t : t.slice(0, t.lastIndexOf(' ', n)).replace(/[,;:]$/, '') + '…');
+  // KJV renderings without Strong's markup: "(feast of) charity(-ably), dear, love" → charity · dear · love
+  function renderings(k, gloss) {
+    const out = [];
+    for (let w of String(k || '').replace(/\[[^\]]*\]/g, '').replace(/\([^)]*\)/g, '').replace(/[X+×]/g, '').split(/[,;]/)) {
+      w = w.replace(/[.\-]+$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (w && w.length <= 22 && !out.includes(w) && w !== String(gloss || '').toLowerCase()) out.push(w);
+    }
+    return out.slice(0, 4);
+  }
+  // at most 3 short meanings: main senses first, a couple of sub-senses only when there's one main sense
+  function senses(p) {
+    const strip = (t) => t.replace(/^((?:\d+[a-z]?\))|(?:[IVX]+\.)|•)\s*/, '').replace(/\s+/g, ' ').trim();
+    const lines = (p.m || []).map((t) => t.trim()).filter((t) => t && !/[HG]\d{2,}|\(\s*"|ye\.ho/.test(t));
+    const isSub = (t) => /^\d+[a-z]\)/.test(t);
+    const top = lines.filter((t) => !isSub(t)), subs = lines.filter(isSub);
+    let pick = top.length >= 2 ? top : [...top, ...subs.slice(0, 2)];
+    const gloss = String(p.g || '').toLowerCase();
+    pick = pick.map(strip).filter((t) => t && t.toLowerCase() !== gloss);
+    if (!pick.length) pick = [p.d.split(/;/)[0]];
+    return [...new Set(pick)].slice(0, 3).map((t) => clipTo(t.charAt(0).toUpperCase() + t.slice(1), 90));
+  }
+
+  const STILL = new URLSearchParams(location.search).has('still'); // an editor's preview: redraw at once, no fade
+  let current = null;
+  const sameWordSlide = (a, b) => a && b && a.type === 'wordverse' && b.type === 'wordverse' && a.id === b.id
+    && a.label === b.label && JSON.stringify(a.verses.map((v) => v.parts.length)) === JSON.stringify(b.verses.map((v) => v.parts.length));
+
+  function wordVerseHTML(p) {
+    const body = p.verses.map((v) => (p.verses.length > 1 ? `<sup>${v.n}</sup>` : '') + v.parts.map((x) => (x.hl
+      ? `<span class="hl"><span class="orig">${esc(x.t)}</span><span class="new">${esc(p.swap || '')}</span></span>`
+      : esc(x.t))).join('')).join(' ');
+    return `${refHTML(p.label, p.translation)}
+      <div class="text ${p.swap ? 'swapped' : ''}">${body}</div>
+      <div class="wordbar"><span class="wl ${langCls(p.lang)}" dir="${p.lang === 'Hebrew' ? 'rtl' : 'ltr'}">${esc(p.l)}</span>
+        <span class="wmeta"><span class="wx">${esc(p.x)}<span>${esc(p.lang)} · ${esc(p.id)}</span></span>
+        <span class="wn">${esc(clipTo(p.note || '', 110))}</span></span></div>`;
+  }
+
+  const FONTS = ['instrument', 'thasadith'];
+  // the church's name, logo and colours (Church setup), sent by the console with every slide
+  let LOGO = '', brandKey = '';
+  const brandCss = document.head.appendChild(document.createElement('style'));
+  function applyBrand(b) {
+    const key = JSON.stringify(b || null);
+    if (key === brandKey) return;
+    brandKey = key;
+    LOGO = b?.logo || '';
+    const logo = document.getElementById('logo');
+    if (LOGO) logo.src = LOGO; else logo.removeAttribute('src');
+    document.body.classList.toggle('logo-mono', b?.logoOnDark === 'white');
+    const c = b?.colors || {}, v = (x) => (x ? `--bg:${x.bg};--fg:${x.text};--accent:${x.accent};` : '');
+    brandCss.textContent = `body.dark{${v(c.dark)}}body.light{${v(c.light)}}`.replace(/[<>]/g, '');
+  }
+  const nl2br = (t) => esc(t).replace(/\n/g, '<br>');
+  const cssColor = (c) => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : '');
+  const cssUrl = (u) => String(u || '').replace(/["\\\n]/g, '');
+  // one slide's own look: colours, typeface, background picture; cleared for everything else
+  function slideLook(st) {
+    const f = frameEl.style;
+    const set = (k, val) => (val ? f.setProperty(k, val) : f.removeProperty(k));
+    set('--bg', cssColor(st?.bg)); set('--fg', cssColor(st?.text)); set('--accent', cssColor(st?.accent));
+    frameEl.classList.toggle('custom', !!(st && (st.bg || st.text || st.accent)));
+    const bg = document.getElementById('bgimg');
+    if (st?.bgImage) { bg.style.backgroundImage = `url("${cssUrl(st.bgImage)}")`; bg.style.setProperty('--dim', String((st.dim ?? 40) / 100)); bg.classList.add('on'); }
+    else bg.classList.remove('on');
+    if (st?.font) { globalThis.loadPneumaFont?.(st.font); stage.style.setProperty('--sfont', `'${st.font.replace(/'/g, '')}', var(--serif)`); }
+    stage.classList.toggle('custom-font', !!st?.font);
+  }
+  function slideHTML(p) {
+    const s = p.slide || {}, st = s.style || {}, m = (st.size || 100) / 100;
+    const kicker = s.kicker ? `<div class="pill">${esc(s.kicker)}</div>` : '';
+    const logoImg = (cls) => (st.logo && LOGO ? `<img class="${cls} slogo" src="${esc(LOGO)}" alt="" onerror="this.remove()">` : '');
+    const w = st.weight ? ` style="font-weight:${+st.weight}"` : '';
+    switch (s.layout) {
+      case 'verse':
+        return [`${kicker}<div class="quote"${w}><span class="qm">“</span>${nl2br(String(s.title || '').replace(/^[“"]|[”"]$/g, ''))}<span class="qm">”</span></div>
+          ${s.sub ? refHTML(s.sub, '', 'qref') : ''}`, '.quote', 0.052 * m];
+      case 'giving': {
+        const g = (p.giving || []).filter((x) => x.number || x.name);
+        const copy = `${kicker}${s.title ? `<div class="quote"${w}><span class="qm">“</span>${nl2br(s.title)}<span class="qm">”</span></div>` : ''}${s.sub ? refHTML(s.sub, '', 'qref') : ''}`;
+        if (!g.length) return [copy, '.quote', 0.052 * m];
+        const cards = g.slice(0, 3).map((x) => `<div class="momo">${x.label ? `<div class="momo-net">${esc(x.label)}</div>` : ''}
+          ${x.number ? `<div class="momo-num">${String(x.number).trim().split(/\s+/).map((d) => `<span>${esc(d)}</span>`).join('')}</div>` : ''}
+          ${x.name ? `<div class="momo-name">${esc(x.name)}</div>` : ''}${x.note ? `<div class="momo-alt">${esc(x.note)}</div>` : ''}</div>`).join('');
+        return [`<div class="offer"><div class="offer-copy">${copy}</div><div class="gives ${g.length > 1 ? 'many' : ''}">${cards}</div></div>`, '.quote', 0.04 * m, true];
+      }
+      case 'list':
+        return [`${kicker}${s.title ? `<div class="ltitle"${w}>${nl2br(s.title)}</div>` : ''}
+          <ul class="items"${w}>${(s.items || []).filter(Boolean).map((t) => `<li><span>${esc(t)}</span></li>`).join('')}</ul>
+          ${s.sub ? `<div class="lead">${esc(s.sub)}</div>` : ''}`, '.items', 0.034 * m];
+      case 'logo':
+        return [`<div class="logo-screen">${LOGO ? `<img class="slogo" src="${esc(LOGO)}" alt="">` : `<div class="title">${esc(p.brand?.name || '')}</div>`}
+          ${s.title ? `<div class="lead">${nl2br(s.title)}</div>` : ''}</div>`, null];
+      case 'image':
+        return [s.title ? `<div class="caption"${w}>${nl2br(s.title)}</div>` : '', null];
+      default:
+        return [`${logoImg('welcome-logo')}${kicker}<div class="title"${w}>${nl2br(s.title)}</div>${s.sub ? `<div class="lead">${nl2br(s.sub)}</div>` : ''}`, '.title', 0.072 * m];
+    }
+  }
+  function setFont(f) { for (const x of FONTS) document.body.classList.toggle('font-' + x, f === x); }
+  setFont(new URLSearchParams(location.search).get('font'));
+  function render(p) {
+    if (p && 'font' in p) { setFont(p.font); refit(); }
+    if (p?.theme) { document.body.classList.toggle('light', p.theme === 'light'); document.body.classList.toggle('dark', p.theme === 'dark'); }
+    if (p && 'brand' in p) applyBrand(p.brand);
+    document.body.classList.toggle('blank', !p || !!p.blank);
+    if (!p || p.blank) { current = null; stage.classList.add('hidden'); slideLook(null); return; }
+    const sl = p.type === 'slide' ? p.slide || {} : null;
+    document.body.classList.toggle('with-logo', ['offering', 'song'].includes(p.type) || (p.type === 'service' && p.quote)
+      || !!(sl && sl.style?.logo && !['title', 'logo'].includes(sl.layout || 'title')));
+    // same verse and word, new meaning: swap the word in place instead of redrawing the slide
+    if (sameWordSlide(current, p) && !stage.classList.contains('hidden')) {
+      const text = stage.querySelector('.text');
+      stage.querySelectorAll('.hl .new').forEach((el) => { el.textContent = p.swap || ''; });
+      text.classList.toggle('swapped', !!p.swap);
+      stage.querySelector('.wn').textContent = clipTo(p.note || '', 110);
+      current = p;
+      return;
+    }
+    current = p;
+    hint.style.display = 'none';
+    if (!STILL) stage.classList.add('hidden');
+    setTimeout(() => {
+      slideLook(sl?.style);
+      stage.classList.toggle('center', ['service', 'song', 'logo'].includes(p.type) || (sl && sl.style?.align !== 'left' && (sl.layout !== 'giving' || !(p.giving || []).some((x) => x.number || x.name))));
+      stage.classList.toggle('left', !!(sl && sl.style?.align === 'left'));
+      if (sl) {
+        const [html, fitSel, size, oneLine] = slideHTML(p);
+        stage.innerHTML = html;
+        if (fitSel) fit(stage.querySelector(fitSel), Math.round(frameW() * size), 16);
+        if (oneLine) stage.querySelectorAll('.momo-num').forEach((el) => fitLine(el, Math.round(frameW() * (stage.querySelectorAll('.momo').length > 1 ? 0.04 : 0.06))));
+      } else if (p.type === 'service' && !p.quote) {
+        // welcome-style slide: the logo carries the church's name, so a kicker that repeats it is left out
+        const kicker = p.kicker && p.kicker !== p.church ? `<div class="pill">${esc(p.kicker)}</div>` : '';
+        stage.innerHTML = `${LOGO ? `<img class="welcome-logo slogo" src="${esc(LOGO)}" alt="" onerror="this.remove()">` : ''}${kicker}
+          <div class="title">${esc(p.title)}</div>${p.sub ? `<div class="lead">${esc(p.sub)}</div>` : ''}`;
+        fit(stage.querySelector('.title'), Math.round(frameW() * 0.072), 20);
+      } else if (p.type === 'service') {
+        // a verse for this part of the service: label, the verse, where it's from
+        stage.innerHTML = `<div class="pill">${esc(p.kicker)}</div>
+          <div class="quote"><span class="qm">“</span>${esc(String(p.title).replace(/^[“"]|[”"]$/g, ''))}<span class="qm">”</span></div>
+          ${p.sub ? refHTML(p.sub, '', 'qref') : ''}`;
+        fit(stage.querySelector('.quote'), Math.round(frameW() * 0.052), 20);
+      } else if (p.type === 'offering') {
+        const m = p.momo || {};
+        const digits = String(m.number || '').trim().split(/\s+/).map((g) => `<span>${esc(g)}</span>`).join('');
+        stage.innerHTML = `<div class="offer">
+          <div class="offer-copy"><div class="pill">${esc(p.kicker || 'Offering')}</div>
+            ${p.title ? `<div class="quote"><span class="qm">“</span>${esc(p.title)}<span class="qm">”</span></div>` : ''}
+            ${p.sub ? refHTML(p.sub, '', 'qref') : ''}</div>
+          <div class="momo">
+            ${m.network ? `<div class="momo-net">${esc(m.network)}</div>` : ''}
+            <div class="momo-num">${digits}</div>
+            ${(m.names || []).length ? `<div class="momo-name">${esc(m.names[0])}</div>` : ''}
+            ${(m.names || []).slice(1).map((n) => `<div class="momo-alt">${esc(n)}</div>`).join('')}
+          </div></div>`;
+        // the number must stay on one line inside the card
+        fitLine(stage.querySelector('.momo-num'), Math.round(frameW() * 0.06));
+      } else if (p.type === 'song') {
+        stage.innerHTML = `${p.group ? `<div class="song-group">${esc(p.group)}</div>` : ''}
+          <div class="lyrics">${p.lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
+          <div class="song-title">${esc(p.title)}</div>`;
+        fit(stage.querySelector('.lyrics'), Math.round(frameW() * 0.058), 20);
+      } else if (p.type === 'logo') {
+        stage.innerHTML = `<div class="logo-screen">${LOGO ? `<img class="slogo" src="${esc(LOGO)}" alt="${esc(p.name)}">` : `<div class="title">${esc(p.name || '')}</div>`}</div>`;
+      } else if (p.type === 'verse') {
+        const body = p.verses.map((v) => (p.verses.length > 1 ? `<sup>${v.n}</sup>` : '') + esc(v.t)).join(' ');
+        stage.innerHTML = `${refHTML(p.label, p.translation)}<div class="text">${body}</div>`;
+        fit(stage.querySelector('.text'), Math.round(frameW() * 0.046), 16);
+      } else if (p.type === 'wordverse') {
+        stage.innerHTML = wordVerseHTML(p);
+        fit(stage.querySelector('.text'), Math.round(frameW() * 0.045), 16);
+      } else if (p.type === 'strongs') {
+        const gloss = String(p.g || p.k.split(/[,;]/)[0] || '').replace(/^to\s+(?=\w)/, 'to ').replace(/["“”]/g, '').trim();
+        const list = senses(p), kjv = p.m?.length || (Array.isArray(p.also) && p.also.length) ? [] : renderings(p.k, gloss); // Strong's KJV list only as a last resort
+        stage.innerHTML = `<div class="wcard">
+          <div class="wleft">
+            <div class="wtag"><b>${esc(p.lang)}</b>Strong's ${esc(p.id)}</div>
+            <div class="lemma ${langCls(p.lang)}" dir="${p.lang === 'Hebrew' ? 'rtl' : 'ltr'}">${esc(p.l)}</div>
+            <div class="xlit">${esc(p.x)}${p.p ? `<span>${esc(p.p)}</span>` : ''}</div>
+            ${Array.isArray(p.also) && p.also.length ? `<div class="alsos"><span class="alsos-label">Also translated</span>
+              <div class="alsos-list">${p.also.slice(0, 5).map((w) => `<span>${esc(w)}</span>`).join('')}</div></div>` : ''}
+          </div>
+          <div class="wright">
+            <div class="wgloss">${esc(gloss)}</div>
+            <ol class="senses ${list.length < 2 ? 'one' : ''}">${list.map((t) => `<li>${esc(t)}</li>`).join('')}</ol>
+            ${kjv.length ? `<div class="wkjv"><b>KJV</b>${kjv.map(esc).join(' · ')}</div>` : ''}
+          </div>
+        </div>${p.m?.length ? '<div class="credit">Meanings: STEPBible.org (CC BY)</div>' : ''}`;
+        fit(stage.querySelector('.senses'), Math.round(frameW() * 0.025), 14);
+      }
+      stage.classList.remove('hidden');
+    }, STILL ? 0 : 200);
+  }
+
+  // Slides arrive two ways: from a console in this browser (instant), and through the server (projector on another
+  // device). The same slide can come both ways, so repeats are ignored.
+  let lastJSON = '', lastP;
+  function receive(p) {
+    const j = JSON.stringify(p ?? null);
+    if (j === lastJSON) return;
+    lastJSON = j;
+    lastP = p;
+    render(p);
+  }
+  // text is fitted in pixels: when the window changes size (the small TV window going full screen), fit it again
+  let resizeT = 0, lastW = 0;
+  addEventListener('resize', () => {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => { if (frameW() !== lastW && lastP !== undefined) { lastW = frameW(); render(lastP); } }, 150);
+  });
+  ch.onmessage = (e) => { if (e.data?.kind === 'show') receive(e.data.payload); };
+  if (new URLSearchParams(location.search).has('still')) ch.onmessage = null; // font preview: show only what it's given
+  if (window === window.top && window.EventSource && !new URLSearchParams(location.search).has('still')) {
+    // with accounts: this church's channel, from the projector link (?ch=) or the console in this browser
+    let chKey = new URLSearchParams(location.search).get('ch') || '';
+    try { chKey ||= localStorage.getItem('pneuma-channel') || ''; } catch {}
+    const es = new EventSource(chKey ? `/api/display/stream?ch=${encodeURIComponent(chKey)}` : '/api/display/stream');
+    es.onmessage = (e) => { try { const p = JSON.parse(e.data); if (p !== null) receive(p); } catch {} };
+  }
+  ch.postMessage({ kind: 'hello' }); // ask console for what's live right now
+  document.addEventListener('dblclick', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+  // opened on a TV by "Show on TVs": fill that TV. Browsers only allow full screen after a click, so if it
+  // doesn't take straight away a "click to fill this TV" cover appears (one click, then it stays full screen).
+  const qs = new URLSearchParams(location.search);
+  if (qs.has('identify')) {
+    document.body.innerHTML = `<div style="position:fixed;inset:0;display:grid;place-items:center;background:#0d99ff;color:#fff;font:700 40vmin/1 Inter,system-ui,sans-serif">${qs.get('identify').replace(/\D/g, '')}</div>`;
+    setTimeout(() => window.close(), 2500);
+  } else if (qs.has('tv')) {
+    // tell the console this TV window is alive (so it can show "projecting" + Stop), and close when told to
+    const me = 'tv-' + Math.random().toString(36).slice(2);
+    const ping = () => ch.postMessage({ kind: 'alive', id: me });
+    ping(); setInterval(ping, 2000);
+    ch.addEventListener('message', (e) => { if (e.data?.kind === 'close') { document.exitFullscreen?.().catch(() => {}); window.close(); } });
+    hint.style.display = 'none';
+    if (qs.has('full')) {
+      const ask = document.createElement('div');
+      ask.style.cssText = 'position:fixed;inset:0;z-index:99;display:none;place-items:center;align-content:center;gap:10px;background:#0d0d0f;color:#fff;font:600 18px/1.3 Inter,system-ui,sans-serif;cursor:pointer;text-align:center;padding:16px';
+      const name = qs.get('name') || 'the TV';
+      ask.innerHTML = `<span style="padding:14px 22px;background:#0d99ff;border-radius:4px;box-shadow:2px 2px 0 #075a99">Show on ${esc(name)}</span>`
+        + '<span style="font-weight:500;font-size:13px;color:#a0a0a8">One click sends this window full screen to that screen</span>';
+      document.body.append(ask);
+      const goFull = async () => {
+        let opts;
+        try {
+          const d = await window.getScreenDetails?.();
+          const sc = d?.screens.find((x) => x.left === +qs.get('sx') && x.top === +qs.get('sy')) || d?.currentScreen;
+          if (sc) opts = { screen: sc };
+        } catch {}
+        try { await document.documentElement.requestFullscreen(opts); } catch { try { await document.documentElement.requestFullscreen(); } catch {} }
+      };
+      const sync = () => { ask.style.display = document.fullscreenElement ? 'none' : 'grid'; };
+      document.addEventListener('fullscreenchange', sync);
+      ask.onclick = goFull;
+      sync(); // show the button straight away: the screen lookup below can wait on a permission prompt
+      goFull().then(() => setTimeout(sync, 300));
+    }
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+# Copy to .dev.vars for local `wrangler dev`. Never commit real values.
+OPENROUTER_API_KEY=
+DEEPGRAM_API_KEY=
+ASSEMBLYAI_API_KEY=
+YOUVERSION_API_KEY=
+NLT_API_KEY=
+# Leave empty for local dev to skip the PIN gate.
+PNEUMA_PIN=
+
+ENVIRONMENT=development
+
+# Accounts (Supabase). Both are public values (they're sent to the browser), so they can also go in wrangler.toml [vars].
+# Leave them out to keep the shared PIN mode.
+# SUPABASE_URL=https://<project-ref>.supabase.co
+# SUPABASE_PUBLISHABLE_KEY=sb_publishable_...

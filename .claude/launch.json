@@ -1,0 +1,34 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "landing",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4173",
+        "--directory",
+        "site"
+      ],
+      "port": 4173
+    },
+    {
+      "name": "app",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "server.py"
+      ],
+      "port": 8765
+    },
+    {
+      "name": "accounts-sim",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "/private/tmp/claude-501/-Users-kkastudios-Pictures-github-work-pneuma-main/3b57d963-3c2f-42ad-8ed2-762d243cf213/scratchpad/fake_hosted.py",
+        "public"
+      ],
+      "port": 8798
+    }
+  ]
+}
