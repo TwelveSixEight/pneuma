@@ -1,11 +1,11 @@
-// Quick settings: the choices an operator changes during a service (listener, AI, audio input, accent, voice focus)
+// Quick settings: the choices an operator changes during a service (listener, AI, audio input, voice focus)
 // one click away in the top bar. They're copies of the controls on the Settings page: picking one here sets the real
 // control there, so both stay the same and everything that listens for changes keeps working.
 import { icon } from './icons.js';
 import { enhanceSelects } from './dropdown.js';
 
 const $ = (id) => document.getElementById(id);
-const SELECTS = [['listener', 'Listener', 'wave2'], ['engine', 'AI model', 'ai'], ['audioIn', 'Audio input', 'mic'], ['lang', 'Accent', 'mic']];
+const SELECTS = [['listener', 'Listener', 'wave2'], ['engine', 'AI model', 'ai'], ['audioIn', 'Audio input', 'mic']];
 
 export function initQuick({ go }) {
   const pop = $('quick'), btn = $('quickBtn');

@@ -9,7 +9,7 @@ import { acct, signOut, switchChurch, projectorLink, newProjectorLink } from './
 import { notify, dismiss, showProblem } from './notify.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
-import { ProListener, DeepgramListener, AssemblyAIListener, ElevenLabsListener, LISTENERS, safeCut, endsOpenNumber } from './listener.js';
+import { ProListener, DeepgramListener, AssemblyAIListener, LISTENERS, endsOpenNumber } from './listener.js';
 import { searchAll, searchSongs, warmUp } from './lookup.js';
 import { icon, paintIcons } from './icons.js';
 import { enhanceSelects } from './dropdown.js';
@@ -51,7 +51,7 @@ function saveSession() {                  // before loadSession() runs — never
     localStorage.setItem(SESSION_KEY, JSON.stringify({
       live: state.live, blank: state.blank, ctx: state.ctx, items: state.items, word: state.word || null,
       shown: [...state.shown], recentBooks: state.recentBooks, recent: [...state.recent],
-      finals: ai.finals, auto: $('auto').checked, lang: $('lang').value,
+      finals: ai.finals, auto: $('auto').checked,
       transcript: transcript.innerHTML,
     }));
   } catch {} // storage full or blocked: the sermon keeps going either way
@@ -68,8 +68,8 @@ function loadSession() {
   state.recent = new Map(saved.recent || []);
   ai.finals = saved.finals || [];
   if (typeof saved.auto === 'boolean') $('auto').checked = saved.auto;
-  if (saved.lang) $('lang').value = saved.lang;
   if (saved.transcript) transcript.innerHTML = saved.transcript;
+  transcript.querySelectorAll('.interim').forEach((el) => el.remove()); // grey is transient: never restore it stale
   if (saved.live) {
     if (saved.live.type === 'wordverse' && saved.word) state.word = saved.word; // show() leaves state.word alone for this type
     record.paused = true; // putting back what was already on screen isn't something new to record
@@ -111,6 +111,7 @@ $('clearLiveBtn').onclick = async () => {
 // trash icon in the "On screen now" header: projector back to empty, transcript untouched
 $('clearScreenBtn').onclick = () => {
   if (!state.live && !state.blank) return;
+  ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS;
   state.live = null; state.blank = false; state.word = null;
   showSeq++; shownPayload = null; lastWordBase = null;
   broadcast();
@@ -197,6 +198,7 @@ const liveName = () => (state.blank ? 'blank screen' : state.live?.label || stat
 
 function step(dir) {
   noteOperator(`pressed ${dir > 0 ? 'next' : 'previous'} (was ${liveName()})`);
+  ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS;
   if (state.live?.type === 'song' && !state.blank) return stepSong(dir);
   const r = isVerseLike(state.live) ? (state.word?.base || state.live.ref) : state.ctx;
   if (!r) return;
@@ -364,34 +366,6 @@ function queueInterim(text) {
     if (t) { handleInterim(t); onInterimForAI(t); }
   }, 0);
 }
-// Chrome only finishes a sentence when the speaker pauses; a pastor who never pauses stays grey for a minute, and
-// everything waiting on finished text waits with him. So once ~25 words are pending, all but the last few (which
-// Chrome may still correct) are taken as finished here; Chrome's own final then only adds the words after them.
-const SOFT_AT = 10, SOFT_KEEP = 4;
-let softDone = 0; // words of Chrome's current sentence already taken as finished
-function chromeInterim(full) {
-  const w = full.trim().split(/\s+/).filter(Boolean);
-  if (w.length - softDone >= SOFT_AT) {
-    const upto = softDone + safeCut(w.slice(softDone), w.length - SOFT_KEEP - softDone), piece = w.slice(softDone, upto).join(' ');
-    if (upto > softDone) { // 0: only a reference so far, it stays grey until it's whole
-      softDone = upto;
-      clearTimeout(interimTimer);
-      dropQueuedInterim();
-      onFinal(piece, { soft: true });
-    }
-  }
-  const rest = w.slice(softDone).join(' ');
-  setInterim(rest);
-  if (rest) queueInterim(rest);
-}
-function chromeFinal(full) {
-  const rest = full.trim().split(/\s+/).filter(Boolean).slice(softDone).join(' ');
-  softDone = 0;
-  clearTimeout(interimTimer);
-  dropQueuedInterim();
-  setInterim('');
-  if (rest) onFinal(rest);
-}
 // Live listeners that say themselves which words are finished (AssemblyAI): no guessing by word count
 function liveInterim(text) {
   setInterim(text);
@@ -434,6 +408,10 @@ function handleInterim(text) {
 const NEXT_WORD = /\b(?:next(?:\s+(?:verse|slide|one|please|quickly|again))*(?=\s*(?:[.,!?;:]|$|next\b|please\b|quickly\b|verse\b|slide\b|one\b))|following verse|verse after that|(?:turn|move|go|push) (?:the verse |it |the slide )?forward)/gi;
 const NEXT_REPEAT_MS = 2500;
 const SPOKEN_HOLD_MS = 6000;
+// after the operator picks/steps/blanks, the system may still list what it hears but must not change the screen
+const OPERATOR_HOLD_MS = 12000;
+// he is sending them somewhere ("turn to", "go to", "come with me to"): a chapter call in the same book may jump at once
+const MOVE_CUE = /\b(?:turn|go|come|look|open|flip|move|back|let'?s go|now to)\b/i;
 // after he names a verse he reads or retells it, often with another verse's words mixed in ("Acts 10:43… through
 // this man is preached unto you", which is Acts 13:38): for this many words a quote or meaning match only lists
 const NAMED_HOLD_WORDS = 35;
@@ -505,6 +483,7 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
   // a book cue ("come to Hebrews…") counts for what he says next, not for the verse calls earlier in this same piece
   const cue = bookCue(fresh);
   if (cue !== null && cue !== state.ctx?.book && cue !== activeCue()?.book && !found.some((r) => r.ref.book === cue)) state.cue = { book: cue, at: Date.now() };
+  const live = liveVerse();
   for (const r of found) {
     if (r.heard === 'next verse') continue; // stepping is handled by nextCommand(), once per spoken "next"
     // "teaching you from Leviticus 4, 5, 6 on to 21": a survey, nothing specific to show — not even in the list
@@ -518,6 +497,10 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
     }
     // said again just now ("let's go back to Hebrews 10:4"), not just re-read from the end of the last piece
     const again = !interim && r.confidence === 'high' && normalize(fresh).includes(r.heard);
+    // An interim is only a guess at the words. A chapter change in the book already being preached is almost
+    // always a misheard number ("Isaiah sixty-one" → "Isaiah fifty-one") unless he is sending them there: let the
+    // finished words decide, so one bad guess can't anchor every bare "verse 4" after it to the wrong chapter.
+    if (interim && live && r.ref.v1 && r.ref.book === live.book && r.ref.ch !== live.ch && !MOVE_CUE.test(fresh)) continue;
     items.push({ kind: 'verse', ...r, ref: fixJohn(r.ref, r.heard), again });
   }
   // several verses in one breath: the one said last is where he's going ("So 1 John 1:9 can't mean that… come to
@@ -530,7 +513,6 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
     // only a famous word said outright or an explicit Strong's number goes straight on screen; sound-alikes wait for the AI/operator
     items.push({ kind: 'strongs', id: s.id, why: s.why, score: s.score, confidence: s.score >= 9 ? 'high' : s.score >= 6 ? 'medium' : 'low' });
   }
-  const live = liveVerse();
   // a word he named that also stands in the verse on screen (Israel in Genesis 32:28): sure enough to show
   if (live) {
     const inVerse = new Set();
@@ -602,7 +584,7 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
     fresh.push(it);
     // Auto-project the first confident hit (verses win over word studies said in the same breath)
     const holding = ['song', 'offering', 'logo', 'slide'].includes(state.live?.type) && !state.blank; // operator's slide stays up
-    if ($('auto').checked && allowAuto && !autoDone && confident && !holding) {
+    if ($('auto').checked && allowAuto && !autoDone && confident && !holding && Date.now() >= ai.operatorHoldUntil) {
       // "42 to 45" is up and he says "42" again: keep the range. Verses come newest first (the last one he said),
       // so when that one is already up, nothing older from the same breath may replace it ("chapter 3… verse 9…
       // go to verse 5": with 3:5 up, the 3:9 he mentioned before it stays in the list).
@@ -626,9 +608,7 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
 }
 
 /* ---------------- AI step (quotes, paraphrases, word studies) ---------------- */
-const ai = { heardWords: 0, projWords: 0, inFlight: 0, queue: [], seq: 0, lastProjectedSeq: 0, finals: [], words: 0, checkedAt: 0, hasKey: false, alt: [] };
-const CHROME_FRESH_MS = 8000; // Chrome heard something this recently: it's the transcript, Whisper is the second opinion
-let chromeHeardAt = 0;
+const ai = { heardWords: 0, projWords: 0, inFlight: 0, queue: [], seq: 0, lastProjectedSeq: 0, finals: [], words: 0, checkedAt: 0, hasKey: false, operatorHoldUntil: 0 };
 const AI_MAX_PARALLEL = 3;
 const AUTO_AT = 0.6;  // AI at least this sure → straight on screen
 const LIST_AT = 0.4;
@@ -638,8 +618,8 @@ const JEV_CROSS_BOOK_AT = 0.7; // Jev naming a different book is only trusted st
 // latest = what was just said (search runs on this); context = the sentences before it
 // The listener sends short pieces (fast), but a quote is often split across two of them, so the AI always reads
 // the last two pieces together ("in Isaiah 61 it says the spirit of the Lord is upon" + "me… to preach the gospel").
-// A sliding window over the speech, not over the listener's pieces: Chrome hands over whole paragraphs, and a
-// paragraph can hold four quotes ("David will say… Job will say… Joshua… Jeremiah…"). Looking at only its end missed
+// A sliding window over the speech, not over the listener's pieces: a long paragraph can hold four quotes
+// ("David will say… Job will say… Joshua… Jeremiah…"). Looking at only its end missed
 // the rest, so every check reads just the last ~35 words, and checks run every ~10 words (see AI_STEP).
 const AI_WINDOW = 35, AI_CONTEXT = 40, AI_STEP = 10;
 function aiWindow(interimText = '') {
@@ -653,7 +633,6 @@ function aiWindow(interimText = '') {
       : state.ctx ? refLabel({ book: state.ctx.book, ch: state.ctx.ch, v1: state.ctx.v1 }) : '',
     next: nextVerses(),
     liveRef: liveVerse(),
-    alt: ai.alt.filter((x) => Date.now() - x.at < 20000).map((x) => x.t).join(' '),
     liveWords: liveWordList(),
     meaningHits: ahead.hits.map((h) => refLabel(h.ref)).join(', '),
     point: ahead.point,
@@ -944,6 +923,8 @@ function meaningCheck(text, { final = false } = {}) {
 }
 
 function project(it, { auto = false } = {}) {
+  // the operator chose something: give them the screen for a while, even if the system thinks it heard better
+  if (!auto) ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS;
   // whatever goes up (by him, the AI, or the operator's click) counts as shown: heard again later it never comes back
   // by itself (only a pick that was held back and never shown gets another chance, see ingest)
   { const k = itemKey(it), r = state.recent.get(k); if (r) r.shown = true; else state.recent.set(k, { at: Date.now(), confidence: 'high', shown: true }); }
@@ -1199,18 +1180,36 @@ function setInterim(text) {
   const prev = interimEl._words || [];
   let keep = 0;
   while (keep < prev.length && keep < words.length && prev[keep] === words[keep]) keep++;
+  if (keep < prev.length) { // front trimmed (those words just turned white): only truly new words animate
+    for (let d = 1; d < prev.length; d++) {
+      let i = 0;
+      while (d + i < prev.length && i < words.length && prev[d + i] === words[i]) i++;
+      if (d + i === prev.length && i > keep) { keep = i; break; }
+    }
+  }
   if (keep !== prev.length || keep !== words.length) {
     interimEl.innerHTML = '';
     words.forEach((w, i) => {
       if (i) interimEl.appendChild(document.createTextNode(' '));
       const s = document.createElement('span');
       s.textContent = w;
-      if (i >= keep) s.className = 'tw fast';
+      if (i >= keep) { s.className = 'tw fast'; s.style.setProperty('--i', Math.min(i - keep, 8)); }
       interimEl.appendChild(s);
     });
     interimEl._words = words;
   }
   scrollTranscript();
+}
+// Grey "transcribing" dots for listeners with no interim words (Whisper etc.): shown while a clip is being
+// transcribed, pure CSS animation so it needs no timers and can't get stuck on stop or refresh.
+function setTranscribing(on) {
+  if (on) {
+    if (!interimEl) { interimEl = document.createElement('p'); interimEl.className = 'interim'; transcript.appendChild(interimEl); }
+    interimEl.classList.add('transcribing');
+    scrollTranscript();
+  } else {
+    interimEl?.classList.remove('transcribing');
+  }
 }
 // Follow the newest words unless the operator scrolled up to read back. Whether they did is decided only by
 // their own wheel/touch/drag, never by the gap at the moment text lands: a big sentence (or a smooth scroll
@@ -1226,31 +1225,8 @@ function scrollTranscript() {
   requestAnimationFrame(() => { scrollQueued = false; transcript.scrollTop = transcript.scrollHeight; });
 }
 
-/* ---------------- speech recognition (free, built into Chrome/Edge) ---------------- */
-const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-// On iPad/iPhone the built-in recognizer and the listener can't share the mic, so it's only used in Chrome-only mode there
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, lane = null, listening = false, restarts = [], gotSpeech = false;
-
-// Chromium, Brave, Opera etc. expose the API but have no Google speech service behind it.
-async function browserProblem() {
-  if (IOS) return null; // iPad: the Whisper/Deepgram listener works in Safari
-  if (!SR) return 'This browser has no speech recognition. Open the app in Google Chrome or Microsoft Edge.';
-  if (navigator.brave && await navigator.brave.isBrave().catch(() => false)) return 'Brave can’t do speech recognition. Open the app in Google Chrome or Microsoft Edge.';
-  const brands = (navigator.userAgentData?.brands || []).map((b) => b.brand).join(' ');
-  if (navigator.userAgentData && !/Google Chrome|Microsoft Edge/.test(brands)) {
-    return `This browser (${brands.replace(/Not.?A.?Brand\S*|\s+/g, ' ').trim() || 'unknown'}) probably can’t do speech recognition. Open the app in Google Chrome or Microsoft Edge.`;
-  }
-  return null;
-}
-
-const SR_ERRORS = {
-  'network': 'Speech service unreachable. Either there’s no internet, or this browser isn’t Google Chrome/Edge (Chromium and Brave don’t include it).',
-  'not-allowed': 'Microphone permission denied. Click the mic/lock icon in the address bar and allow the microphone.',
-  'service-not-allowed': 'This browser won’t allow speech recognition. Use Google Chrome or Microsoft Edge.',
-  'audio-capture': 'No microphone found. Check it’s plugged in and selected in your system sound settings.',
-  'language-not-supported': 'That accent/language isn’t supported. Pick English (US) or English (UK).',
-};
+/* ---------------- speech input (mic) ---------------- */
+let listening = false;
 
 // "give it to me in NLT": switch the projector's version for that moment, then go back to KJV for the next verse.
 let lastAsk = { abbr: '', at: 0 };
@@ -1338,20 +1314,16 @@ function showError(msg, opts = {}) {
   notify(opts.kind || 'error', title, text, { key: 'main', ...opts });
 }
 
-// Two ears: the pro listener (Whisper via OpenRouter, or a live listener) writes the transcript and feeds the AI;
-// Chrome's free recognizer runs alongside only to catch spoken references ("John 3:16") instantly.
+// The listener writes the transcript and feeds the AI.
 let pro = null, voice = null;
 const liveKind = () => LISTENERS[$('listener').value]?.kind;
 const dgMode = () => liveKind() === 'deepgram' && ai.hasDeepgram;
 const asMode = () => liveKind() === 'assemblyai' && ai.hasAssembly;
-const elMode = () => liveKind() === 'elevenlabs' && ai.hasElevenLabs;
-const liveMode = () => dgMode() || asMode() || elMode();
-const proMode = () => liveMode() || ($('listener').value !== 'chrome' && !liveKind() && ai.hasKey);
+const liveMode = () => dgMode() || asMode();
+const proMode = () => liveMode() || (!liveKind() && ai.hasKey);
 
 async function startListening() {
   showError('');
-  gotSpeech = false;
-  restarts = [];
   let stream;
   try {
     // no echo cancellation / noise suppression: they mangle a voice over music; the speech model copes better
@@ -1374,23 +1346,26 @@ async function startListening() {
   startMeter(stream); // the meter watches the raw feed, so clipping is still caught
   // the listener hears a cleaned copy (keyboard filtered out); the raw input itself is left alone for Audacity
   let heard = stream;
-  if ((liveMode() || proMode()) && $('voiceFocus').checked) {
+  if ($('voiceFocus').checked) {
     try { voice = await focusVoice(stream); heard = voice.stream; } catch (err) {
       voice = null;
       notice(`Voice focus couldn’t start (${String(err.message).slice(0, 80)}), listening to the plain feed.`);
     }
   }
   if ($('listener').value === 'deepgram' && !ai.hasDeepgram) {
-    showError('Deepgram isn’t set up yet: add DEEPGRAM_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.', { kind: 'warn' });
+    showError('Deepgram isn’t set up yet: add DEEPGRAM_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R).');
+    stopListening(); return;
   }
   if (liveKind() === 'assemblyai' && !ai.hasAssembly) {
-    showError('AssemblyAI isn’t set up yet: add ASSEMBLYAI_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.', { kind: 'warn' });
+    showError('AssemblyAI isn’t set up yet: add ASSEMBLYAI_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R).');
+    stopListening(); return;
   }
-  if (liveKind() === 'elevenlabs' && !ai.hasElevenLabs) {
-    showError('ElevenLabs isn’t set up yet: add ELEVENLABS_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R). Using Chrome for now.', { kind: 'warn' });
+  if (!liveMode() && !proMode()) {
+    showError('No speech key found: add OPENROUTER_API_KEY=... to the .env file for Whisper, then reload this page (Ctrl+Shift+R).');
+    stopListening(); return;
   }
   if (dgMode()) {
-    // Deepgram live: stable words stream in as they settle (like AssemblyAI), so no Chrome helper is needed
+    // Deepgram live: stable words stream in as they settle (like AssemblyAI)
     pro = new DeepgramListener({
       onInterim: (t) => liveInterim(t),
       onFinal: (t, o) => liveFinal(t, o),
@@ -1399,7 +1374,7 @@ async function startListening() {
     });
     try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start Deepgram', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
   } else if (asMode()) {
-    // AssemblyAI live: words arrive as they're spoken, so no Chrome helper is needed
+    // AssemblyAI live: words arrive as they're spoken
     const L = LISTENERS[$('listener').value];
     const name = L.label.replace('Listener: ', '').replace(/ \(.*/, '');
     pro = new AssemblyAIListener({
@@ -1411,46 +1386,22 @@ async function startListening() {
       onError: (msg) => setStatus(`Listening · AssemblyAI: ${msg.slice(0, 80)}`, true),
     });
     try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start AssemblyAI', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
-  } else if (elMode()) {
-    // ElevenLabs live: words arrive as they're spoken, so no Chrome helper is needed
-    const L = LISTENERS[$('listener').value];
-    const name = L.label.replace('Listener: ', '').replace(/ \(.*/, '');
-    pro = new ElevenLabsListener({
-      model: L.model,
-      onInterim: (t) => liveInterim(t),
-      onFinal: (t, o) => liveFinal(t, o),
-      onStatus: (s) => setStatus(`Listening · ${name}${s === 'connected' ? '' : ` · ${s}`}`, true),
-      onError: (msg) => setStatus(`Listening · ElevenLabs: ${msg.slice(0, 80)}`, true),
-    });
-    try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start ElevenLabs', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
   } else if (proMode()) {
     const L = LISTENERS[$('listener').value];
     pro = new ProListener({
       model: L.model,
       provider: L.provider,
       onText: (t) => {
-        if (!gotSpeech) { gotSpeech = true; }
-        // Chrome is hearing the speech: it writes the transcript, and Whisper's version of the same words goes to the AI
-        // as a second opinion (and still catches a reference Chrome missed). Chrome gone quiet (loud music): Whisper takes over.
-        if (rec && Date.now() - chromeHeardAt < CHROME_FRESH_MS) {
-          ai.alt.push({ t, at: Date.now() });
-          ai.alt = ai.alt.slice(-4);
-          handleText(t);
-        } else onFinal(t);
+        onFinal(t);
       },
+      onTranscribing: (on) => setTranscribing(on),
       onStatus: (lat) => setStatus(`Listening · ${L.label.replace('Listener: ', '').replace(/ \(.*/, '')} · ${lat}`, true),
       onError: (msg) => setStatus(`Listening · speech service hiccup: ${msg.slice(0, 80)}`, true),
     });
     try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start listening', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
   }
-  if (liveMode() && SR && !IOS && $('fastRefs').checked) startFastLane(); // Chrome only listens for references here
-  if (liveMode() || (IOS && proMode())) { /* Deepgram/AssemblyAI live, or iPad: the listener alone */ } else if (SR) startChrome(); else if (!proMode()) { showError(SR_ERRORS['service-not-allowed']); stopListening(); return; }
   setMic(true);
   setStatus('Listening', true);
-  // Chrome's own recognizer can't be pointed at a device: it always hears the system default input
-  if ((rec || lane) && $('audioIn').value && $('audioIn').value !== defaultInputId) {
-    notice('Chrome’s instant reference catching still uses the system default input. Set the mixer as the default input in Sound settings too.');
-  }
 }
 
 /* ---------------- audio input picker (mixer feed vs laptop mic) ---------------- */
@@ -1475,11 +1426,6 @@ async function fillInputs() {
   sel.value = opts.some(([v]) => v === saved) ? saved : '';
 }
 try { $('voiceFocus').checked = localStorage.getItem('pneuma-voice-focus') !== 'off'; } catch {}
-try { $('fastRefs').checked = localStorage.getItem('pneuma-fast-refs') !== 'off'; } catch {}
-$('fastRefs').onchange = () => {
-  try { localStorage.setItem('pneuma-fast-refs', $('fastRefs').checked ? 'on' : 'off'); } catch {}
-  if (listening) { stopListening(); startListening(); }
-};
 $('voiceFocus').onchange = () => {
   try { localStorage.setItem('pneuma-voice-focus', $('voiceFocus').checked ? 'on' : 'off'); } catch {}
   if (listening) { stopListening(); startListening(); }
@@ -1491,88 +1437,11 @@ $('audioIn').onchange = () => {
 navigator.mediaDevices?.addEventListener?.('devicechange', fillInputs);
 fillInputs();
 
-function startChrome() {
-  // With Whisper on, Chrome is the main ear (its text is usually closer to what was said) but never stops the listening:
-  // Whisper keeps running underneath and fills in whenever Chrome goes quiet.
-  const assist = proMode();
-  rec = new SR();
-  rec.lang = $('lang').value;
-  rec.continuous = true;
-  rec.interimResults = true;
-  rec.onresult = (e) => {
-    if (!gotSpeech && !assist) { gotSpeech = true; setStatus('Listening — hearing you', true); }
-    let interim = '';
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const r = e.results[i];
-      if (r.isFinal) {
-        const t = r[0].transcript.trim();
-        if (t) { chromeHeardAt = Date.now(); chromeFinal(t); }
-      } else interim += r[0].transcript;
-    }
-    if (interim.trim()) chromeHeardAt = Date.now();
-    chromeInterim(interim);
-  };
-  rec.onerror = (e) => {
-    if (e.error === 'no-speech' || e.error === 'aborted') return; // harmless; onend restarts
-    if (assist || (e.error === 'network' && gotSpeech)) return; // helper problems never stop the pro listener
-    stopListening();
-    showError(SR_ERRORS[e.error] ? `Listening stopped: ${SR_ERRORS[e.error]}` : `Listening stopped: Chrome’s speech recognition reported “${e.error}”.`);
-    setStatus('Stopped — see the message above');
-  };
-  rec.onend = () => {
-    if (!listening) return;
-    // Chrome ends its session after silence and constantly with music: restart, slowing down if it keeps happening
-    const now = Date.now();
-    restarts = restarts.filter((t) => now - t < 10000);
-    restarts.push(now);
-    const delay = restarts.length > 5 ? 1500 : 250;
-    if (restarts.length > 5 && !assist) setStatus('Listening — Chrome is struggling with the audio, retrying', true);
-    setTimeout(() => { if (listening) { try { rec.start(); } catch {} } }, delay);
-  };
-  try { rec.start(); } catch {}
-}
-
-// Instant references: the live listeners send their words about once a second, Chrome's recognizer many times a
-// second. Alongside a live listener, a second Chrome recognizer listens only for references: a full one it hears
-// ("John three sixteen") goes up at once. Its text never enters the transcript, and the main listener's own
-// detection still follows (and corrects it if Chrome misheard). A reference ending on "thirty"/"forty" waits for
-// the next word, so "Ephesians four thirty… two" never shows 4:30 first.
-function startFastLane() {
-  lane = new SR();
-  lane.lang = $('lang').value;
-  lane.continuous = true;
-  lane.interimResults = true;
-  lane.onresult = (e) => {
-    for (let i = e.resultIndex; i < e.results.length; i++) laneCheck(e.results[i][0].transcript, e.results[i].isFinal);
-  };
-  lane.onerror = () => {}; // a helper: its problems never stop the listening
-  lane.onend = () => { if (listening && lane) setTimeout(() => { try { lane?.start(); } catch {} }, 250); };
-  try { lane.start(); } catch {}
-}
-function laneCheck(text, final) {
-  if (!text?.trim()) return;
-  const said = normalize(text);
-  const items = [];
-  for (const r of detectReferences(text, callCtx())) {
-    if (!r.ref?.v1 || r.confidence !== 'high' || r.passing || r.heard === 'next verse') continue;
-    const after = said.lastIndexOf(r.heard) >= 0 ? countWords(said.slice(said.lastIndexOf(r.heard) + r.heard.length)) : 1;
-    if (!final && after < 1 && endsOpenNumber(text)) continue; // "…four thirty": the "two" may still be coming
-    items.push({ kind: 'verse', ...r, ref: fixJohn(r.ref, r.heard), again: true, fast: true }); // he just said it
-  }
-  if (!items.length) return;
-  items.sort((x, y) => (y.at ?? -1) - (x.at ?? -1)); // the one said last is where he's going
-  ingest(items.slice(0, 1));
-}
-
 function stopListening() {
   listening = false;
   clearTimeout(interimTimer); // a held reference must not fire (and project) after stop
   dropQueuedInterim();
-  softDone = 0;
-  const l = lane; lane = null;
-  try { l?.abort(); } catch {}
-  try { rec?.abort(); } catch {}
-  rec = null;
+  setTranscribing(false);
   pro?.stop();
   pro = null;
   voice?.stop();
@@ -1629,7 +1498,6 @@ function setStatus(t, live = false) { if (live && !listening) return; // late ca
   $('status').textContent = t; $('status').classList.toggle('listening', live); }
 
 $('micBtn').onclick = () => (listening ? stopListening() : startListening());
-$('lang').onchange = () => { if (listening) { stopListening(); startListening(); } };
 for (const [k, l] of Object.entries(LISTENERS)) $('listener').add(new Option(l.label, k));
 $('listener').onchange = () => {
   try { localStorage.setItem('pneuma-listener4', $('listener').value); } catch {}
@@ -1818,15 +1686,15 @@ $('simForm').addEventListener('submit', (e) => {
   $('simInput').value = '';
   if (!t) return;
   if (!t.startsWith('~')) { onFinal(t); return; }
-  // "~ a long paragraph": replay it the way Chrome hears live speech, word by word (~3 words a second), then final
+  // "~ a long paragraph": replay it the way live speech streams in, word by word (~3 words a second), then final
   const w = t.slice(1).trim().split(/\s+/);
   let i = 0;
   const tick = setInterval(() => {
     i++;
     const text = w.slice(0, i).join(' ');
-    if (i < w.length) { chromeInterim(text); return; }
+    if (i < w.length) { liveInterim(text); return; }
     clearInterval(tick);
-    chromeFinal(text);
+    liveFinal(text);
   }, 330);
 });
 
@@ -2136,7 +2004,7 @@ $('addSongBtn').onclick = (e) => { e.stopPropagation(); studio.openSong(); };
 /* ---------------- buttons & keys ---------------- */
 // "Show on TVs": screen picker (js/screens.js)
 initScreens({ button: $('openDisplay'), pop: $('screensPop'), notice });
-$('blankBtn').onclick = () => { state.blank = !state.blank; noteOperator(state.blank ? 'blanked the screen' : `unblanked (${liveName()})`); broadcast(); renderQueue(); };
+$('blankBtn').onclick = () => { ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS; state.blank = !state.blank; noteOperator(state.blank ? 'blanked the screen' : `unblanked (${liveName()})`); broadcast(); renderQueue(); };
 $('prevBtn').onclick = () => step(-1);
 $('wordViewBtn').onclick = toggleWordView;
 $('nextBtn').onclick = () => step(1);
@@ -2202,7 +2070,6 @@ try {
   ai.hasKey = st.hasKey;
   ai.hasDeepgram = st.hasDeepgram;
   ai.hasAssembly = st.hasAssembly;
-  ai.hasElevenLabs = st.hasElevenLabs;
   if (st.projectorUrl) $('openDisplay').title = `Projector on another screen: open ${globalThis.PNEUMA_CHANNEL ? projectorLink() : st.projectorUrl} there`;
   if (st.hasYouVersion) loadYouVersion().then((added) => { if (added.length) fillVersions(); });
 } catch { ai.hasKey = false; }
@@ -2213,9 +2080,5 @@ try { savedListener = localStorage.getItem('pneuma-listener4'); } catch {}
 $('listener').value = LISTENERS[savedListener] ? savedListener : 'whisper';
 if ($('listener').value === 'deepgram' && !ai.hasDeepgram) $('listener').value = 'whisper';
 if (LISTENERS[$('listener').value]?.kind === 'assemblyai' && !ai.hasAssembly) $('listener').value = 'whisper';
-if (LISTENERS[$('listener').value]?.kind === 'elevenlabs' && !ai.hasElevenLabs) $('listener').value = 'whisper';
-// The pro listener works in any modern browser; only Chrome-only mode needs Google Chrome/Edge
-const problem = await browserProblem();
-if (problem && !proMode()) showError(problem, { kind: 'warn', sticky: true });
-
+// The listener works in any modern browser.
 loadSession(); // picks up the slide, transcript, Detected queue and passage context from before an accidental refresh

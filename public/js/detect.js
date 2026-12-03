@@ -61,7 +61,8 @@ const RANGE = String.raw`(?:(?:\s*,?\s*\d+)*\s*,?\s*(?:-|through to|thru to|down
 const REF_RE = new RegExp(
   String.raw`\b(${BOOK_RE})\s+(?:chapter\s+)?(\d+)(?:(?::|\s+verse\s+|\s+and\s+verse\s+|\s+)(\d+)(?!\s+(?:${NUMBERED})\b)${RANGE})?\b`, 'g');
 const CH_RE = new RegExp(String.raw`\bchapter\s+(\d+)(?:(?:\s+(?:and\s+)?(?:verse|is)\s+|\s+)(\d+)${RANGE})?\b`, 'g'); // "chapter 5 is 13" = 5:13
-const CHV_RE = new RegExp(String.raw`(?<!verse\s)\b(\d{1,3})\s+verse\s+(\d{1,3})${RANGE}\b`, 'g'); // not "verse 4 verse 4" // spoken form only: "6:30" could be a time
+// spoken form only ("61 verse 5" = 61:5); never 1, because "one verse 5" is ordinary speech ("that's the one, verse 5")
+const CHV_RE = new RegExp(String.raw`(?<!verse\s)\b([2-9]|\d{2,3})\s+verse\s+(\d{1,3})${RANGE}\b`, 'g'); // not "verse 4 verse 4"
 // "we'll come back to the verse 1", "so that we come back to the verse 9": a verse for later, not now
 const LATER_RE = /\b(?:(?:will|ll|shall|going to|gonna)\s+(?:come|go|get|return)\s+(?:back\s+)?to|(?:so that|so|then|before|until|when)\s+we\s+(?:can\s+)?(?:come|go)\s+back\s+to)\s+(?:the\s+)?$/;
 const VERSE_RE = new RegExp(String.raw`\b(?:verse|v)\s+(\d+)${RANGE}\b`, 'g');

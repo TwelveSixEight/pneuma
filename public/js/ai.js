@@ -232,8 +232,7 @@ system's pick, that pick was wrong; don't send the screen back to it.`;
 Currently on screen: ${onScreen || 'nothing'}
 Next verses: ${win.next || '(none)'}
 Earlier: "${win.context}"
-Just said: "${win.latest}"${win.alt ? `
-Second recognizer (Whisper) heard around the same time: "${win.alt}"` : ''}
+Just said: "${win.latest}"
 KJV search hints: ${cands.verses.map((v) => v.key).join(', ') || '(none)'}${win.meaningHits ? `
 Verses close in meaning to "Just said": ${win.meaningHits}` : ''}${win.point ? `
 His point right now (from following the whole sermon): ${win.point}` : ''}${win.ready ? `

@@ -10,11 +10,6 @@ export const LISTENERS = {
   assembly37: { label: 'Listener: AssemblyAI 3.7 Realtime (~30¢/hr)', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime' },
   // Backup. Tried on the same sermon (Dec 2026) in 3 s pieces: ~22% of words differ from 3.7 Agent ("forgiving" for
   // "forgiven"), drops ~11% of words, text 2.7–5.7 s late.
-  // ElevenLabs, same sermon streamed live (Dec 2026): v3 Live differs from 3.7 Agent on ~9% of words (v2: ~14%),
-  // finished text 0.3–1.1 s after the words. Both still write "forgiving" for "forgiven" in places.
-  elevenlabs: { label: 'Listener: ElevenLabs Scribe v3 Live', kind: 'elevenlabs', model: 'scribe_v3_live' },
-  elevenlabs2: { label: 'Listener: ElevenLabs Scribe v2 Realtime', kind: 'elevenlabs', model: 'scribe_v2_realtime' },
-  inworld: { label: 'Listener: Inworld STT-1 live', kind: 'inworld', model: 'inworld/inworld-stt-1' },
   whisper: { label: 'Listener: Whisper turbo on Groq (~4¢/hr)', model: 'openai/whisper-large-v3-turbo', provider: { order: ['groq'], allow_fallbacks: true } },
 };
 
@@ -76,14 +71,13 @@ registerProcessor('pneuma-tap', Tap);`;
 const SOCKET_WORKER = `
 const now = () => performance.timeOrigin + performance.now();
 const socks = new Map();
-let cur = null, ring = [], ringSec = 12, format = 'binary', toMain = false, commitNext = false, lastAt = 0, stopped = false;
+let cur = null, ring = [], ringSec = 12, toMain = false, lastAt = 0, stopped = false;
 onmessage = (e) => {
   const m = e.data;
-  if (m.type === 'init') { ringSec = m.ringSec; format = m.format; toMain = m.toMain; m.port.onmessage = (ev) => chunk(ev.data); }
+  if (m.type === 'init') { ringSec = m.ringSec; toMain = m.toMain; m.port.onmessage = (ev) => chunk(ev.data); }
   else if (m.type === 'open') open(m);
   else if (m.type === 'use') use(m);
   else if (m.type === 'text') { const s = socks.get(m.id); if (s && s.ws.readyState === 1) s.ws.send(m.data); }
-  else if (m.type === 'commit') commitNext = true;
   else if (m.type === 'close') closeSock(m);
   else if (m.type === 'stop') { stopped = true; ring = []; for (const id of [...socks.keys()]) closeSock({ id, delayMs: m.delayMs }); }
 };
@@ -112,19 +106,14 @@ function closeSock({ id, text, code, reason, delayMs }) {
 function use({ id, unsent, since, maxSec }) {
   const s = socks.get(id);
   if (!s || s.ws.readyState !== 1) return;
-  cur = id; commitNext = false;
+  cur = id;
   const floor = now() - maxSec * 1000;
   const list = ring.filter((c) => c.t >= floor && ((unsent && !c.sent) || (since != null && c.t >= since)));
-  for (const c of list) send(s, c, false);
+  for (const c of list) send(s, c);
   if (list.length) postMessage({ type: 'replayed', id, sec: +(list.reduce((a, c) => a + c.ms, 0) / 1000).toFixed(1) });
 }
-function send(s, c, commit) {
-  if (format === 'el') {
-    const bytes = new Uint8Array(c.pcm.buffer);
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    s.ws.send(JSON.stringify({ message_type: 'input_audio_chunk', audio_base_64: btoa(bin), commit, sample_rate: 16000 }));
-  } else s.ws.send(c.pcm);
+function send(s, c) {
+  s.ws.send(c.pcm);
   s.sentMs += c.ms; c.sent = true;
 }
 function chunk(pcm) {
@@ -136,9 +125,8 @@ function chunk(pcm) {
   const c = { t, pcm, ms: pcm.length / 16, sent: false };
   if (ringSec) { ring.push(c); while (ring[0].t < t - ringSec * 1000) ring.shift(); }
   const s = cur != null ? socks.get(cur) : null;
-  let commit = false;
-  if (s && s.ws.readyState === 1) { commit = format === 'el' && commitNext; commitNext = false; send(s, c, commit); }
-  postMessage({ type: 'chunk', ms: c.ms, rms: Math.sqrt(e / pcm.length), gap, sent: c.sent, commit,
+  if (s && s.ws.readyState === 1) send(s, c);
+  postMessage({ type: 'chunk', ms: c.ms, rms: Math.sqrt(e / pcm.length), gap, sent: c.sent,
     buffered: s ? s.ws.bufferedAmount : 0, sentMs: s ? s.sentMs : 0, pcm: toMain ? pcm : undefined });
 }`;
 
@@ -147,8 +135,8 @@ const blobURL = (code) => URL.createObjectURL(new Blob([code], { type: 'applicat
 const clock = () => performance.timeOrigin + performance.now();
 
 class AudioPipe {
-  constructor({ chunkMs = 100, format = 'binary', ringSec = 12, toMain = false, onChunk, onMessage, onClose, onReplayed }) {
-    Object.assign(this, { chunkMs, format, ringSec, toMain, onChunk, onMessage, onClose, onReplayed });
+  constructor({ chunkMs = 100, ringSec = 12, toMain = false, onChunk, onMessage, onClose, onReplayed }) {
+    Object.assign(this, { chunkMs, ringSec, toMain, onChunk, onMessage, onClose, onReplayed });
     this.ids = 0; this.waiting = new Map();
   }
 
@@ -186,7 +174,7 @@ class AudioPipe {
     this.worker.onmessage = (e) => this.handle(e.data);
     const ch = new MessageChannel();
     this.node.port.postMessage({ port: ch.port1 }, [ch.port1]);
-    this.worker.postMessage({ type: 'init', port: ch.port2, format: this.format, ringSec: this.ringSec, toMain: this.toMain }, [ch.port2]);
+    this.worker.postMessage({ type: 'init', port: ch.port2, ringSec: this.ringSec, toMain: this.toMain }, [ch.port2]);
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 
@@ -212,7 +200,6 @@ class AudioPipe {
   }
   use(id, { unsent = true, since = null, maxSec = 5 } = {}) { this.worker?.postMessage({ type: 'use', id, unsent, since, maxSec }); }
   text(id, data) { this.worker?.postMessage({ type: 'text', id, data }); }
-  commit() { this.worker?.postMessage({ type: 'commit' }); }
   close(id, opts = {}) { if (id != null) this.worker?.postMessage({ type: 'close', id, ...opts }); }
 
   stop({ delayMs = 0 } = {}) {
@@ -849,202 +836,6 @@ export class AssemblyAIListener {
     this.pipe?.close(this.sock, { text: JSON.stringify({ type: 'Terminate' }) });
     this.sock = null;
     this.pipe?.stop();
-    this.tokens?.stop();
-  }
-}
-
-/* ---------------- ElevenLabs Scribe live streaming ---------------- */
-// Audio goes up as base64 JSON every ~100 ms. ElevenLabs sends the words of the open segment as partial_transcript
-// (the whole segment each time) and a committed_transcript once the segment is closed. It closes a segment when he
-// pauses (VAD); a pastor hardly pauses, so after COMMIT_TRY_S we close it ourselves at the next quiet moment, and
-// always by COMMIT_MAX_S, so finished text never waits long.
-const COMMIT_TRY_S = 4, COMMIT_MAX_S = 7;
-export class ElevenLabsListener {
-  constructor({ model, onInterim, onFinal, onStatus, onError }) {
-    Object.assign(this, { model, onInterim, onFinal, onStatus, onError });
-    this.running = false;
-  }
-
-  async start(stream) {
-    this.running = true;
-    this.sock = null; this.openSec = 0; this.partial = '';
-    this.tokens = new TokenCache('/api/elevenlabs-token', 5 * 60000, 'ElevenLabs'); // single-use tokens
-    this.pipe = new AudioPipe({
-      chunkMs: 100, ringSec: 5, format: 'el', // ~100 ms per message, as base64 JSON (built in the Worker)
-      onChunk: (c) => this.chunk(c),
-      onMessage: (id, data) => { if (id === this.sock) this.message(JSON.parse(data)); },
-      onClose: (id, code, reason) => {
-        if (id !== this.sock) return;
-        this.sock = null;
-        if (!this.running) return;
-        if (this.partial) this.onFinal?.(this.partial, { soft: false }); // what was heard so far still counts
-        this.partial = '';
-        this.onError?.(`connection closed (${code}${reason ? ' ' + reason : ''}), reconnecting`);
-        reconnect(this);
-      },
-    });
-    await this.pipe.start(stream);
-    await this.connect();
-    this.tokenTimer = setInterval(() => this.tokens.warm(), 5000);
-  }
-
-  async connect() {
-    this.connecting = true;
-    try {
-      const token = await this.tokens.get();
-      const params = new URLSearchParams({
-        model_id: this.model, token, audio_format: 'pcm_16000', language_code: 'en',
-        commit_strategy: 'vad', vad_silence_threshold_secs: '0.5',
-      });
-      for (const t of this.keyterms || KEYTERMS) params.append('keyterms', t);
-      const id = await this.pipe.open(`wss://api.elevenlabs.io/v1/speech-to-text/realtime?${params}`)
-        .catch(() => { throw new Error('could not connect to ElevenLabs'); });
-      if (!this.running) { this.pipe.close(id); return; }
-      this.openSec = 0; this.partial = ''; this.commitAsked = false;
-      this.sock = id;
-      this.pipe.use(id, { unsent: true, maxSec: 5 });
-      this.onStatus?.('connected');
-    } finally {
-      this.connecting = false;
-    }
-  }
-
-  /** words to expect (the verse on screen); ElevenLabs takes them when connecting, so they apply from the next connection */
-  setKeyterms(list) {
-    this.keyterms = [...new Set([...KEYTERMS, ...list])].slice(0, 100);
-  }
-
-  message(m) {
-    const t = m.message_type;
-    if (t === 'partial_transcript') { this.partial = (m.text || '').trim(); this.onInterim?.(this.partial); return; }
-    if (t === 'committed_transcript') {
-      const text = (m.text || '').trim();
-      this.partial = ''; this.openSec = 0;
-      this.onInterim?.('');
-      if (text) this.onFinal?.(text, { soft: false });
-      return;
-    }
-    if (t === 'session_started' || t === 'committed_transcript_with_timestamps') return;
-    if (t && /error|exceeded|limited|throttled|overflow|exhausted|unaccepted/.test(t)) this.onError?.(`${t}: ${m.error || m.message || ''}`.trim());
-  }
-
-  // a note from the audio Worker per chunk: count how long the segment has been open, and close it at a quiet
-  // moment (the Worker marks the next chunk as the commit)
-  chunk(c) {
-    if (!c.sent) return;
-    this.openSec += c.ms / 1000;
-    if (c.commit) { this.openSec = 0; this.commitAsked = false; return; }
-    if (!this.commitAsked && this.partial && (this.openSec >= COMMIT_MAX_S || (this.openSec >= COMMIT_TRY_S && c.rms < 0.01))) {
-      this.commitAsked = true;
-      this.pipe.commit();
-    }
-  }
-
-  stop() {
-    if (!this.running) return;
-    this.running = false;
-    clearInterval(this.tokenTimer);
-    if (this.partial) this.onFinal?.(this.partial, { soft: false });
-    this.pipe?.close(this.sock);
-    this.sock = null;
-    this.pipe?.stop();
-    this.tokens?.stop();
-  }
-}
-
-/* ---------------- Inworld STT live streaming ---------------- */
-// Raw 16 kHz PCM goes up as binary frames every ~100 ms. Inworld sends the open turn as interims (the whole turn each
-// time, isFinal false) and one isFinal result when the turn ends. It ends a turn on a pause; a pastor hardly pauses,
-// so after COMMIT_TRY_S we end it ourselves (endTurn) at the next quiet moment, and always by COMMIT_MAX_S.
-export class InworldListener {
-  constructor({ model, onInterim, onFinal, onStatus, onError }) {
-    Object.assign(this, { model, onInterim, onFinal, onStatus, onError });
-    this.running = false;
-  }
-
-  async start(stream) {
-    this.running = true;
-    this.sock = null; this.openSec = 0; this.partial = ''; this.ending = false;
-    this.tokens = new TokenCache('/api/inworld-token', 4 * 60000, 'Inworld'); // a single-use token per connection
-    this.pipe = new AudioPipe({
-      chunkMs: 100, ringSec: 5, // raw 16 kHz PCM as binary frames, ~100 ms each
-      onChunk: (c) => this.chunk(c),
-      onMessage: (id, data) => { if (id === this.sock) this.message(JSON.parse(data)); },
-      onClose: (id, code, reason) => {
-        if (id !== this.sock) return;
-        this.sock = null;
-        if (!this.running) return;
-        if (this.partial) this.onFinal?.(this.partial, { soft: false }); // what was heard so far still counts
-        this.partial = '';
-        this.onError?.(`connection closed (${code}${reason ? ' ' + reason : ''}), reconnecting`);
-        reconnect(this);
-      },
-    });
-    await this.pipe.start(stream);
-    await this.connect();
-    this.tokenTimer = setInterval(() => this.tokens.warm(), 5000);
-  }
-
-  async connect() {
-    this.connecting = true;
-    try {
-      const token = await this.tokens.get();
-      // Inworld only allows letters, digits, spaces and . , ' ( ) : ! ? ; - in the word hints
-      const prompts = (this.keyterms || KEYTERMS).map((t) => t.replace(/[^\p{L}\p{N} .,'():!?;-]/gu, '').trim()).filter(Boolean).slice(0, 100);
-      const initText = JSON.stringify({
-        transcribeConfig: {
-          modelId: this.model, audioEncoding: 'LINEAR16', sampleRateHertz: RATE, numberOfChannels: 1, language: 'en', prompts,
-          inworldSttV1Config: { maxTurnSilence: 500 },
-        },
-        audioProtocol: 'BINARY',
-      });
-      // the config goes first, the moment it opens, before any audio
-      const id = await this.pipe.open('wss://api.inworld.ai/stt/v1/transcribe:streamBidirectional', { protocols: [`bearer_${token}`], initText })
-        .catch(() => { throw new Error('could not connect to Inworld'); });
-      if (!this.running) { this.pipe.close(id); return; }
-      this.openSec = 0; this.partial = ''; this.ending = false;
-      this.sock = id;
-      this.pipe.use(id, { unsent: true, maxSec: 5 });
-      this.onStatus?.('connected');
-    } finally {
-      this.connecting = false;
-    }
-  }
-
-  /** words to expect (the verse on screen); Inworld takes them when connecting, so they apply from the next connection */
-  setKeyterms(list) {
-    this.keyterms = [...new Set([...KEYTERMS, ...list])].slice(0, 100);
-  }
-
-  message(m) {
-    if (m.error) { this.onError?.(`${m.error.code ?? ''} ${m.error.message || ''}`.trim()); return; }
-    const tr = m.result?.transcription;
-    if (!tr) return; // speechStarted / speechStopped / usage
-    const text = (tr.transcript || '').trim();
-    if (!tr.isFinal) { this.partial = text; this.onInterim?.(text); return; }
-    this.partial = ''; this.openSec = 0; this.ending = false;
-    this.onInterim?.('');
-    if (text) this.onFinal?.(text, { soft: false });
-  }
-
-  chunk(c) {
-    if (!c.sent) return;
-    this.openSec += c.ms / 1000;
-    if (this.partial && !this.ending && (this.openSec >= COMMIT_MAX_S || (this.openSec >= COMMIT_TRY_S && c.rms < 0.01))) {
-      this.ending = true; // one endTurn per turn; the final result resets this
-      this.pipe.text(this.sock, JSON.stringify({ endTurn: {} }));
-    }
-  }
-
-  stop() {
-    if (!this.running) return;
-    this.running = false;
-    clearInterval(this.tokenTimer);
-    if (this.partial) this.onFinal?.(this.partial, { soft: false });
-    // let Inworld drain (and count usage) before closing
-    this.pipe?.close(this.sock, { text: JSON.stringify({ closeStream: {} }), delayMs: 1500 });
-    this.sock = null;
-    this.pipe?.stop({ delayMs: 1500 });
     this.tokens?.stop();
   }
 }

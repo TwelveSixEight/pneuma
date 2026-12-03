@@ -75,8 +75,8 @@ def read_key():
 def make_tls_context():
     """A CA store for outbound HTTPS.
 
-    Python.org builds on macOS often ship without CA roots, which makes the ElevenLabs
-    (and other) token requests fail with CERTIFICATE_VERIFY_FAILED. Use certifi when it
+    Python.org builds on macOS often ship without CA roots, which makes the speech
+    service token requests fail with CERTIFICATE_VERIFY_FAILED. Use certifi when it
     is installed, otherwise the system bundle macOS and most Linux distros provide.
     """
     candidates = []
@@ -230,14 +230,12 @@ class Handler(SimpleHTTPRequestHandler):
         if any(p.startswith(".") and p != "." for p in parts) or real.endswith(".py"):
             return self.send_json(404, {"error": "not found"})  # never serve .env, .claude or source
         if self.path == "/api/status":
-            return self.send_json(200, {"hasKey": bool(read_key()), "hasDeepgram": bool(read_env("DEEPGRAM_API_KEY")), "hasAssembly": bool(read_env("ASSEMBLYAI_API_KEY")), "hasElevenLabs": bool(read_env("ELEVENLABS_API_KEY")), "hasYouVersion": bool(read_env("YOUVERSION_API_KEY")),
+            return self.send_json(200, {"hasKey": bool(read_key()), "hasDeepgram": bool(read_env("DEEPGRAM_API_KEY")), "hasAssembly": bool(read_env("ASSEMBLYAI_API_KEY")), "hasYouVersion": bool(read_env("YOUVERSION_API_KEY")),
                                         "projectorUrl": f"https://{lan_ip()}:{PORT}/display.html" if WIFI else ""})
         if self.path == "/api/deepgram-token":
             return self.deepgram_token()
         if self.path == "/api/assembly-token":
             return self.assembly_token()
-        if self.path == "/api/elevenlabs-token":
-            return self.elevenlabs_token()
         if self.path.startswith("/api/yv/"):
             return self.youversion()
         if self.path.startswith("/api/nlt/passage"):
@@ -466,22 +464,6 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:
             return self.send_json(502, {"error": f"Could not reach AssemblyAI: {e}"})
         return self.send_json(200, {"token": data.get("token"), "expires_in_seconds": data.get("expires_in_seconds")})
-
-    def elevenlabs_token(self):
-        """Swap the ElevenLabs key (kept here) for a single-use token the browser uses to open the live connection."""
-        key = read_env("ELEVENLABS_API_KEY")
-        if not key:
-            return self.send_json(400, {"error": "No ElevenLabs key. Put ELEVENLABS_API_KEY=... in the .env file."})
-        req = urllib.request.Request("https://api.elevenlabs.io/v1/single-use-token/realtime_scribe", data=b"", method="POST",
-                                     headers={"xi-api-key": key})
-        try:
-            with urllib.request.urlopen(req, timeout=10, context=TLS_CONTEXT) as r:
-                data = json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            return self.send_json(502, {"error": f"ElevenLabs {e.code}: {e.read().decode(errors='replace')[:300]}"})
-        except Exception as e:
-            return self.send_json(502, {"error": f"Could not reach ElevenLabs: {e}"})
-        return self.send_json(200, {"token": data.get("token")})
 
     def youversion(self):
         """YouVersion Platform: the Bibles this app key may use, and verses from them. The key stays here."""

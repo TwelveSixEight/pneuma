@@ -247,13 +247,19 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: v
 .transcript p { margin: 0 0 9px; }
 .transcript .empty { font-size: 13px; }
 .transcript .interim { color: var(--muted); font-style: italic; }
+.transcript .interim.transcribing:empty::after {
+  content: '● ● ●';
+  letter-spacing: 3px;
+  animation: tdot 1.2s ease-in-out infinite;
+}
+@keyframes tdot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 .transcript .ai-line { font-size: 12.5px; color: var(--muted); margin-top: -4px; }
 .transcript .ai-tag { font: 600 9.5px/1 var(--mono); color: #fff; background: var(--purple); padding: 2px 4px; margin-right: 4px; vertical-align: 1px; }
 .transcript mark { background: rgba(13, 153, 255, .16); color: #6cc4ff; padding: 0 3px; }
-/* newly landed words: one quick soft fade, no per-word cascade */
-.transcript .tw { display: inline-block; opacity: 0; animation: tw-in .18s ease-out forwards; }
-.transcript .tw.fast { animation-name: tw-fast-in; animation-duration: .12s; }
-@keyframes tw-in { from { opacity: 0; } to { opacity: 1; } }
+/* newly landed words: a short stagger, so a whole partial flows in instead of popping as a block */
+.transcript .tw { display: inline-block; opacity: 0; animation: tw-in .26s ease-out forwards; animation-delay: calc(var(--i, 0) * 12ms); }
+.transcript .tw.fast { animation-name: tw-fast-in; animation-duration: .16s; animation-delay: calc(var(--i, 0) * 7ms); }
+@keyframes tw-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes tw-fast-in { from { opacity: .3; } to { opacity: 1; } }
 .sim { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--line); color: var(--muted); flex: none; }
 .sim input { flex: 1; background: transparent; border: 0; outline: 0; padding: 4px 0; color: var(--fg); }

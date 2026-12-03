@@ -38,7 +38,7 @@ export function friendly(err, context = '') {
       : 'If you use the laptop app, check its window (start.sh) is still open. Online, check the internet connection.');
   }
   if (status === 401 || /sign in again|session ended|enter the pin/i.test(raw)) return out('Signed out', 'Your sign-in ran out. Reload the page and sign in again.');
-  if (status === 402 || /credit|insufficient|quota|billing/i.test(raw)) return out('Out of credit', 'The AI or speech service has run out of credit. Top it up, or switch to the free Chrome listener in Settings.');
+  if (status === 402 || /credit|insufficient|quota|billing/i.test(raw)) return out('Out of credit', 'The AI or speech service has run out of credit. Top it up in the provider dashboard.');
   if (status === 429 || /rate limit|too many requests/i.test(raw)) return out('The service is busy', 'Pneuma will keep trying; it should settle in a minute.');
   if (status >= 500 || /\b50[0-4]\b/.test(raw)) return out('The service had a problem', 'It’s on their side, not yours. Pneuma keeps going without it and tries again shortly.');
   if (/no .*key|key is configured|api_key/i.test(raw)) return out('Not set up yet', raw);
