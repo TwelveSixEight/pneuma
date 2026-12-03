@@ -302,13 +302,14 @@ async function verifyReturn(env, user, url) {
 }
 
 async function webhook(request, env) {
+  if (!env.PAYSTACK_SECRET_KEY) return json({ error: "payments are not set up" }, 503);
   const raw = await request.text();
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.PAYSTACK_SECRET_KEY || ""), { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.PAYSTACK_SECRET_KEY), { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
   const sig = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const got = request.headers.get("x-paystack-signature") || "";
   let diff = sig.length ^ got.length;
   for (let i = 0; i < sig.length; i++) diff |= sig.charCodeAt(i) ^ (got.charCodeAt(i) || 0);
-  if (!env.PAYSTACK_SECRET_KEY || diff) return json({ error: "bad signature" }, 401);
+  if (diff) return json({ error: "bad signature" }, 401);
   const ev = JSON.parse(raw);
   if (ev.event === "charge.success" && ev.data?.reference?.startsWith("pn_")) await settle(env, ev.data.reference);
   return json({ ok: true });
