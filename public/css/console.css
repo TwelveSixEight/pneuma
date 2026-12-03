@@ -1312,10 +1312,19 @@ html.booting .rail, html.booting .shell { display: none !important; }
 .ob-fine a:hover { color: var(--fg); }
 
 /* the code: one box per digit */
-.ob-code { display: flex; gap: 8px; }
-.ob-code input { width: 48px; height: 56px; padding: 0; text-align: center; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r);
-  color: var(--fg); font: 600 22px/1 var(--mono); outline: none; caret-color: var(--blue); transition: border-color .12s, box-shadow .12s; }
-.ob-code input:focus { border-color: var(--blue); box-shadow: 3px 3px 0 rgba(13, 153, 255, .35); }
+.ob-code { position: relative; display: block; cursor: text; }
+.ob-slots { display: flex; gap: 8px; }
+.ob-slots i { flex: 1 1 0; max-width: 52px; height: 58px; display: grid; place-items: center; font: 600 24px/1 var(--mono); font-style: normal;
+  color: var(--fg); background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r); transition: border-color .12s, background .12s, box-shadow .12s; }
+.ob-slots i.on { background: var(--raise); border-color: var(--fg-2); }
+.ob-slots i.more { animation: ob-slot-in .18s ease-out; }
+.ob-slots i.at { border-color: var(--blue); box-shadow: 3px 3px 0 rgba(13, 153, 255, .35); }
+.ob-slots i.at:empty::after { content: ''; width: 2px; height: 26px; background: var(--blue); animation: ob-caret 1s steps(1) infinite; }
+.ob-code.full .ob-slots i.on { border-color: var(--blue); }
+/* the real field sits over the slots: invisible, but it gets the typing, the paste and the phone's autofill */
+.ob-code input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; font-size: 16px; color: transparent; caret-color: transparent; background: none; }
+@keyframes ob-caret { 50% { opacity: 0; } }
+@keyframes ob-slot-in { from { opacity: 0; transform: scale(.85); } }
 .ob-code.shake { animation: ob-shake .35s; }
 @keyframes ob-shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
 
@@ -1359,8 +1368,8 @@ html.booting .rail, html.booting .shell { display: none !important; }
 @media (max-width: 420px) {
   .ob-main { padding: 20px 16px 32px; }
   .ob-panel h1 { font-size: 24px; }
-  .ob-code { gap: 6px; }
-  .ob-code input { width: calc((100% - 30px) / 6); height: 52px; }
+  .ob-slots { gap: 6px; }
+  .ob-slots i { height: 52px; font-size: 21px; }
   .ob-go { width: 100%; justify-self: stretch; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -111,7 +111,7 @@ export function obSignIn(sb) {
     const askEmail = () => {
       const p = panel(0, `
         <h1>Welcome to Pneuma</h1>
-        <p class="ob-sub">Sign in or create an account with your email. No password: we send a 6-digit code.</p>
+        <p class="ob-sub">Sign in or create an account with your email. No password: we email you a sign-in code.</p>
         <form class="ob-form" novalidate>
           <label class="ob-field"><span>Email address</span><input id="obEmail" type="email" autocomplete="email" inputmode="email" required placeholder="you@yourchurch.org" value="${esc(email)}"></label>
           <button class="primary ob-go" type="submit"><span>Continue</span><i class="ob-arrow">→</i></button>
@@ -140,52 +140,48 @@ export function obSignIn(sb) {
         <h1>Check your email</h1>
         <p class="ob-sub">We sent a code to <b>${esc(email)}</b>. Type it below, or click the link in the email.</p>
         <form class="ob-form" novalidate>
-          <div class="ob-code" role="group" aria-label="6-digit code">${'<input inputmode="numeric" autocomplete="one-time-code" maxlength="1" aria-label="Digit">'.repeat(6)}</div>
+          <label class="ob-code" id="obCode">
+            <span class="ob-slots" aria-hidden="true"></span>
+            <input id="obCodeIn" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" spellcheck="false" aria-label="Code from the email">
+          </label>
           <button class="primary ob-go" type="submit"><span>Sign in</span><i class="ob-arrow">→</i></button>
           <p class="ob-msg" role="status"></p>
         </form>
         <p class="ob-fine"><button type="button" class="ob-link" id="obResend"></button> · Check spam if it isn’t there in a minute.</p>`);
-      const boxes = [...p.querySelectorAll('.ob-code input')];
-      const code = () => boxes.map((b) => b.value).join('');
-      const fill = (digits, from = 0) => {
-        // a pasted code longer than 6 (some projects use 8): grow the boxes to fit
-        while (boxes.length < Math.min(10, from + digits.length)) {
-          const b = boxes[0].cloneNode(); b.value = ''; p.querySelector('.ob-code').append(b); boxes.push(b); wire(b);
-        }
-        [...digits].forEach((d, k) => { if (boxes[from + k]) boxes[from + k].value = d; });
-        const next = boxes.find((b) => !b.value);
-        (next || boxes[boxes.length - 1]).focus();
-        if (!next) submit();
+      // One field for the whole code, drawn as slots. Codes are 6 to 10 digits (a project setting), so the slots
+      // grow as you type; a pasted or autofilled code goes straight in, and once a sign-in has worked the length is
+      // remembered, so a typed code is checked the moment its last digit goes in.
+      const LEN_KEY = 'pneuma-code-len';
+      let known = 0;
+      try { known = Number(localStorage.getItem(LEN_KEY)) || 0; } catch {}
+      const box = p.querySelector('#obCode'), field = p.querySelector('#obCodeIn'), slots = p.querySelector('.ob-slots');
+      const code = () => field.value;
+      const draw = () => {
+        const v = field.value, n = Math.min(10, Math.max(known || 6, v.length + (v.length >= (known || 6) && v.length < 10 && !known ? 1 : 0)));
+        const at = document.activeElement === field ? Math.min(v.length, n - 1) : -1;
+        slots.innerHTML = Array.from({ length: n }, (_, i) =>
+          `<i class="${i < v.length ? 'on' : ''}${i === at ? ' at' : ''}${i >= (known || 6) ? ' more' : ''}">${v[i] || ''}</i>`).join('');
+        box.classList.toggle('full', v.length >= (known || 6));
       };
-      const wire = (b) => {
-        b.oninput = () => {
-          const v = b.value.replace(/\D/g, '');
-          b.value = '';
-          if (v) fill(v, boxes.indexOf(b));
-        };
-        b.onkeydown = (e) => {
-          const i = boxes.indexOf(b);
-          if (e.key === 'Backspace' && !b.value && i > 0) { boxes[i - 1].value = ''; boxes[i - 1].focus(); e.preventDefault(); }
-          if (e.key === 'ArrowLeft' && i > 0) boxes[i - 1].focus();
-          if (e.key === 'ArrowRight' && i < boxes.length - 1) boxes[i + 1].focus();
-        };
-        b.onpaste = (e) => {
-          const v = (e.clipboardData?.getData('text') || '').replace(/\D/g, '');
-          if (!v) return;
-          e.preventDefault();
-          boxes.forEach((x) => { x.value = ''; });
-          fill(v.slice(0, 10), 0);
-        };
-        b.onfocus = () => b.select();
-      };
-      boxes.forEach(wire);
-      boxes[0].focus();
+      field.addEventListener('input', (e) => {
+        const before = field.value;
+        field.value = before.replace(/\D/g, '').slice(0, 10);
+        msg('');
+        draw();
+        const whole = e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText' || !e.inputType;
+        if ((known && field.value.length === known) || (whole && field.value.length >= 6)) submit();
+      });
+      field.addEventListener('focus', draw);
+      field.addEventListener('blur', draw);
+      field.addEventListener('keyup', draw); // the caret moved (arrows)
+      draw();
+      field.focus();
       const btn = p.querySelector('.ob-go');
       let checking = false;
       const submit = async () => {
         const token = code();
         if (checking) return;
-        if (token.length < 6) { msg('Type all the digits from the email.', true); boxes.find((b) => !b.value)?.focus(); return; }
+        if (token.length < 6) { msg('Type every digit of the code from the email.', true); field.focus(); return; }
         checking = true;
         busy(btn, true, 'Checking…'); msg('');
         const { data, error } = await sb.auth.verifyOtp({ email, token, type: 'email' });
@@ -196,9 +192,10 @@ export function obSignIn(sb) {
           else fail(error);
           p.querySelector('.ob-code').classList.add('shake');
           setTimeout(() => p.querySelector('.ob-code')?.classList.remove('shake'), 400);
-          boxes.forEach((x) => { x.value = ''; }); boxes[0].focus();
+          field.value = ''; draw(); field.focus();
           return;
         }
+        try { localStorage.setItem(LEN_KEY, String(token.length)); } catch {}
         done(data.session);
       };
       p.querySelector('form').onsubmit = (e) => { e.preventDefault(); submit(); };
