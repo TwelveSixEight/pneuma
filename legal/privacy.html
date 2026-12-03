@@ -1,0 +1,114 @@
+<!--
+title: Privacy Policy
+updated: 2026-12-03
+description: What Pneuma collects when your church uses it, why, who helps us run it, and the choices you have.
+kicker: Legal
+-->
+<div class="tldr">
+  <h2>The short version</h2>
+  <ul>
+    <li>Pneuma needs a microphone to work. While you’re listening, the sermon’s audio is streamed to a speech-to-text provider to turn it into words. We don’t keep recordings of the audio.</li>
+    <li>Your account holds your email address, your church’s name, slides, songs and logo, and the transcripts of past services, so they’re there next Sunday.</li>
+    <li><strong>Help improve Pneuma</strong> is on unless you turn it off. It lets our team read your services’ transcripts and the verses that went on screen to make detection better. Turn it off any time in <strong>Account → Your data</strong>.</li>
+    <li>No ads, no analytics trackers, and we never sell your data.</li>
+    <li>Write to <a href="mailto:support@twelvesixeight.com">support@twelvesixeight.com</a> to see, correct or delete what we hold about you.</li>
+  </ul>
+</div>
+
+<h2 id="who-we-are">Who we are</h2>
+<p>Pneuma is run by <strong>TwelveSixEight</strong> (“we”, “us”). This policy covers the hosted service at <a href="https://pneuma.twelvesixeight.com">pneuma.twelvesixeight.com</a>: the website, the blog, the console at <code>/app/</code> and the projector pages. For data we hold about you we are the data controller under Ghana’s Data Protection Act, 2012 (Act 843).</p>
+<p>Questions or requests: <a href="mailto:support@twelvesixeight.com">support@twelvesixeight.com</a>.</p>
+
+<h2 id="what-we-collect">What we collect</h2>
+<h3>When you create an account</h3>
+<ul>
+  <li><strong>Your email address</strong>, used to sign you in with a one-time code or link. We don’t ask for a password.</li>
+  <li><strong>Your church:</strong> its name, the people who can use its console and their role (owner, admin or operator), and its plan.</li>
+</ul>
+<h3>What your church sets up</h3>
+<ul>
+  <li><strong>The church library:</strong> logo, colours, service slides, songs, background pictures, and any giving details you put on the offering slide (for example a mobile-money number and account name).</li>
+  <li><strong>Sessions:</strong> for each service, the transcript, the verses and word studies that were detected or put on screen, and when. These are saved to your church’s account so you can look back at them under <strong>Sessions</strong>.</li>
+</ul>
+<h3>While you’re listening</h3>
+<ul>
+  <li><strong>Audio from the microphone</strong> is streamed directly from your browser to the speech-to-text provider you’ve chosen (see <a href="#who-helps">Who helps us run Pneuma</a>) for as long as listening is on. It is turned into text and not stored by us. With the Whisper listener, short pieces of audio pass through our server on their way to the provider and are not stored there either.</li>
+  <li><strong>Short pieces of the transcript</strong>, with a list of candidate verses, are sent to an AI model to recognise quotes, paraphrases and Hebrew or Greek word studies.</li>
+</ul>
+<p>Everything said near the microphone may end up in the transcript, including names or personal details someone mentions from the pulpit. Please see <a href="#your-congregation">Your congregation</a>.</p>
+<h3>Technical information</h3>
+<ul>
+  <li>Like any website, our hosting and database providers receive your IP address, browser type and the pages and API calls you request, and may keep these in short-lived logs for security and to keep the service running.</li>
+  <li>We do <strong>not</strong> use analytics, advertising or tracking tools.</li>
+</ul>
+
+<h2 id="on-your-device">On your device</h2>
+<p>The console remembers some things in your browser’s local storage, which never leaves your device unless noted: your sign-in session, the listener, AI model and audio input you picked, Bible version, slide theme and font, interface size, panel layout, and whether <strong>Help improve Pneuma</strong> is on. Without an account, your church library and recent sessions are also kept here, in this browser only.</p>
+<p>We don’t use cookies on the hosted service with accounts. A copy of Pneuma run with a shared PIN sets one cookie, <code>pn_pin</code>, to remember that this device entered the PIN.</p>
+
+<h2 id="how-we-use-it">How we use it</h2>
+<ul>
+  <li>To run Pneuma: sign you in, follow the sermon, put verses on your screens and keep your church’s things in sync between devices.</li>
+  <li>To keep it secure and working: prevent abuse of the API, find and fix faults.</li>
+  <li>To make detection better, using only the sessions your church shares with us (below).</li>
+  <li>To contact you about your account, such as sign-in codes, and important changes to the service. We don’t send marketing email without asking.</li>
+</ul>
+<p>We rely on your consent (for sharing sessions), on what’s needed to provide the service you signed up for, and on our legitimate interest in keeping it secure and improving it.</p>
+
+<h2 id="help-improve">Help improve Pneuma</h2>
+<p>Most of what makes Pneuma better comes from real services: hearing where a verse was missed or the wrong one went up. With <strong>Help improve Pneuma</strong> on, each new session is marked as shared, and our team may read its transcript and the verses that were detected or shown, to find and fix mistakes. Your slides, songs, logo and giving details are never part of it.</p>
+<p>It is on when you start, and you can turn it off at any time in <strong>Account → Your data</strong>. Sessions recorded after you turn it off are not shared. To stop us using sessions shared earlier, delete them under <strong>Sessions</strong> or email us.</p>
+<p>We use shared sessions only to improve Pneuma. We don’t publish them or pass them to anyone else.</p>
+
+<h2 id="who-helps">Who helps us run Pneuma</h2>
+<p>We use these providers to run the service. Each receives only what it needs for its part, and processes it under its own terms and privacy policy.</p>
+<div class="table">
+<table>
+  <thead><tr><th>Provider</th><th>What for</th><th>What it receives</th></tr></thead>
+  <tbody>
+    <tr><td>Cloudflare</td><td>Hosting the website and console, the projector relay</td><td>Requests to the site, the slides sent to your projectors</td></tr>
+    <tr><td>Supabase</td><td>Accounts, database, file storage, sign-in emails</td><td>Your email address, church library, sessions, uploaded pictures</td></tr>
+    <tr><td>AssemblyAI or Deepgram</td><td>Live speech-to-text (whichever listener you choose)</td><td>Microphone audio while listening</td></tr>
+    <tr><td>OpenRouter, and the model provider it routes to (for example Google, Anthropic or Groq)</td><td>AI detection, and the Whisper listener</td><td>Short transcript pieces and candidate verses; audio pieces for Whisper</td></tr>
+    <tr><td>YouVersion, Tyndale House (NLT API)</td><td>Bible text in versions we don’t store ourselves</td><td>Which passage to fetch, when you show a verse in that version</td></tr>
+    <tr><td>Google Fonts</td><td>Typefaces for the site and slides</td><td>Your IP address when the fonts load</td></tr>
+    <tr><td>esm.sh</td><td>Delivers the sign-in library to the console</td><td>Your IP address when the console loads</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Some of these providers process data outside Ghana, including in the United States and the European Union. Where they do, we rely on their contractual and security commitments to protect it.</p>
+<p>We don’t sell personal data, and we don’t share it with anyone else unless the law requires it.</p>
+
+<h2 id="how-long">How long we keep it</h2>
+<ul>
+  <li><strong>Account and church library:</strong> for as long as the account is open. When a church is deleted, its library and sessions are deleted with it.</li>
+  <li><strong>Sessions:</strong> until your church deletes them (owners and admins can, under <strong>Sessions</strong>) or the church’s account is closed.</li>
+  <li><strong>Audio:</strong> not kept by us. Speech-to-text and AI providers may hold what they receive for a limited time under their own policies.</li>
+  <li><strong>Logs:</strong> for a short period kept by our hosting providers.</li>
+</ul>
+<p>To close your account and delete your data, email <a href="mailto:support@twelvesixeight.com">support@twelvesixeight.com</a> from the address you sign in with.</p>
+
+<h2 id="your-rights">Your rights</h2>
+<p>You can ask us to tell you what personal data we hold about you and to give you a copy, to correct it, to delete it, or to stop using it for a particular purpose. You can withdraw consent for sharing sessions at any time. Write to <a href="mailto:support@twelvesixeight.com">support@twelvesixeight.com</a>; we’ll answer within 30 days, and may need to confirm it’s really you first.</p>
+<p>If you’re not happy with how we’ve handled your data, you can complain to the <a href="https://dataprotection.org.gh">Data Protection Commission of Ghana</a>, or to the data protection authority where you live.</p>
+
+<h2 id="security">Security</h2>
+<ul>
+  <li>Service keys stay on our servers. Browsers only get short-lived tokens for speech-to-text.</li>
+  <li>Each church’s library and sessions can only be read by its own members, enforced in the database itself.</li>
+  <li>Projector links use a long secret key, and owners can replace it at any time if a link is shared with the wrong person.</li>
+  <li>Everything travels over encrypted connections (HTTPS).</li>
+</ul>
+<p>No system is perfectly secure. If we learn of a breach that affects your data, we’ll tell you and the regulator as the law requires.</p>
+
+<h2 id="your-congregation">Your congregation</h2>
+<p>A church that uses Pneuma decides to transcribe its services. Please let your congregation know, for example in the bulletin or on a welcome slide, that services are transcribed to put scripture on screen. Avoid listening during parts of the service where people share private matters, such as personal testimonies or prayer requests, or turn listening off for those moments.</p>
+
+<h2 id="children">Children</h2>
+<p>Pneuma is a tool for church media teams and is not meant for children to sign up to. Accounts should be created by adults. If you think a child has given us personal data, email us and we’ll delete it.</p>
+
+<h2 id="running-it-yourself">Running it yourself</h2>
+<p>Pneuma’s source code is public, and you can run your own copy on your own computer. When you do, your church library and sessions stay on that computer, and your audio and text go straight from it to the providers whose keys you configured. We don’t receive any of it, and this policy doesn’t cover your copy.</p>
+
+<h2 id="changes">Changes to this policy</h2>
+<p>If we change this policy, we’ll update the date at the top. If a change matters, for example a new kind of data or a new purpose, we’ll tell account owners by email or in the console before it takes effect.</p>

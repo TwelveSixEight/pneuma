@@ -12,6 +12,9 @@ Each post is an HTML fragment that starts with a comment holding its details:
     -->
     <p>The post…</p>
 
+Also builds the legal pages legal/{privacy,terms,credits}.html (header: title, updated, description) into
+public/<name>/index.html, with a contents list made from their <h2 id="…"> headings.
+
 Writes public/blog/index.html, public/blog/<slug>/index.html, public/blog/feed.xml, public/sitemap.xml and, when
 Google Chrome or Chromium is installed, the link-preview images public/og/<slug>.png, public/og/blog.png and
 public/og/pneuma.png (from tools/og/card.html).
@@ -32,6 +35,8 @@ from email.utils import format_datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POSTS = os.path.join(ROOT, "blog", "posts")
+LEGAL = os.path.join(ROOT, "legal")
+LEGAL_PAGES = ("privacy", "terms", "credits")  # in the order the pages list each other
 PUBLIC = os.path.join(ROOT, "public")
 SITE = "https://pneuma.twelvesixeight.com"
 GITHUB = "https://github.com/TwelveSixEight/pneuma"
@@ -73,11 +78,63 @@ def read_posts():
     return sorted(posts, key=lambda p: (p["date"], p["title"]), reverse=True)
 
 
+def read_legal():
+    pages = []
+    for slug in LEGAL_PAGES:
+        src = open(os.path.join(LEGAL, f"{slug}.html"), encoding="utf-8").read()
+        m = re.match(r"\s*<!--(.*?)-->\s*", src, re.S)
+        if not m:
+            sys.exit(f"legal/{slug}.html: needs a <!-- title: … updated: … --> header")
+        meta = dict(re.findall(r"^\s*(\w+):\s*(.+?)\s*$", m.group(1), re.M))
+        meta["slug"] = slug
+        meta["updated"] = dt.date.fromisoformat(meta["updated"])
+        meta["body"] = src[m.end():].strip()
+        meta["toc"] = re.findall(r'<h2 id="([^"]+)">(.*?)</h2>', meta["body"])
+        pages.append(meta)
+    return pages
+
+
+def legal_page(p, pages):
+    url = f"{SITE}/{p['slug']}/"
+    toc = "".join(f'<li><a href="#{i}">{t}</a></li>' for i, t in p["toc"])
+    cur = ' aria-current="page"'
+    others = "".join(f'<a href="/{o["slug"]}/"{cur if o is p else ""}>{e(o["title"])}</a>' for o in pages)
+    return (head(f"{p['title']} · Pneuma", p["description"], url, f"{SITE}/og/legal.png", here=p["slug"])
+            + f"""<main>
+  <header class="wrap"><div class="p-head l-head">
+    <span class="label">{e(p.get('kicker', 'Legal'))}</span>
+    <h1>{e(p['title'])}</h1>
+    <p class="dek">{e(p['description'])}</p>
+    <div class="p-meta"><span>Last updated <time datetime="{p['updated'].isoformat()}">{nice_date(p['updated'])}</time></span><span>TwelveSixEight</span></div>
+  </div></header>
+  <div class="wrap legal">
+    <aside class="toc" aria-label="On this page">
+      <nav class="l-tabs" aria-label="Legal pages">{others}</nav>
+      <h3 class="label">On this page</h3>
+      <ol>{toc}</ol>
+    </aside>
+    <article class="prose">
+{p['body']}
+      <p class="l-ask">Questions about this page? Write to <a href="mailto:support@twelvesixeight.com">support@twelvesixeight.com</a>.</p>
+    </article>
+  </div>
+</main>
+<script>
+  // light up the section being read in the contents list
+  const links = [...document.querySelectorAll('.toc ol a')];
+  const io = new IntersectionObserver((es) => {{
+    for (const en of es) if (en.isIntersecting) links.forEach((a) => a.classList.toggle('on', a.hash === '#' + en.target.id));
+  }}, {{ rootMargin: '-90px 0px -70% 0px' }});
+  document.querySelectorAll('.prose h2[id]').forEach((h) => io.observe(h));
+</script>
+""" + FOOT)
+
+
 def nice_date(d):
     return f"{d.strftime('%B')} {d.day}, {d.year}"
 
 
-def head(title, description, url, image, kind="website", extra=""):
+def head(title, description, url, image, kind="website", extra="", here="blog"):
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -114,7 +171,7 @@ def head(title, description, url, image, kind="website", extra=""):
       <a href="/#how">How it works</a>
       <a href="/#features">Features</a>
       <a href="/#pricing">Pricing</a>
-      <a href="/blog/" aria-current="page">Blog</a>
+      <a href="/blog/"{' aria-current="page"' if here == "blog" else ''}>Blog</a>
       <a href="{GITHUB}">GitHub</a>
     </div>
     <a class="btn solid" href="/app/">Open Pneuma</a>
@@ -131,7 +188,10 @@ FOOT = f"""<footer>
         <a href="/">Home</a><a href="/blog/">Blog</a><a href="/blog/feed.xml">RSS</a><a href="{GITHUB}">Source code</a><a href="/app/">Open Pneuma</a>
       </nav>
     </div>
-    <p class="credits">© {dt.date.today().year} Pneuma · Free and open source. Bible text: KJV, BSB and WEB, all in the public domain. Hebrew and Greek from Strong’s, with brief definitions from STEPBible.org (CC&nbsp;BY&nbsp;4.0).</p>
+    <div class="row legal-links">
+      <nav aria-label="Legal"><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a><a href="/credits/">Credits</a><a href="mailto:support@twelvesixeight.com">support@twelvesixeight.com</a></nav>
+    </div>
+    <p class="credits">© {dt.date.today().year} TwelveSixEight · Pneuma is free and open source. Bible text: KJV, BSB and WEB, all in the public domain. Hebrew and Greek from Strong’s, with brief definitions from STEPBible.org (CC&nbsp;BY&nbsp;4.0).</p>
   </div>
 </footer>
 </body>
@@ -216,8 +276,9 @@ def feed(posts):
 """
 
 
-def sitemap(posts):
-    urls = [(f"{SITE}/", None), (f"{SITE}/blog/", posts[0]["date"] if posts else None)] + [(f"{SITE}/blog/{p['slug']}/", p["date"]) for p in posts]
+def sitemap(posts, pages):
+    urls = ([(f"{SITE}/", None), (f"{SITE}/blog/", posts[0]["date"] if posts else None)] + [(f"{SITE}/blog/{p['slug']}/", p["date"]) for p in posts]
+            + [(f"{SITE}/{p['slug']}/", p["updated"]) for p in pages])
     body = "".join(f"\n  <url><loc>{u}</loc>{f'<lastmod>{d.isoformat()}</lastmod>' if d else ''}</url>" for u, d in urls)
     return f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}\n</urlset>\n'
 
@@ -254,7 +315,10 @@ def main():
         write(os.path.join(blog, p["slug"], "index.html"), post_page(p, posts))
     write(os.path.join(blog, "index.html"), index_page(posts))
     write(os.path.join(blog, "feed.xml"), feed(posts))
-    write(os.path.join(PUBLIC, "sitemap.xml"), sitemap(posts))
+    pages = read_legal()
+    for p in pages:
+        write(os.path.join(PUBLIC, p["slug"], "index.html"), legal_page(p, pages))
+    write(os.path.join(PUBLIC, "sitemap.xml"), sitemap(posts, pages))
     if "--no-images" in sys.argv:
         return
     browser = chrome()
@@ -264,6 +328,7 @@ def main():
     og = os.path.join(PUBLIC, "og")
     os.makedirs(og, exist_ok=True)
     render_card(browser, os.path.join(og, "pneuma.png"), None)
+    render_card(browser, os.path.join(og, "legal.png"), {"title": "Privacy, terms and credits", "kicker": "Legal"})
     render_card(browser, os.path.join(og, "blog.png"), {"title": "Notes from the media desk", "kicker": "The Pneuma blog"})
     for p in posts:
         render_card(browser, os.path.join(og, f"{p['slug']}.png"),

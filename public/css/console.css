@@ -1288,6 +1288,8 @@ html.booting .rail, html.booting .shell { display: none !important; }
 .ob-fine { margin: 28px 0 0; padding-top: 18px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); line-height: 1.55; }
 .ob-fine b { color: var(--fg-2); font-weight: 500; }
 .ob-fine .ob-link { font-size: 12.5px; }
+.ob-fine a { color: var(--fg-2); text-underline-offset: 2px; }
+.ob-fine a:hover { color: var(--fg); }
 
 /* the code: one box per digit */
 .ob-code { display: flex; gap: 8px; }
@@ -1386,3 +1388,8 @@ html.booting .rail, html.booting .shell { display: none !important; }
 /* Detected: why a confident pick stayed in the list */
 .card .waited { display: block; margin: 2px 0 4px; font: 500 11px/1.4 var(--mono); color: #e8c07a; opacity: .85; }
 .card .waited::before { content: '⏸ '; }
+
+/* Account → Your data: links to the legal pages */
+.legal-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; }
+.legal-links a { color: var(--muted); text-decoration: none; }
+.legal-links a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }

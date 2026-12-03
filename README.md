@@ -145,6 +145,7 @@ One search box finds everything; ↑ ↓ pick a result, Enter puts it on screen,
   ```
 
   Preview images come from `tools/og/card.html` and land in `public/og/`.
+- **Legal pages** (Privacy Policy, Terms of Service, Credits) are written in `legal/privacy.html`, `legal/terms.html` and `legal/credits.html`, with a `title / updated / description` header. The same build turns them into `/privacy/`, `/terms/` and `/credits/`, with a contents list made from each `<h2 id="…">`. Change the `updated:` date when you change what a page says.
 
 ## Project layout
 
@@ -168,3 +169,7 @@ supabase/          accounts schema and email templates
 - Short numbered meanings from STEPBible.org’s brief lexicons (abridged Brown-Driver-Briggs for Hebrew, Abbott-Smith for Greek), CC BY 4.0, credited on the projector. Rebuild with `python3 tools/build_lexicon.py TBESH.txt TBESG.txt`.
 - Icons from the Hugeicons free set (MIT). Noise suppression by RNNoise.
 - NIV, ESV and NKJV are copyrighted and need a licence before you can project them.
+
+## Licence
+
+Pneuma's code is under the [MIT License](LICENSE). Bible texts, lexicons and fonts keep their own licences: see [Credits](https://pneuma.twelvesixeight.com/credits/).

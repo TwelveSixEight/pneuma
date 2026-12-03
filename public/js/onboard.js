@@ -117,7 +117,7 @@ export function obSignIn(sb) {
           <button class="primary ob-go" type="submit"><span>Continue</span><i class="ob-arrow">→</i></button>
           <p class="ob-msg" role="status"></p>
         </form>
-        <p class="ob-fine">New here? The same step creates your account. You’ll name your church next.</p>`);
+        <p class="ob-fine">New here? The same step creates your account. You’ll name your church next. By continuing you agree to the <a href="/terms/" target="_blank" rel="noopener">Terms</a> and <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</p>`);
       const input = p.querySelector('#obEmail');
       input.focus();
       p.querySelector('form').onsubmit = async (e) => {
