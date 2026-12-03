@@ -91,7 +91,7 @@ async function email(env, to, subject, lines, button) {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: `Pneuma <${env.EMAIL_FROM || "billing@twelvesixeight.com"}>`, to, subject, text, html }),
+      body: JSON.stringify({ from: `Pneuma <${env.EMAIL_FROM || "billing@mail.twelvesixeight.com"}>`, to, subject, text, html }),
     });
     if (!res.ok) console.error("email failed", res.status, await res.text());
   } catch (err) {

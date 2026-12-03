@@ -29,10 +29,10 @@ ENVIRONMENT = "production"
 # Remove these two lines to go back to the shared PIN.
 SUPABASE_URL = "https://cwfspgalschufizuqvud.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "sb_publishable_G2FMiIF7wjbKhITJELpGCw_my-7ZC6l"
-# Billing emails come from this address (via Resend: RESEND_API_KEY secret, domain verified in Resend).
+# Billing emails come from this address (via Resend, on the domain verified there: RESEND_API_KEY secret).
 # Secrets for payments: SUPABASE_SECRET_KEY and PAYSTACK_SECRET_KEY
 # (npx wrangler secret put NAME). Without them, live hours are still enforced; buying a plan says "opens soon".
-EMAIL_FROM = "billing@twelvesixeight.com"
+EMAIL_FROM = "billing@mail.twelvesixeight.com"
 
 # Projector relay: one Durable Object holds the SSE subscribers and broadcasts each slide.
 [[durable_objects.bindings]]
