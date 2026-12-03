@@ -240,6 +240,7 @@ section.s { padding: clamp(72px, 11vw, 140px) 0 0; }
 .plan h3 { font: 400 30px/1 var(--serif); margin: 14px 0 22px; letter-spacing: -.02em; }
 .price { display: flex; align-items: baseline; gap: 8px; }
 .price b { font: 300 64px/.9 var(--serif); letter-spacing: -.04em; }
+.price b small { font: 500 15px/1 var(--sans); letter-spacing: 0; vertical-align: 2.6em; margin-right: 5px; color: inherit; opacity: .72; }
 .price .per { color: var(--muted); font-size: 14.5px; }
 .plan .hours { margin-top: 12px; font: 500 13px/1.4 var(--mono); }
 .plan ul { list-style: none; margin: 26px 0 30px; padding: 0; display: grid; gap: 10px; }
@@ -577,7 +578,7 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
         <div class="plan">
           <span class="label">Free</span>
           <h3>Chapel</h3>
-          <div class="price"><b>$0</b><span class="per">forever</span></div>
+          <div class="price"><b><small>GH₵</small>0</b><span class="per">forever</span></div>
           <div class="hours">Unlimited, browser listening</div>
           <ul>
             <li>Spoken references caught by rules</li>
@@ -590,34 +591,34 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
         <div class="plan pick">
           <span class="label">Most churches</span>
           <h3>Church</h3>
-          <div class="price"><b>$12</b><span class="per">/ month</span></div>
+          <div class="price"><b><small>GH₵</small>150</b><span class="per">/ month</span></div>
           <div class="hours">10 live hours a month</div>
           <ul>
             <li>Live listening built for music in the room</li>
             <li>AI detection: quotes, paraphrases, misheard words</li>
             <li>Automatic Hebrew &amp; Greek word studies</li>
             <li>iPad console, several projector screens</li>
-            <li>Extra hours $1.20 each</li>
+            <li>Extra hours GH₵15 each</li>
           </ul>
           <a class="btn" href="/app/?plan=church">Try 2 Sundays free</a>
         </div>
         <div class="plan">
           <span class="label">Several rooms</span>
           <h3>Ministry</h3>
-          <div class="price"><b>$29</b><span class="per">/ month</span></div>
+          <div class="price"><b><small>GH₵</small>350</b><span class="per">/ month</span></div>
           <div class="hours">25 live hours a month</div>
           <ul>
             <li>Everything in Church</li>
             <li>Main hall, youth church and overflow at the same time</li>
             <li>Separate operators per room</li>
             <li>Help setting up, by WhatsApp</li>
-            <li>Extra hours $1.10 each</li>
+            <li>Extra hours GH₵13 each</li>
           </ul>
           <a class="btn line" href="/app/?plan=ministry">Try 2 Sundays free</a>
         </div>
       </div>
       <div class="plans-foot rv">
-        <div><h4>Pay yearly, get two months free</h4><p>$120 a year for Church, $290 for Ministry. Pay by card or mobile money.</p></div>
+        <div><h4>Pay yearly, get two months free</h4><p>GH₵1,500 a year for Church, GH₵3,500 for Ministry. Pay by mobile money or card.</p></div>
         <div><h4>Run it yourself for free</h4><p>Pneuma is open source. Host it on your own computer with your own speech and AI keys, and pay the providers directly.</p></div>
       </div>
 
@@ -636,8 +637,8 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
           <div class="ln"><span>Plan</span><span id="r-p">Church</span></div>
           <div class="ln"><span>Included hours</span><span id="r-i">10</span></div>
           <div class="ln"><span>Extra hours</span><span id="r-x">0</span></div>
-          <div class="ln tot"><span>Per month</span><span id="r-t">$12.00</span></div>
-          <div class="verdict" id="r-v">About $1.20 a live hour.</div>
+          <div class="ln tot"><span>Per month</span><span id="r-t">GH₵150.00</span></div>
+          <div class="verdict" id="r-v">About GH₵15.00 a live hour.</div>
         </div>
       </div>
 
@@ -645,14 +646,14 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
         <span class="label">Where an hour goes</span>
         <div>
           <div class="costbar" aria-hidden="true">
-            <div class="a" style="flex:53">Speech to text · 53¢</div>
-            <div class="b" style="flex:21">AI · 21¢</div>
-            <div class="c" style="flex:6">6¢</div>
+            <div class="a" style="flex:53">Speech to text · GH₵6.20</div>
+            <div class="b" style="flex:21">AI · GH₵2.50</div>
+            <div class="c" style="flex:6">70p</div>
           </div>
           <div class="legend">
-            <div><b>Speech to text, ~53¢</b>A live transcription stream, billed for every minute it’s open.</div>
-            <div><b>AI, ~21¢</b>Matching quotes, paraphrases and Greek or Hebrew words, about once a second.</div>
-            <div><b>Everything else, ~6¢</b>Payment fees, hosting and the projector relay.</div>
+            <div><b>Speech to text, ~GH₵6.20</b>A live transcription stream, billed for every minute it’s open.</div>
+            <div><b>AI, ~GH₵2.50</b>Matching quotes, paraphrases and Greek or Hebrew words, about once a second.</div>
+            <div><b>Everything else, ~70 pesewas</b>Payment fees, hosting and the projector relay.</div>
           </div>
         </div>
       </div>
@@ -689,7 +690,7 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
         <details><summary>Which Bibles can we show?</summary><p>KJV, the Berean Standard Bible and the World English Bible are built in and work offline. Versions like NIV, ESV and NLT are copyrighted; they appear where a licensed provider makes them available. Detection always runs on the KJV underneath, whatever you project.</p></details>
         <details><summary>Do you record our services?</summary><p>No. Audio streams to the transcription service while you’re listening and the text is used to find scripture. Pneuma doesn’t store recordings.</p></details>
         <details><summary>What happens if we run out of hours?</summary><p>Nothing stops mid-sermon. Extra hours are added at the plan’s rate, and you can set a limit. Below that, Pneuma falls back to the free browser listener.</p></details>
-        <details><summary>Can we pay in cedis or naira?</summary><p>Yes. Prices are shown in US dollars and you can pay by card or mobile money in your local currency.</p></details>
+        <details><summary>Can we pay in cedis?</summary><p>Yes. Prices are in Ghana cedis, and you can pay by mobile money (MTN MoMo, Telecel Cash, AirtelTigo Money) or by card. Churches outside Ghana can pay by card; their bank converts the amount.</p></details>
         <details><summary>Will the AI put up the wrong verse?</summary><p>Only finds it’s at least 90% sure of go up on their own. Everything less certain waits for the operator. You can also turn auto-project off completely.</p></details>
       </div>
     </div>
@@ -801,7 +802,8 @@ document.querySelectorAll('[data-i]').forEach(el => {
 
 // ---------- calculator ----------
 // plan: [name, monthly price, included hours, extra per hour, max rooms]
-const PLANS = [['Church', 12, 10, 1.2, 1], ['Ministry', 29, 25, 1.1, 4]];
+const PLANS = [['Church', 150, 10, 15, 1], ['Ministry', 350, 25, 13, 4]];
+const cedis = n => 'GH₵' + n.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const $ = id => document.getElementById(id);
 function calc() {
   const svc = +$('svc').value, len = +$('len').value, rooms = +$('rooms').value;
@@ -811,8 +813,8 @@ function calc() {
   const best = opts.sort((a, b) => a.total - b.total)[0];
   const [name, , inc] = best.p, extra = Math.max(0, h - inc);
   $('r-h').textContent = +h.toFixed(1); $('r-p').textContent = name; $('r-i').textContent = inc;
-  $('r-x').textContent = +extra.toFixed(1); $('r-t').textContent = '$' + best.total.toFixed(2);
-  $('r-v').textContent = `About $${(best.total / h).toFixed(2)} a live hour` + (rooms > 1 ? `, across ${rooms} rooms.` : '.');
+  $('r-x').textContent = +extra.toFixed(1); $('r-t').textContent = cedis(best.total);
+  $('r-v').textContent = `About ${cedis(best.total / h)} a live hour` + (rooms > 1 ? `, across ${rooms} rooms.` : '.');
 }
 ['svc', 'len', 'rooms'].forEach(id => $(id).addEventListener('input', calc)); calc();
 </script>

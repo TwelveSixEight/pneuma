@@ -147,8 +147,8 @@ export function renderChurch() {
 /* ---------------- Account: plan and billing ---------------- */
 const PLANS = [
   { id: 'free', name: 'Chapel', price: 0, hours: 0, note: 'Browser listening, unlimited' },
-  { id: 'church', name: 'Church', price: 12, hours: 10, note: '10 live hours a month · extra $1.20 each' },
-  { id: 'ministry', name: 'Ministry', price: 29, hours: 25, note: '25 live hours, several rooms · extra $1.10 each' },
+  { id: 'church', name: 'Church', price: 150, hours: 10, note: '10 live hours a month · extra GH₵15 each' },
+  { id: 'ministry', name: 'Ministry', price: 350, hours: 25, note: '25 live hours, several rooms · extra GH₵13 each' },
 ];
 export async function renderBilling() {
   const planId = o.plan?.() || 'free';
@@ -161,16 +161,16 @@ export async function renderBilling() {
   $('billing').innerHTML = `
     <div class="box-head row"><div><h2>Plan</h2><p>${local ? 'Running on your own computer with your own speech and AI keys: you pay those providers directly, and nothing here is billed.' : 'Live listening is what costs money; everything else is free.'}</p></div></div>
     <div class="bill-now">
-      <div><span class="label-s">Current plan</span><b>${esc(plan.name)}</b><em>${plan.price ? `$${plan.price} / month` : 'Free'}</em></div>
+      <div><span class="label-s">Current plan</span><b>${esc(plan.name)}</b><em>${plan.price ? `GH₵${plan.price} / month` : 'Free'}</em></div>
       <div class="usage"><span class="label-s">Live listening this month</span>
         <b>${hours < 10 ? hours.toFixed(1) : Math.round(hours)} h${plan.hours ? ` <em>of ${plan.hours} h</em>` : ''}</b>
         <span class="bar"><i style="width:${Math.min(100, (hours / cap) * 100).toFixed(1)}%"></i></span>
         <em>${month.length} service${month.length === 1 ? '' : 's'} since the 1st</em></div>
     </div>
     <div class="plans-s">${PLANS.map((p) => `<div class="plan-s${p.id === plan.id ? ' cur' : ''}">
-      <div><b>${esc(p.name)}</b><span>${p.price ? `$${p.price}<em>/mo</em>` : 'Free'}</span></div><p>${esc(p.note)}</p>
+      <div><b>${esc(p.name)}</b><span>${p.price ? `GH₵${p.price}<em>/mo</em>` : 'Free'}</span></div><p>${esc(p.note)}</p>
       ${p.id === plan.id ? '<span class="tag-s">Your plan</span>' : `<button type="button" data-plan="${p.id}">${p.price > plan.price ? 'Upgrade' : 'Switch'}</button>`}</div>`).join('')}</div>
-    <div class="bill-foot"><span>${icon('card', 15)}Card or mobile money</span><span>Pay yearly, get two months free</span></div>`;
+    <div class="bill-foot"><span>${icon('card', 15)}Mobile money or card, in cedis</span><span>Pay yearly, get two months free</span></div>`;
 }
 
 /* ---------------- start ---------------- */
