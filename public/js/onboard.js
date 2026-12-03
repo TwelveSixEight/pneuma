@@ -88,8 +88,11 @@ export function obDone() {
   const r = root();
   document.documentElement.classList.remove('booting');
   if (!r.isConnected) return;
-  r.classList.add('ob-leave');
-  setTimeout(() => r.remove(), 380);
+  // let the console lay out and paint once underneath before the splash starts fading, so Safari never shows it half-drawn
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    r.classList.add('ob-leave');
+    setTimeout(() => r.remove(), 380);
+  }));
 }
 
 /* ---------------- 1. sign in: email, then the code (or the link) ---------------- */

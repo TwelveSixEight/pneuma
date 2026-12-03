@@ -57,8 +57,9 @@ img { max-width: 100%; }
 .btn svg { width: 16px; height: 16px; }
 
 /* ---------- nav ---------- */
-nav.top { position: sticky; top: 0; z-index: 50; background: color-mix(in srgb, var(--paper) 88%, transparent); backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px); border-bottom: 1px solid transparent; transition: border-color .2s; }
+/* solid, no backdrop blur: the blur had to be redrawn under every frame of the band, pulses and meter, and
+   Safari on Retina flickered doing it */
+nav.top { position: sticky; top: 0; z-index: 50; background: var(--paper); border-bottom: 1px solid transparent; transition: border-color .2s; }
 nav.top.scrolled { border-bottom-color: var(--rule); }
 nav .row { display: flex; align-items: center; gap: 28px; height: 64px; }
 .brand { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; font: 700 21px/1 'Bricolage Grotesque', 'Inter Tight', sans-serif; letter-spacing: -.03em; }
@@ -120,7 +121,7 @@ nav .btn { padding: 10px 15px; font-size: 14px; }
 .c-status::before { content: ''; width: 7px; height: 7px; background: var(--red); margin-right: 7px; animation: pulse 1.2s infinite; flex: none; }
 @keyframes pulse { 50% { opacity: .3; } }
 .c-meter { width: 64px; height: 6px; background: var(--raise); border: 1px solid var(--line); overflow: hidden; flex: none; }
-.c-meter span { display: block; height: 100%; width: 30%; background: var(--green); transition: width .09s linear; }
+.c-meter span { display: block; height: 100%; width: 100%; background: var(--green); transform: scaleX(.3); transform-origin: 0 50%; transition: transform .09s linear; }
 .c-omni { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 10px 0 12px; background: var(--bg); border: 1px solid var(--line-2); color: var(--dim); min-width: 0; }
 .c-omni span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 .c-ctl { display: flex; gap: 6px; align-items: center; }
@@ -230,7 +231,10 @@ nav .btn { padding: 10px 15px; font-size: 14px; }
 /* On wider screens the console is laid out as on a big laptop screen, then shown at 78%: everything inside keeps
    the room it has in the real app instead of being squeezed into the page column. */
 @media (min-width: 901px) {
-  .demo { zoom: .78; }
+  /* scaled with transform, not zoom: Safari re-lays out zoomed container-query text (the projector screen) on every
+     change, which showed as flicker. The script below keeps --demo-h current so the page closes the gap the scale leaves. */
+  .demo { width: calc(100% / .78); transform: scale(.78); transform-origin: 0 0;
+    margin-top: calc(clamp(40px, 6vw, 72px) * .78); margin-bottom: calc(var(--demo-h, 0px) * -.22); }
   .c-main { height: 760px; }
 }
 @media (max-width: 900px) {
@@ -513,7 +517,7 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
       <a href="#faq">FAQ</a>
       <a href="https://github.com/teddbug-S/pneuma" data-gh>GitHub</a>
     </div>
-    <a class="btn solid" href="/app">Open Pneuma</a>
+    <a class="btn solid" href="/app/">Open Pneuma</a>
   </div>
 </nav>
 
@@ -525,7 +529,7 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
       <div class="sub">
         <p class="lede">Pneuma listens to the sermon and puts the scripture on the screen on its own: the verse, the next verse, and the Hebrew or Greek word behind it. Your media team stops hunting and starts following along.</p>
         <div class="ctas">
-          <a class="btn solid" href="/app">Start free
+          <a class="btn solid" href="/app/">Start free
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
           <a class="btn line" href="https://github.com/teddbug-S/pneuma" data-gh>
             <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
@@ -749,7 +753,7 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
             <li>KJV, BSB, WEB · search · word studies by hand</li>
             <li>Songs, service slides, one projector</li>
           </ul>
-          <a class="btn line" href="/app">Start free</a>
+          <a class="btn line" href="/app/">Start free</a>
         </div>
         <div class="plan pick">
           <span class="label">Most churches</span>
@@ -763,7 +767,7 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
             <li>iPad console, several projector screens</li>
             <li>Extra hours $1.20 each</li>
           </ul>
-          <a class="btn" href="/app?plan=church">Try 2 Sundays free</a>
+          <a class="btn" href="/app/?plan=church">Try 2 Sundays free</a>
         </div>
         <div class="plan">
           <span class="label">Several rooms</span>
@@ -777,7 +781,7 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
             <li>Help setting up, by WhatsApp</li>
             <li>Extra hours $1.10 each</li>
           </ul>
-          <a class="btn line" href="/app?plan=ministry">Try 2 Sundays free</a>
+          <a class="btn line" href="/app/?plan=ministry">Try 2 Sundays free</a>
         </div>
       </div>
       <div class="plans-foot rv">
@@ -863,7 +867,7 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
     <div class="wrap">
       <h2 class="rv">Let the media desk <em>worship too.</em></h2>
       <div class="ctas rv">
-        <a class="btn solid" href="/app">Start free</a>
+        <a class="btn solid" href="/app/">Start free</a>
         <a class="btn line" href="#pricing">See pricing</a>
       </div>
     </div>
@@ -876,7 +880,7 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
       <div class="f-brand">
         <a class="brand" href="#top"><svg class="mark" data-pen data-pen-view viewBox="0 0 76 52" aria-hidden="true"><use href="#pneuma-pa"/></svg>Pneuma</a>
         <p>Scripture on the screen while the sermon is still being preached.</p>
-        <a class="btn solid" href="/app">Open Pneuma</a>
+        <a class="btn solid" href="/app/">Open Pneuma</a>
       </div>
       <div><h4>Product</h4><ul>
         <li><a href="#how">How it works</a></li>
@@ -890,8 +894,8 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
         <li><a href="https://github.com/teddbug-S/pneuma/issues" data-gh-path="/issues">Report a problem</a></li>
       </ul></div>
       <div><h4>Start</h4><ul>
-        <li><a href="/app">Start free</a></li>
-        <li><a href="/app?plan=church">Try 2 Sundays free</a></li>
+        <li><a href="/app/">Start free</a></li>
+        <li><a href="/app/?plan=church">Try 2 Sundays free</a></li>
       </ul></div>
     </div>
     <div class="f-base">
@@ -1012,7 +1016,16 @@ async function typeBeat(b) {
 
 // microphone level
 const meter = $$('cMeter');
-if (!reduce) setInterval(() => { meter.style.width = (18 + Math.random() * 70).toFixed(0) + '%'; }, 110);
+// transform, not width: a width change re-lays out the page ~9 times a second (and repaints the nav's blur in Safari)
+if (!reduce) setInterval(() => { meter.style.transform = `scaleX(${(.18 + Math.random() * .7).toFixed(2)})`; }, 110);
+
+// the demo is shrunk with transform (see the CSS); give the page its layout height so the space under it closes up
+{
+  const demo = document.querySelector('.demo');
+  const fit = () => demo.style.setProperty('--demo-h', demo.offsetHeight + 'px');
+  fit();
+  if ('ResizeObserver' in window) new ResizeObserver(fit).observe(demo);
+}
 
 async function loop() {
   for (;;) {
