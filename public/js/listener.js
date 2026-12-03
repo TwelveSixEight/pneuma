@@ -1,6 +1,5 @@
 // Listeners. DeepgramListener streams live (words as they're spoken). ProListener records the mic, cuts the audio at natural pauses (every ~3–6 s), sends each piece to a
 // speech-to-text model through the local server (OpenRouter), and hands back the text in order.
-// Copes with background music far better than Chrome's built-in recognition.
 
 export const LISTENERS = {
   deepgram: { label: 'Listener: Deepgram live (~26¢/hr, instant)', kind: 'deepgram' },
@@ -10,17 +9,13 @@ export const LISTENERS = {
   assembly36: { label: 'Listener: AssemblyAI 3.6 Pro (~30¢/hr)', kind: 'assemblyai', model: 'universal-3-6-pro', mode: 'min_latency' },
   assembly37: { label: 'Listener: AssemblyAI 3.7 Realtime (~30¢/hr)', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime' },
   // Backup. Tried on the same sermon (Dec 2026) in 3 s pieces: ~22% of words differ from 3.7 Agent ("forgiving" for
-  // "forgiven"), drops ~11% of words, text 2.7–5.7 s late. Got "goats and bulls" right where Parakeet didn't.
+  // "forgiven"), drops ~11% of words, text 2.7–5.7 s late.
   // ElevenLabs, same sermon streamed live (Dec 2026): v3 Live differs from 3.7 Agent on ~9% of words (v2: ~14%),
   // finished text 0.3–1.1 s after the words. Both still write "forgiving" for "forgiven" in places.
   elevenlabs: { label: 'Listener: ElevenLabs Scribe v3 Live', kind: 'elevenlabs', model: 'scribe_v3_live' },
   elevenlabs2: { label: 'Listener: ElevenLabs Scribe v2 Realtime', kind: 'elevenlabs', model: 'scribe_v2_realtime' },
-  azure: { label: 'Listener: Azure LLM Speech (~36¢/hr, backup)', model: 'microsoft/azure-llm-speech' },
-  // NVIDIA Parakeet TDT 0.6B v3 through OpenRouter's speech-to-text (Dec 2026): send a clip, get text; ~2.4–3 s per
-  // request whatever the clip length (it doesn't stream), ~6¢/hr. Got "2 Thessalonians 2 13… We are bound" right.
-  parakeet: { label: 'Listener: Parakeet v3 on OpenRouter (~6¢/hr)', model: 'nvidia/parakeet-tdt-0.6b-v3' },
+  inworld: { label: 'Listener: Inworld STT-1 live', kind: 'inworld', model: 'inworld/inworld-stt-1' },
   whisper: { label: 'Listener: Whisper turbo on Groq (~4¢/hr)', model: 'openai/whisper-large-v3-turbo', provider: { order: ['groq'], allow_fallbacks: true } },
-  chrome: { label: 'Listener: Chrome only (free)', model: null },
 };
 
 const RATE = 16000;          // what speech models want
@@ -31,15 +26,252 @@ const MAX_IN_FLIGHT = 3;
 // Phrases Whisper-style models invent over music or silence
 const HALLUCINATION = /^\W*(thank you( (so much|very much|for watching|for listening))?|thanks for watching|you|bye|okay|so|music|\[[^\]]*\]|\([^)]*\))[\W]*$/i;
 
+/* ---------------- audio pipe: mic → 16 kHz chunks → WebSocket, all off the page's main thread ---------------- */
+// The page's main thread also draws slides, finds verses and talks to the AI, and any hiccup there used to hold the
+// audio back (the worklet handed it ~375 small pieces a second). Now the audio thread itself cuts 16 kHz, 16-bit
+// chunks and hands them straight to a Worker that owns the WebSocket: the page can freeze for a second and the
+// audio still goes out on time. The page only gets a small note per chunk (level, upload backlog) and the words.
+
+// Runs on the audio thread. Interpolates down to 16 kHz when the browser couldn't open a 16 kHz context (a low-pass
+// filter in front of it keeps the high notes from folding into speech), fills chunks, and passes each one on.
 const WORKLET = `
 class Tap extends AudioWorkletProcessor {
-  process(inputs) { const ch = inputs[0] && inputs[0][0]; if (ch) this.port.postMessage(ch.slice(0)); return true; }
+  constructor(o) {
+    super();
+    this.size = (o.processorOptions && o.processorOptions.size) || 1600;
+    this.step = sampleRate / 16000;
+    this.pos = 0; this.prev = 0;
+    this.buf = new Int16Array(this.size); this.n = 0;
+    this.out = null;
+    this.port.onmessage = (e) => { if (e.data && e.data.port) this.out = e.data.port; };
+  }
+  put(v) {
+    this.buf[this.n++] = (v > 1 ? 1 : v < -1 ? -1 : v) * 0x7fff;
+    if (this.n === this.size) {
+      if (this.out) this.out.postMessage(this.buf, [this.buf.buffer]);
+      this.buf = new Int16Array(this.size); this.n = 0;
+    }
+  }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (!ch) return true;
+    if (this.step === 1) { for (let i = 0; i < ch.length; i++) this.put(ch[i]); return true; }
+    let pos = this.pos;
+    const last = ch.length - 1;
+    while (pos < last) {
+      const i = Math.floor(pos), f = pos - i;
+      const a = i < 0 ? this.prev : ch[i];
+      this.put(a + (ch[i + 1] - a) * f);
+      pos += this.step;
+    }
+    this.pos = pos - ch.length;
+    this.prev = ch[last];
+    return true;
+  }
 }
 registerProcessor('pneuma-tap', Tap);`;
 
+// Runs in a Worker: owns the WebSocket(s), keeps the last few seconds of audio so a fresh connection can be given
+// what the old one missed, and sends every chunk the moment it arrives.
+const SOCKET_WORKER = `
+const now = () => performance.timeOrigin + performance.now();
+const socks = new Map();
+let cur = null, ring = [], ringSec = 12, format = 'binary', toMain = false, commitNext = false, lastAt = 0, stopped = false;
+onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'init') { ringSec = m.ringSec; format = m.format; toMain = m.toMain; m.port.onmessage = (ev) => chunk(ev.data); }
+  else if (m.type === 'open') open(m);
+  else if (m.type === 'use') use(m);
+  else if (m.type === 'text') { const s = socks.get(m.id); if (s && s.ws.readyState === 1) s.ws.send(m.data); }
+  else if (m.type === 'commit') commitNext = true;
+  else if (m.type === 'close') closeSock(m);
+  else if (m.type === 'stop') { stopped = true; ring = []; for (const id of [...socks.keys()]) closeSock({ id, delayMs: m.delayMs }); }
+};
+function open({ id, url, protocols, initText }) {
+  let ws;
+  try { ws = protocols ? new WebSocket(url, protocols) : new WebSocket(url); }
+  catch (err) { postMessage({ type: 'close', id, code: 0, reason: String(err.message), opened: false }); return; }
+  ws.binaryType = 'arraybuffer';
+  const s = { ws, sentMs: 0, opened: false };
+  socks.set(id, s);
+  ws.onopen = () => { s.opened = true; if (initText) ws.send(initText); postMessage({ type: 'open', id }); };
+  ws.onmessage = (ev) => { if (typeof ev.data === 'string') postMessage({ type: 'msg', id, data: ev.data }); };
+  ws.onerror = () => {};
+  ws.onclose = (ev) => { socks.delete(id); if (cur === id) cur = null; postMessage({ type: 'close', id, code: ev.code, reason: ev.reason, opened: s.opened }); };
+}
+function closeSock({ id, text, code, reason, delayMs }) {
+  const s = socks.get(id);
+  if (!s) return;
+  if (cur === id) cur = null;
+  try { if (text && s.ws.readyState === 1) s.ws.send(text); } catch {}
+  const shut = () => { try { s.ws.close(code || 1000, reason || ''); } catch {} };
+  if (delayMs) setTimeout(shut, delayMs); else shut();
+}
+// start sending live audio to this connection, after the stretch it needs: what never went out (unsent) and/or
+// everything since a moment (since), never more than maxSec, so a reconnect can't bury it in old audio
+function use({ id, unsent, since, maxSec }) {
+  const s = socks.get(id);
+  if (!s || s.ws.readyState !== 1) return;
+  cur = id; commitNext = false;
+  const floor = now() - maxSec * 1000;
+  const list = ring.filter((c) => c.t >= floor && ((unsent && !c.sent) || (since != null && c.t >= since)));
+  for (const c of list) send(s, c, false);
+  if (list.length) postMessage({ type: 'replayed', id, sec: +(list.reduce((a, c) => a + c.ms, 0) / 1000).toFixed(1) });
+}
+function send(s, c, commit) {
+  if (format === 'el') {
+    const bytes = new Uint8Array(c.pcm.buffer);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    s.ws.send(JSON.stringify({ message_type: 'input_audio_chunk', audio_base_64: btoa(bin), commit, sample_rate: 16000 }));
+  } else s.ws.send(c.pcm);
+  s.sentMs += c.ms; c.sent = true;
+}
+function chunk(pcm) {
+  if (stopped) return;
+  const t = now(), gap = lastAt ? t - lastAt : 0;
+  lastAt = t;
+  let e = 0;
+  for (let i = 0; i < pcm.length; i++) { const v = pcm[i] / 32768; e += v * v; }
+  const c = { t, pcm, ms: pcm.length / 16, sent: false };
+  if (ringSec) { ring.push(c); while (ring[0].t < t - ringSec * 1000) ring.shift(); }
+  const s = cur != null ? socks.get(cur) : null;
+  let commit = false;
+  if (s && s.ws.readyState === 1) { commit = format === 'el' && commitNext; commitNext = false; send(s, c, commit); }
+  postMessage({ type: 'chunk', ms: c.ms, rms: Math.sqrt(e / pcm.length), gap, sent: c.sent, commit,
+    buffered: s ? s.ws.bufferedAmount : 0, sentMs: s ? s.sentMs : 0, pcm: toMain ? pcm : undefined });
+}`;
+
+const blobURL = (code) => URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+// one clock for the page and the Worker (each has its own performance.now() starting point)
+const clock = () => performance.timeOrigin + performance.now();
+
+class AudioPipe {
+  constructor({ chunkMs = 100, format = 'binary', ringSec = 12, toMain = false, onChunk, onMessage, onClose, onReplayed }) {
+    Object.assign(this, { chunkMs, format, ringSec, toMain, onChunk, onMessage, onClose, onReplayed });
+    this.ids = 0; this.waiting = new Map();
+  }
+
+  async start(stream) {
+    // ask for a 16 kHz context so the browser does the resampling properly; some browsers (Firefox) refuse to
+    // connect a mic to it, so fall back to the device rate and let the worklet interpolate behind a low-pass
+    try {
+      this.ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
+      this.src = this.ctx.createMediaStreamSource(stream);
+    } catch {
+      try { this.ctx?.close(); } catch {}
+      this.ctx = new AudioContext({ latencyHint: 'interactive' });
+      this.src = this.ctx.createMediaStreamSource(stream);
+    }
+    const url = blobURL(WORKLET);
+    await this.ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    this.node = new AudioWorkletNode(this.ctx, 'pneuma-tap', { processorOptions: { size: Math.round((RATE * this.chunkMs) / 1000) } });
+    let head = this.src;
+    if (this.ctx.sampleRate !== RATE) {
+      // 4th-order Butterworth low-pass at 7 kHz (two biquads; Web Audio takes a low-pass Q in dB)
+      for (const q of [0.5412, 1.3066]) {
+        const f = this.ctx.createBiquadFilter();
+        f.type = 'lowpass'; f.frequency.value = 7000; f.Q.value = 20 * Math.log10(q);
+        head.connect(f); head = f;
+      }
+    }
+    const mute = this.ctx.createGain();
+    mute.gain.value = 0;
+    head.connect(this.node).connect(mute).connect(this.ctx.destination); // keeps the node running, silently
+    this.filterHead = head;
+    const wurl = blobURL(SOCKET_WORKER);
+    this.worker = new Worker(wurl);
+    URL.revokeObjectURL(wurl);
+    this.worker.onmessage = (e) => this.handle(e.data);
+    const ch = new MessageChannel();
+    this.node.port.postMessage({ port: ch.port1 }, [ch.port1]);
+    this.worker.postMessage({ type: 'init', port: ch.port2, format: this.format, ringSec: this.ringSec, toMain: this.toMain }, [ch.port2]);
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+  }
+
+  handle(m) {
+    if (m.type === 'chunk') return this.onChunk?.(m);
+    if (m.type === 'msg') return this.onMessage?.(m.id, m.data);
+    if (m.type === 'replayed') return this.onReplayed?.(m.id, m.sec);
+    const w = this.waiting.get(m.id);
+    if (m.type === 'open') { this.waiting.delete(m.id); return w?.ok(m.id); }
+    if (m.type === 'close') {
+      if (w) { this.waiting.delete(m.id); return w.fail(new Error(`could not connect (${m.code}${m.reason ? ' ' + m.reason : ''})`)); }
+      if (m.opened) this.onClose?.(m.id, m.code, m.reason);
+    }
+  }
+
+  /** opens a WebSocket in the Worker; resolves with its id once open (no audio goes to it until use()) */
+  open(url, { protocols, initText } = {}) {
+    const id = ++this.ids;
+    return new Promise((ok, fail) => {
+      this.waiting.set(id, { ok, fail });
+      this.worker.postMessage({ type: 'open', id, url, protocols, initText });
+    });
+  }
+  use(id, { unsent = true, since = null, maxSec = 5 } = {}) { this.worker?.postMessage({ type: 'use', id, unsent, since, maxSec }); }
+  text(id, data) { this.worker?.postMessage({ type: 'text', id, data }); }
+  commit() { this.worker?.postMessage({ type: 'commit' }); }
+  close(id, opts = {}) { if (id != null) this.worker?.postMessage({ type: 'close', id, ...opts }); }
+
+  stop({ delayMs = 0 } = {}) {
+    try { this.src.disconnect(); this.filterHead?.disconnect(); this.node.disconnect(); this.ctx.close(); } catch {}
+    const w = this.worker;
+    this.worker = null;
+    if (!w) return;
+    w.onmessage = null;
+    w.postMessage({ type: 'stop', delayMs });
+    setTimeout(() => w.terminate(), delayMs + 500);
+  }
+}
+
+// Tokens fetched ahead of time, so a reconnect doesn't wait on our server and the speech service's token desk
+// (that wait was most of the ~2 s gap in the log). Each one is used at most once.
+class TokenCache {
+  constructor(url, maxAgeMs, name) { Object.assign(this, { url, maxAgeMs, name }); this.next = null; }
+  async fetchOne() {
+    const r = await fetch(this.url, { cache: 'no-store' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.token) throw new Error(d.error || `could not get a ${this.name} token`);
+    return d.token;
+  }
+  refill() {
+    if (this.stopped) return;
+    const p = this.fetchOne();
+    p.catch(() => {});
+    this.next = { at: Date.now(), p };
+  }
+  /** keeps a fresh token waiting (call every few seconds) */
+  warm() { if (!this.next || Date.now() - this.next.at > this.maxAgeMs) this.refill(); }
+  async get() {
+    const c = this.next;
+    this.next = null;
+    let token = null;
+    if (c && Date.now() - c.at < this.maxAgeMs) token = await c.p.catch(() => null);
+    if (!token) token = await this.fetchOne();
+    this.refill();
+    return token;
+  }
+  stop() { this.stopped = true; this.next = null; }
+}
+
+// keeps trying to reconnect (backing off up to 5 s) until it works or the listener stops
+function reconnect(listener, delay = 100) {
+  const go = (n) => {
+    if (!listener.running || listener.sock != null) return;
+    if (listener.connecting) { setTimeout(() => go(n), 200); return; }
+    listener.connect().catch((err) => {
+      listener.onError?.(err.message);
+      if (n < 40) setTimeout(() => go(n + 1), Math.min(5000, 500 * (n + 1)));
+    });
+  };
+  setTimeout(() => go(0), delay);
+}
+
 export class ProListener {
-  constructor({ model, provider, onText, onStatus, onError }) {
-    Object.assign(this, { model, provider, onText, onStatus, onError });
+  constructor({ model, provider, onText, onStatus, onError, onTranscribing }) {
+    Object.assign(this, { model, provider, onText, onStatus, onError, onTranscribing });
     this.samples = [];       // Float32Array pieces at 16 kHz
     this.length = 0;
     this.energies = [];      // one RMS per 20 ms block
@@ -51,40 +283,23 @@ export class ProListener {
 
   async start(stream) {
     this.running = true;
-    this.ctx = new AudioContext();
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-    await this.ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-    this.src = this.ctx.createMediaStreamSource(stream);
-    this.node = new AudioWorkletNode(this.ctx, 'pneuma-tap');
-    const mute = this.ctx.createGain();
-    mute.gain.value = 0;
-    this.src.connect(this.node).connect(mute).connect(this.ctx.destination); // keeps the node running, silently
-    this.ratio = this.ctx.sampleRate / RATE;
-    this.carry = 0;
-    this.node.port.onmessage = (e) => this.push(e.data);
+    this.pipe = new AudioPipe({ chunkMs: 100, ringSec: 0, toMain: true, onChunk: (c) => this.push(c.pcm) });
+    await this.pipe.start(stream);
   }
 
   stop() {
     if (!this.running) return;
     this.running = false;
+    this.onTranscribing?.(false);
     this.flush(true);
-    try { this.node.port.onmessage = null; this.src.disconnect(); this.node.disconnect(); this.ctx.close(); } catch {}
+    this.pipe?.stop();
   }
 
-  // downsample (box filter) to 16 kHz and keep 20 ms energy values for finding pauses
-  push(frame) {
-    const out = [];
-    let pos = this.carry;
-    while (pos + this.ratio <= frame.length) {
-      let s = 0; const a = Math.floor(pos), b = Math.floor(pos + this.ratio);
-      for (let i = a; i < b; i++) s += frame[i];
-      out.push(s / Math.max(1, b - a));
-      pos += this.ratio;
-    }
-    this.carry = pos - frame.length;
-    if (!out.length) return;
-    const chunk = Float32Array.from(out);
+  // 16 kHz chunks from the pipe; keep 20 ms energy values for finding pauses
+  push(pcm) {
+    if (!this.running || !pcm?.length) return;
+    const chunk = new Float32Array(pcm.length);
+    for (let i = 0; i < pcm.length; i++) chunk[i] = pcm[i] / 32768;
     this.samples.push(chunk);
     this.length += chunk.length;
     const joined = new Float32Array(this.pending.length + chunk.length);
@@ -134,6 +349,7 @@ export class ProListener {
 
   send(piece) {
     const job = { seq: ++this.seq, piece };
+    this.onTranscribing?.(true); // a clip is on its way: show the dots until its words land
     if (this.inFlight < MAX_IN_FLIGHT) this.run(job); else this.queue.push(job);
   }
 
@@ -169,6 +385,7 @@ export class ProListener {
         if (t) this.onText?.(t);
       }
       if (this.queue.length) this.run(this.queue.shift());
+      this.onTranscribing?.(this.inFlight > 0 || this.queue.length > 0);
     }
   }
 }
@@ -206,8 +423,13 @@ const KEYTERMS = [
 // Deepgram commits: stable chunks stream out at once, but if he talks on without a pause
 // (no is_final yet) the tail is committed anyway after a few seconds, so white text never lags far.
 const DG_COMMIT_MAX_MS = 2500, DG_COMMIT_MIN_WORDS = 4, DG_COMMIT_KEEP = 3, DG_HOLD_MAX = 14;
-// self-recovery: this much speech-level audio with no words back means Deepgram went blank
-const BLANK_MS = 2500, VOICED_RMS = 0.02, RING_SEC = 12, RECOVER_GAP_MS = 6000;
+// self-recovery: this much speech-level audio with no words back means Deepgram may have gone blank. Music also
+// looks like that (Deepgram rightly returns nothing for a song), and recovering every few seconds through a song
+// buried the live audio under resent audio (log, Dec 2026: 8 recoveries in 3 min, up to 8.5 s stuck uploading).
+// So each recovery that turns up no words doubles the wait before the next one (up to 30 s); any word resets it.
+// A recovery resends at most RECOVER_MAX_SEC; after a dropped connection, at most DROP_MAX_SEC of unsent audio.
+const BLANK_MS = 2500, BLANK_MAX_MS = 30000, VOICED_RMS = 0.02, RING_SEC = 12, RECOVER_GAP_MS = 6000;
+const RECOVER_MAX_SEC = 2, DROP_MAX_SEC = 6;
 
 // Where a running sentence may be cut into a finished piece. Never inside a spoken number or right after a
 // reference word: "…Ephesians four thirty" | "two" made the finished piece say Ephesians 4:30 and pull 4:32 off
@@ -262,75 +484,105 @@ export class DeepgramListener {
     this.pendingSince = 0;
     this.chunkDone = 0; // words of Deepgram's current chunk already handed over
     this.held = []; // words Deepgram locked in since his last real pause (still grey)
-    this.ring = []; // the last ~12 s of audio sent, so a fresh connection can be given what the old one missed
-    this.voicedBlank = 0; // ms of speech-level audio sent since Deepgram last returned any words
-    this.lastTextAt = performance.now();
+    this.voicedBlank = 0; // ms of speech-level audio that actually left since Deepgram last returned any words
+    this.blankMs = BLANK_MS; // how long that may run before a recovery (doubles after each one that finds nothing)
+    this.lastTextAt = clock();
     this.lastRecover = 0;
+    this.buffered = 0; // bytes still waiting in the upload
+    this.sock = null; // the connection in use (an id in the audio Worker)
     this.recentWhite = []; // last words turned white: a resent stretch doesn't repeat them
   }
 
   async start(stream) {
     this.running = true;
-    this.ctx = new AudioContext();
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-    await this.ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-    this.src = this.ctx.createMediaStreamSource(stream);
-    this.node = new AudioWorkletNode(this.ctx, 'pneuma-tap');
-    const mute = this.ctx.createGain();
-    mute.gain.value = 0;
-    this.src.connect(this.node).connect(mute).connect(this.ctx.destination);
-    this.ratio = this.ctx.sampleRate / RATE;
-    this.carry = 0;
-    this.out = [];
-    this.node.port.onmessage = (e) => this.push(e.data);
-    await this.connect();
-    this.keepAlive = setInterval(() => { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ type: 'KeepAlive' })); }, 4000);
-    this.commitTimer = setInterval(() => { if (this.running) { this.maybeCommit(); this.watchBlank(); } }, 1000);
-    logListen('start', { listener: 'deepgram' });
+    this.tokens = new TokenCache('/api/deepgram-token', 20000, 'Deepgram'); // Deepgram tokens last 30 s
+    this.pipe = new AudioPipe({
+      chunkMs: 100, ringSec: RING_SEC,
+      onChunk: (c) => this.chunk(c),
+      onMessage: (id, data) => {
+        if (id !== this.sock) return; // a connection being replaced: its last words were already flushed
+        const m = JSON.parse(data);
+        logListen('dg', { type: m.type, final: m.is_final, speech_final: m.speech_final, start: m.start, dur: m.duration, text: m.channel?.alternatives?.[0]?.transcript });
+        this.message(m);
+      },
+      onClose: (id, code, reason) => this.dropped(id, code, reason),
+      onReplayed: (id, sec) => logListen('resent', { sec }),
+    });
+    await this.pipe.start(stream);
+    await this.connect({ unsent: true, maxSec: DROP_MAX_SEC }); // also sends what he said while it was connecting
+    this.keepAlive = setInterval(() => {
+      for (const id of [this.sock, this.spare]) if (id != null) this.pipe.text(id, JSON.stringify({ type: 'KeepAlive' }));
+    }, 4000);
+    this.commitTimer = setInterval(() => {
+      if (!this.running) return;
+      this.maybeCommit(); this.watchBlank(); this.tokens.warm(); this.ensureSpare();
+    }, 1000);
+    logListen('start', { listener: 'deepgram', rate: this.pipe.ctx.sampleRate });
   }
 
-  async connect() {
-    const r = await fetch('/api/deepgram-token');
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || !d.token) throw new Error(d.error || 'could not get a Deepgram token');
+  async openSocket() {
+    const token = await this.tokens.get();
     const params = new URLSearchParams({
       model: 'nova-3', language: 'en', smart_format: 'true', punctuate: 'true', interim_results: 'true',
       endpointing: '300', utterance_end_ms: '1000', vad_events: 'true',
       encoding: 'linear16', sample_rate: String(RATE), channels: '1',
     });
     for (const k of this.keyterms ?? KEYTERMS) params.append('keyterm', k);
-    const ws = new WebSocket(`wss://api.deepgram.com/v1/listen?${params}`, ['bearer', d.token]);
-    ws.binaryType = 'arraybuffer';
-    this.ws = ws;
-    this.chunkDone = 0; // a new connection starts a new chunk
-    this.heardBest = null; this.flushed = null; // its audio timestamps start again from 0
-    await new Promise((ok, fail) => {
-      ws.onopen = ok;
-      ws.onerror = () => fail(new Error('could not connect to Deepgram'));
-    });
-    this.onStatus?.('connected');
-    this.replay();
-    ws.onmessage = (e) => {
-      const m = JSON.parse(e.data);
-      logListen('dg', { type: m.type, final: m.is_final, speech_final: m.speech_final, start: m.start, dur: m.duration, text: m.channel?.alternatives?.[0]?.transcript });
-      this.message(m);
-    };
-    ws.onerror = () => {};
-    ws.onclose = (e) => {
-      logListen('close', { code: e.code, reason: e.reason });
-      if (!this.running) return;
-      this.flush(); // commit the trailing tail so words aren't lost across the reconnect
-      const recovering = e.code === 4000;
-      if (!recovering) this.onError?.(`connection closed (${e.code}${e.reason ? ' ' + e.reason : ''}), reconnecting`);
-      if (this.replayFrom == null) this.replayFrom = -1; // a dropped connection: resend just what never went out
+    return this.pipe.open(`wss://api.deepgram.com/v1/listen?${params}`, { protocols: ['bearer', token] })
+      .catch(() => { throw new Error('could not connect to Deepgram'); });
+  }
+
+  // A second connection kept open (KeepAlive, no audio) next to the live one. Opening one takes a token (0.8–6 s
+  // from a church network) and a handshake (~0.9 s); with a spare waiting, a drop or a recovery switches over at once.
+  async ensureSpare() {
+    if (!this.running || this.spare != null || this.spareOpening || clock() - (this.spareTried || 0) < 5000) return;
+    this.spareOpening = true; this.spareTried = clock();
+    try {
+      const id = await this.openSocket();
+      if (!this.running || this.spare != null) { this.pipe.close(id); return; }
+      this.spare = id;
+    } catch {} finally { this.spareOpening = false; }
+  }
+
+  // Switches to a new connection (the spare if one is waiting) only once it's open, so the old one keeps hearing
+  // (and answering) meanwhile.
+  async connect(replay = { unsent: true, maxSec: DROP_MAX_SEC }) {
+    this.connecting = true;
+    try {
+      let id = this.spare;
+      this.spare = null;
+      if (id == null) id = await this.openSocket();
+      if (!this.running) { this.pipe.close(id); return; }
+      const old = this.sock;
+      if (old != null) {
+        this.flush(); // commit the old connection's tail before the seam
+        this.pipe.close(old, { text: JSON.stringify({ type: 'CloseStream' }) });
+        logListen('close', { code: 4000, reason: 'replaced' });
+      }
+      this.sock = id;
+      this.chunkDone = 0; // a new connection starts a new chunk
+      this.heardBest = null; this.flushed = null; // its audio timestamps start again from 0
       this.junction = this.recentWhite.slice(-8);
-      const retry = (n) => this.running && this.ws?.readyState !== 1 && this.connect().catch((err) => {
-        this.onError?.(err.message);
-        if (n < 20) setTimeout(() => retry(n + 1), Math.min(5000, 500 * (n + 1)));
-      });
-      setTimeout(() => retry(0), recovering ? 0 : 300);
-    };
+      // a fresh connection takes a couple of seconds to send its first words: that's not going blank
+      this.voicedBlank = 0; this.graceUntil = clock() + 2000;
+      this.pipe.use(id, replay);
+      this.onStatus?.('connected');
+    } finally {
+      this.connecting = false;
+    }
+    this.spareTried = 0;
+    this.ensureSpare();
+  }
+
+  dropped(id, code, reason) {
+    if (id === this.spare) { this.spare = null; return; } // the standby closed: another opens on the next tick
+    if (id !== this.sock) return; // one we replaced on purpose
+    logListen('close', { code, reason, spare: this.spare != null });
+    this.sock = null;
+    if (!this.running) return;
+    this.flush(); // commit the trailing tail so words aren't lost across the reconnect
+    this.onError?.(`connection closed (${code}${reason ? ' ' + reason : ''}), reconnecting`);
+    reconnect(this, this.spare != null ? 0 : 100);
   }
 
   // Deepgram locks in a few words at every short breath (is_final) and says when he has really paused
@@ -343,7 +595,7 @@ export class DeepgramListener {
     if (m.type === 'UtteranceEnd') return this.flush();
     if (m.type !== 'Results') return;
     let words = (m.channel?.alternatives?.[0]?.transcript || '').trim().split(/\s+/).filter(Boolean);
-    if (words.length) { this.voicedBlank = 0; this.lastTextAt = performance.now(); }
+    if (words.length) { this.voicedBlank = 0; this.lastTextAt = clock(); this.blankMs = BLANK_MS; }
     // first words after a reconnect: the resent audio starts a little before where the words stopped, so the
     // words already turned white at the seam are skipped once (only here, so a repeated "holy" is never eaten)
     if (words.length && this.junction?.length) {
@@ -426,57 +678,31 @@ export class DeepgramListener {
 
   // Deepgram sometimes goes blank: its voice detector hears him, but it returns no words for seconds on end (a
   // log showed 4 s of empty results right after "What is", taking "an anchor? 2 Thessalonians 2:13…" with it).
-  // After 4 s of speech with no words back, a fresh connection is opened and given the audio from where the
-  // words stopped, so that stretch is transcribed after all (a second or two late) instead of lost.
+  // Then a fresh connection is opened next to the live one and given the last moments before the words stopped,
+  // so that stretch is transcribed after all instead of lost. Never while the upload is backed up: audio still
+  // waiting to leave isn't Deepgram going blank, and resending would only pile more on.
   watchBlank() {
-    if (this.ws?.readyState !== 1 || this.voicedBlank < BLANK_MS) return;
-    const now = performance.now();
+    if (this.sock == null || this.connecting || this.voicedBlank < this.blankMs || this.buffered > 8000) return;
+    const now = clock();
     if (now - this.lastRecover < RECOVER_GAP_MS) return;
     this.lastRecover = now;
-    this.replayFrom = this.lastTextAt - 600;
-    logListen('recover', { blankMs: Math.round(this.voicedBlank), resendSec: +((now - this.replayFrom) / 1000).toFixed(1) });
+    const since = Math.max(this.lastTextAt - 600, now - RECOVER_MAX_SEC * 1000);
+    logListen('recover', { blankMs: Math.round(this.voicedBlank), waited: this.blankMs, resendSec: +((now - since) / 1000).toFixed(1) });
     this.voicedBlank = 0;
-    try { this.ws.close(4000, 'blank'); } catch {}
+    this.blankMs = Math.min(BLANK_MAX_MS, this.blankMs * 2); // words coming back reset this
+    this.connect({ unsent: true, since, maxSec: RECOVER_MAX_SEC }).catch((err) => this.onError?.(err.message));
   }
 
-  // a new connection is open: send it the audio it needs before the live audio carries on
-  replay() {
-    const from = this.replayFrom;
-    this.replayFrom = null;
-    if (from == null) return;
-    const since = performance.now() - RING_SEC * 1000;
-    const list = this.ring.filter((c) => c.t >= since && (from === -1 ? !c.sent : c.t >= from || !c.sent));
-    for (const c of list) { this.ws.send(c.pcm.buffer); c.sent = true; }
-    if (list.length) logListen('resent', { sec: +(list.length / 10).toFixed(1) });
-  }
-
-  push(frame) {
-    // audio health for the log: the page held the mic audio back (stall), or the upload is falling behind (queued)
-    const now = performance.now();
-    if (this.lastFrameAt && now - this.lastFrameAt > 250) logListen('stall', { ms: Math.round(now - this.lastFrameAt) });
-    this.lastFrameAt = now;
-    if (this.ws?.bufferedAmount > 64000 && now - (this.queuedLogAt || 0) > 2000) { this.queuedLogAt = now; logListen('queued', { bytes: this.ws.bufferedAmount, sec: +(this.ws.bufferedAmount / (RATE * 2)).toFixed(1) }); }
-    if (this.ws && this.ws.readyState !== 1 && now - (this.droppedLogAt || 0) > 1000) { this.droppedLogAt = now; logListen('audio-dropped', { state: this.ws.readyState }); }
-    let pos = this.carry;
-    while (pos + this.ratio <= frame.length) {
-      let s = 0; const a = Math.floor(pos), b = Math.floor(pos + this.ratio);
-      for (let i = a; i < b; i++) s += frame[i];
-      this.out.push(s / Math.max(1, b - a));
-      pos += this.ratio;
-    }
-    this.carry = pos - frame.length;
-    if (this.out.length < RATE / 10) return; // send every ~100 ms
-    const pcm = new Int16Array(this.out.length);
-    for (let i = 0; i < this.out.length; i++) pcm[i] = Math.max(-1, Math.min(1, this.out[i])) * 0x7fff;
-    this.out = [];
-    let e = 0; for (let i = 0; i < pcm.length; i += 4) e += (pcm[i] / 32768) ** 2;
-    const chunk = { t: performance.now(), pcm, sent: false };
-    this.ring.push(chunk);
-    if (this.ring.length > RING_SEC * 10) this.ring.shift();
-    if (this.ws?.readyState === 1 && this.replayFrom == null) {
-      this.ws.send(pcm.buffer); chunk.sent = true;
-      if (Math.sqrt(e / (pcm.length / 4)) > VOICED_RMS) this.voicedBlank += pcm.length / (RATE / 1000);
-    }
+  // a note from the audio Worker for every ~100 ms chunk
+  chunk(c) {
+    const now = clock();
+    // audio health for the log: the audio thread held the mic audio back (stall), or the upload is behind (queued)
+    if (c.gap > 250) logListen('stall', { ms: Math.round(c.gap) });
+    if (c.buffered > 64000 && now - (this.queuedLogAt || 0) > 2000) { this.queuedLogAt = now; logListen('queued', { bytes: c.buffered, sec: +(c.buffered / (RATE * 2)).toFixed(1) }); }
+    if (!c.sent && now - (this.droppedLogAt || 0) > 1000) { this.droppedLogAt = now; logListen('audio-held', { connecting: !!this.connecting }); }
+    this.buffered = c.buffered;
+    // only speech-level audio that has actually left counts towards "Deepgram went blank"
+    if (c.sent && c.buffered < 8000 && c.rms > VOICED_RMS && now > (this.graceUntil || 0)) this.voicedBlank += c.ms;
   }
 
   stop() {
@@ -485,9 +711,11 @@ export class DeepgramListener {
     clearInterval(this.keepAlive);
     clearInterval(this.commitTimer);
     this.flush();
-    try { this.ws?.send(JSON.stringify({ type: 'CloseStream' })); } catch {}
-    try { this.ws?.close(); } catch {}
-    try { this.node.port.onmessage = null; this.src.disconnect(); this.node.disconnect(); this.ctx.close(); } catch {}
+    this.pipe?.close(this.sock, { text: JSON.stringify({ type: 'CloseStream' }) });
+    this.pipe?.close(this.spare);
+    this.sock = null; this.spare = null;
+    this.pipe?.stop();
+    this.tokens?.stop();
   }
 }
 
@@ -507,49 +735,54 @@ export class AssemblyAIListener {
 
   async start(stream) {
     this.running = true;
-    this.ctx = new AudioContext();
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-    await this.ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-    this.src = this.ctx.createMediaStreamSource(stream);
-    this.node = new AudioWorkletNode(this.ctx, 'pneuma-tap');
-    const mute = this.ctx.createGain();
-    mute.gain.value = 0;
-    this.src.connect(this.node).connect(mute).connect(this.ctx.destination);
-    this.ratio = this.ctx.sampleRate / RATE;
-    this.carry = 0;
-    this.out = [];
-    this.backlog = []; // audio heard while (re)connecting: sent once the connection is open, so his first words aren't lost
-    this.node.port.onmessage = (e) => this.push(e.data);
+    this.sock = null; this.sentMs = 0; this.buffered = 0;
+    this.tokens = new TokenCache('/api/assembly-token', 45000, 'AssemblyAI'); // tokens last 60 s
+    // audio heard while (re)connecting stays in the Worker (last 5 s) and goes out once the connection is open
+    this.pipe = new AudioPipe({
+      chunkMs: 50, ringSec: 5, // AssemblyAI recommends 50–100 ms per message
+      onChunk: (c) => { this.buffered = c.buffered; if (c.sent) this.sentMs = c.sentMs; },
+      onMessage: (id, data) => { if (id === this.sock) this.message(JSON.parse(data)); },
+      onClose: (id, code, reason) => {
+        if (id !== this.sock) return;
+        this.sock = null;
+        if (!this.running) return;
+        this.finishTurn(this.lastWords || []); // what was heard so far still counts
+        this.onError?.(`connection closed (${code}${reason ? ' ' + reason : ''}), reconnecting`);
+        reconnect(this);
+      },
+    });
+    await this.pipe.start(stream);
     await this.connect();
+    // the status used to update only when a Turn arrived, so a backed-up upload looked frozen at the last value
+    this.statusTimer = setInterval(() => {
+      if (!this.running) return;
+      this.tokens.warm();
+      const buffered = this.buffered;
+      const behind = Math.max(0, this.sentMs - this.newest) / 1000;
+      const msg = `${behind.toFixed(1)}s behind${buffered > 32000 ? ` · ${(buffered / 32000).toFixed(1)}s audio stuck uploading` : ''}`;
+      this.onStatus?.(msg);
+      logListen('as', { behind: +behind.toFixed(2), buffered, sentMs: Math.round(this.sentMs), newest: Math.round(this.newest) });
+    }, 1000);
   }
 
   async connect() {
-    const r = await fetch('/api/assembly-token');
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || !d.token) throw new Error(d.error || 'could not get an AssemblyAI token');
-    const params = new URLSearchParams({ sample_rate: String(RATE), speech_model: this.model, token: d.token });
-    if (this.mode) params.set('mode', this.mode);
-    if (this.keyterms?.length) params.set('keyterms_prompt', JSON.stringify(this.keyterms));
-    const ws = new WebSocket(`wss://streaming.assemblyai.com/v3/ws?${params}`);
-    ws.binaryType = 'arraybuffer';
-    this.ws = ws;
-    await new Promise((ok, fail) => {
-      ws.onopen = ok;
-      ws.onerror = () => fail(new Error('could not connect to AssemblyAI'));
-    });
-    // a new connection counts time from zero again
-    this.turn = null; this.closed = -1; this.done = []; this.doneEnd = -1; this.sentMs = 0; this.statusAt = 0;
-    for (const b of this.backlog.splice(0)) this.send(b);
-    this.onStatus?.('connected');
-    ws.onmessage = (e) => this.message(JSON.parse(e.data));
-    ws.onerror = () => {};
-    ws.onclose = (e) => {
-      if (!this.running) return;
-      this.finishTurn(this.lastWords || []); // what was heard so far still counts
-      this.onError?.(`connection closed (${e.code}${e.reason ? ' ' + e.reason : ''}), reconnecting`);
-      setTimeout(() => this.running && this.connect().catch((err) => this.onError?.(err.message)), 300);
-    };
+    this.connecting = true;
+    try {
+      const token = await this.tokens.get();
+      const params = new URLSearchParams({ sample_rate: String(RATE), speech_model: this.model, token });
+      if (this.mode) params.set('mode', this.mode);
+      if (this.keyterms?.length) params.set('keyterms_prompt', JSON.stringify(this.keyterms));
+      const id = await this.pipe.open(`wss://streaming.assemblyai.com/v3/ws?${params}`)
+        .catch(() => { throw new Error('could not connect to AssemblyAI'); });
+      if (!this.running) { this.pipe.close(id); return; }
+      // a new connection counts time from zero again
+      this.turn = null; this.closed = -1; this.done = []; this.doneEnd = -1; this.sentMs = 0; this.newest = 0; this.statusAt = 0;
+      this.sock = id;
+      this.pipe.use(id, { unsent: true, maxSec: 5 });
+      this.onStatus?.('connected');
+    } finally {
+      this.connecting = false;
+    }
   }
 
   /** words to expect: the Greek/Hebrew words of the verse on screen ("aphesis", not "a phrase… a degree") */
@@ -557,9 +790,7 @@ export class AssemblyAIListener {
     const terms = [...new Set(list)].slice(0, 100);
     if (JSON.stringify(terms) === JSON.stringify(this.keyterms || [])) return;
     this.keyterms = terms;
-    if (this.ws?.readyState === 1) {
-      try { this.ws.send(JSON.stringify({ type: 'UpdateConfiguration', keyterms_prompt: terms })); } catch {}
-    }
+    if (this.sock != null) this.pipe.text(this.sock, JSON.stringify({ type: 'UpdateConfiguration', keyterms_prompt: terms }));
   }
 
   message(m) {
@@ -571,11 +802,8 @@ export class AssemblyAIListener {
     if (m.turn_order !== this.turn) { if (this.turn != null) this.finishTurn(this.lastWords || []); this.turn = m.turn_order; this.done = []; this.doneEnd = -1; }
     this.lastWords = words;
     const newest = words.length ? words[words.length - 1].end : 0;
-    if (newest && performance.now() - this.statusAt > 1000) {
-      this.statusAt = performance.now();
-      const behind = Math.max(0, this.sentMs - newest) / 1000;
-      this.onStatus?.(`${behind.toFixed(1)}s behind`);
-    }
+    if (newest) this.newest = newest;
+    logListen('as', { type: m.type, turn: m.turn_order, eot: !!m.end_of_turn, words: words.length, newest: Math.round(newest), sentMs: Math.round(this.sentMs), buffered: this.buffered, text: (m.transcript || '').slice(-80) });
     if (m.end_of_turn) { this.finishTurn(words); this.closed = m.turn_order; this.turn = null; return; }
     let k = this.cut(words);
     const settled = [];
@@ -613,35 +841,15 @@ export class AssemblyAIListener {
     this.lastWords = []; this.done = []; this.doneEnd = -1;
   }
 
-  send(pcm) {
-    this.ws.send(pcm);
-    this.sentMs += (pcm.byteLength / 2 / RATE) * 1000;
-  }
-
-  push(frame) {
-    let pos = this.carry;
-    while (pos + this.ratio <= frame.length) {
-      let s = 0; const a = Math.floor(pos), b = Math.floor(pos + this.ratio);
-      for (let i = a; i < b; i++) s += frame[i];
-      this.out.push(s / Math.max(1, b - a));
-      pos += this.ratio;
-    }
-    this.carry = pos - frame.length;
-    if (this.out.length < RATE / 20) return; // send every ~50 ms (AssemblyAI recommends 50–100 ms)
-    const pcm = new Int16Array(this.out.length);
-    for (let i = 0; i < this.out.length; i++) pcm[i] = Math.max(-1, Math.min(1, this.out[i])) * 0x7fff;
-    this.out = [];
-    if (this.ws?.readyState === 1) this.send(pcm.buffer);
-    else { this.backlog.push(pcm.buffer); if (this.backlog.length > 100) this.backlog.shift(); } // keep the last ~5 s
-  }
-
   stop() {
     if (!this.running) return;
     this.running = false;
+    clearInterval(this.statusTimer);
     this.finishTurn(this.lastWords || []);
-    try { this.ws?.send(JSON.stringify({ type: 'Terminate' })); } catch {}
-    try { this.ws?.close(); } catch {}
-    try { this.node.port.onmessage = null; this.src.disconnect(); this.node.disconnect(); this.ctx.close(); } catch {}
+    this.pipe?.close(this.sock, { text: JSON.stringify({ type: 'Terminate' }) });
+    this.sock = null;
+    this.pipe?.stop();
+    this.tokens?.stop();
   }
 }
 
@@ -659,50 +867,46 @@ export class ElevenLabsListener {
 
   async start(stream) {
     this.running = true;
-    this.ctx = new AudioContext();
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-    await this.ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-    this.src = this.ctx.createMediaStreamSource(stream);
-    this.node = new AudioWorkletNode(this.ctx, 'pneuma-tap');
-    const mute = this.ctx.createGain();
-    mute.gain.value = 0;
-    this.src.connect(this.node).connect(mute).connect(this.ctx.destination);
-    this.ratio = this.ctx.sampleRate / RATE;
-    this.carry = 0;
-    this.out = [];
-    this.backlog = [];
-    this.node.port.onmessage = (e) => this.push(e.data);
+    this.sock = null; this.openSec = 0; this.partial = '';
+    this.tokens = new TokenCache('/api/elevenlabs-token', 5 * 60000, 'ElevenLabs'); // single-use tokens
+    this.pipe = new AudioPipe({
+      chunkMs: 100, ringSec: 5, format: 'el', // ~100 ms per message, as base64 JSON (built in the Worker)
+      onChunk: (c) => this.chunk(c),
+      onMessage: (id, data) => { if (id === this.sock) this.message(JSON.parse(data)); },
+      onClose: (id, code, reason) => {
+        if (id !== this.sock) return;
+        this.sock = null;
+        if (!this.running) return;
+        if (this.partial) this.onFinal?.(this.partial, { soft: false }); // what was heard so far still counts
+        this.partial = '';
+        this.onError?.(`connection closed (${code}${reason ? ' ' + reason : ''}), reconnecting`);
+        reconnect(this);
+      },
+    });
+    await this.pipe.start(stream);
     await this.connect();
+    this.tokenTimer = setInterval(() => this.tokens.warm(), 5000);
   }
 
   async connect() {
-    const r = await fetch('/api/elevenlabs-token');
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok || !d.token) throw new Error(d.error || 'could not get an ElevenLabs token');
-    const params = new URLSearchParams({
-      model_id: this.model, token: d.token, audio_format: 'pcm_16000', language_code: 'en',
-      commit_strategy: 'vad', vad_silence_threshold_secs: '0.5',
-    });
-    for (const t of this.keyterms || KEYTERMS) params.append('keyterms', t);
-    const ws = new WebSocket(`wss://api.elevenlabs.io/v1/speech-to-text/realtime?${params}`);
-    this.ws = ws;
-    await new Promise((ok, fail) => {
-      ws.onopen = ok;
-      ws.onerror = () => fail(new Error('could not connect to ElevenLabs'));
-    });
-    this.openSec = 0; this.partial = '';
-    for (const b of this.backlog.splice(0)) this.send(b, false);
-    this.onStatus?.('connected');
-    ws.onmessage = (e) => this.message(JSON.parse(e.data));
-    ws.onerror = () => {};
-    ws.onclose = (e) => {
-      if (!this.running) return;
-      if (this.partial) this.onFinal?.(this.partial, { soft: false }); // what was heard so far still counts
-      this.partial = '';
-      this.onError?.(`connection closed (${e.code}${e.reason ? ' ' + e.reason : ''}), reconnecting`);
-      setTimeout(() => this.running && this.connect().catch((err) => this.onError?.(err.message)), 300);
-    };
+    this.connecting = true;
+    try {
+      const token = await this.tokens.get();
+      const params = new URLSearchParams({
+        model_id: this.model, token, audio_format: 'pcm_16000', language_code: 'en',
+        commit_strategy: 'vad', vad_silence_threshold_secs: '0.5',
+      });
+      for (const t of this.keyterms || KEYTERMS) params.append('keyterms', t);
+      const id = await this.pipe.open(`wss://api.elevenlabs.io/v1/speech-to-text/realtime?${params}`)
+        .catch(() => { throw new Error('could not connect to ElevenLabs'); });
+      if (!this.running) { this.pipe.close(id); return; }
+      this.openSec = 0; this.partial = ''; this.commitAsked = false;
+      this.sock = id;
+      this.pipe.use(id, { unsent: true, maxSec: 5 });
+      this.onStatus?.('connected');
+    } finally {
+      this.connecting = false;
+    }
   }
 
   /** words to expect (the verse on screen); ElevenLabs takes them when connecting, so they apply from the next connection */
@@ -724,41 +928,123 @@ export class ElevenLabsListener {
     if (t && /error|exceeded|limited|throttled|overflow|exhausted|unaccepted/.test(t)) this.onError?.(`${t}: ${m.error || m.message || ''}`.trim());
   }
 
-  send(pcm, commit) {
-    let bin = '';
-    const bytes = new Uint8Array(pcm);
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    this.ws.send(JSON.stringify({ message_type: 'input_audio_chunk', audio_base_64: btoa(bin), commit, sample_rate: RATE }));
-    this.openSec += pcm.byteLength / 2 / RATE;
-    if (commit) this.openSec = 0;
-  }
-
-  push(frame) {
-    let pos = this.carry;
-    while (pos + this.ratio <= frame.length) {
-      let s = 0; const a = Math.floor(pos), b = Math.floor(pos + this.ratio);
-      for (let i = a; i < b; i++) s += frame[i];
-      this.out.push(s / Math.max(1, b - a));
-      pos += this.ratio;
+  // a note from the audio Worker per chunk: count how long the segment has been open, and close it at a quiet
+  // moment (the Worker marks the next chunk as the commit)
+  chunk(c) {
+    if (!c.sent) return;
+    this.openSec += c.ms / 1000;
+    if (c.commit) { this.openSec = 0; this.commitAsked = false; return; }
+    if (!this.commitAsked && this.partial && (this.openSec >= COMMIT_MAX_S || (this.openSec >= COMMIT_TRY_S && c.rms < 0.01))) {
+      this.commitAsked = true;
+      this.pipe.commit();
     }
-    this.carry = pos - frame.length;
-    if (this.out.length < RATE / 10) return; // ~100 ms per message
-    let e = 0;
-    const pcm = new Int16Array(this.out.length);
-    for (let i = 0; i < this.out.length; i++) { pcm[i] = Math.max(-1, Math.min(1, this.out[i])) * 0x7fff; e += this.out[i] * this.out[i]; }
-    const quiet = Math.sqrt(e / this.out.length) < 0.01;
-    this.out = [];
-    if (this.ws?.readyState === 1) {
-      const commit = !!this.partial && (this.openSec >= COMMIT_MAX_S || (this.openSec >= COMMIT_TRY_S && quiet));
-      this.send(pcm.buffer, commit);
-    } else { this.backlog.push(pcm.buffer); if (this.backlog.length > 50) this.backlog.shift(); } // keep the last ~5 s
   }
 
   stop() {
     if (!this.running) return;
     this.running = false;
+    clearInterval(this.tokenTimer);
     if (this.partial) this.onFinal?.(this.partial, { soft: false });
-    try { this.ws?.close(); } catch {}
-    try { this.node.port.onmessage = null; this.src.disconnect(); this.node.disconnect(); this.ctx.close(); } catch {}
+    this.pipe?.close(this.sock);
+    this.sock = null;
+    this.pipe?.stop();
+    this.tokens?.stop();
+  }
+}
+
+/* ---------------- Inworld STT live streaming ---------------- */
+// Raw 16 kHz PCM goes up as binary frames every ~100 ms. Inworld sends the open turn as interims (the whole turn each
+// time, isFinal false) and one isFinal result when the turn ends. It ends a turn on a pause; a pastor hardly pauses,
+// so after COMMIT_TRY_S we end it ourselves (endTurn) at the next quiet moment, and always by COMMIT_MAX_S.
+export class InworldListener {
+  constructor({ model, onInterim, onFinal, onStatus, onError }) {
+    Object.assign(this, { model, onInterim, onFinal, onStatus, onError });
+    this.running = false;
+  }
+
+  async start(stream) {
+    this.running = true;
+    this.sock = null; this.openSec = 0; this.partial = ''; this.ending = false;
+    this.tokens = new TokenCache('/api/inworld-token', 4 * 60000, 'Inworld'); // a single-use token per connection
+    this.pipe = new AudioPipe({
+      chunkMs: 100, ringSec: 5, // raw 16 kHz PCM as binary frames, ~100 ms each
+      onChunk: (c) => this.chunk(c),
+      onMessage: (id, data) => { if (id === this.sock) this.message(JSON.parse(data)); },
+      onClose: (id, code, reason) => {
+        if (id !== this.sock) return;
+        this.sock = null;
+        if (!this.running) return;
+        if (this.partial) this.onFinal?.(this.partial, { soft: false }); // what was heard so far still counts
+        this.partial = '';
+        this.onError?.(`connection closed (${code}${reason ? ' ' + reason : ''}), reconnecting`);
+        reconnect(this);
+      },
+    });
+    await this.pipe.start(stream);
+    await this.connect();
+    this.tokenTimer = setInterval(() => this.tokens.warm(), 5000);
+  }
+
+  async connect() {
+    this.connecting = true;
+    try {
+      const token = await this.tokens.get();
+      // Inworld only allows letters, digits, spaces and . , ' ( ) : ! ? ; - in the word hints
+      const prompts = (this.keyterms || KEYTERMS).map((t) => t.replace(/[^\p{L}\p{N} .,'():!?;-]/gu, '').trim()).filter(Boolean).slice(0, 100);
+      const initText = JSON.stringify({
+        transcribeConfig: {
+          modelId: this.model, audioEncoding: 'LINEAR16', sampleRateHertz: RATE, numberOfChannels: 1, language: 'en', prompts,
+          inworldSttV1Config: { maxTurnSilence: 500 },
+        },
+        audioProtocol: 'BINARY',
+      });
+      // the config goes first, the moment it opens, before any audio
+      const id = await this.pipe.open('wss://api.inworld.ai/stt/v1/transcribe:streamBidirectional', { protocols: [`bearer_${token}`], initText })
+        .catch(() => { throw new Error('could not connect to Inworld'); });
+      if (!this.running) { this.pipe.close(id); return; }
+      this.openSec = 0; this.partial = ''; this.ending = false;
+      this.sock = id;
+      this.pipe.use(id, { unsent: true, maxSec: 5 });
+      this.onStatus?.('connected');
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  /** words to expect (the verse on screen); Inworld takes them when connecting, so they apply from the next connection */
+  setKeyterms(list) {
+    this.keyterms = [...new Set([...KEYTERMS, ...list])].slice(0, 100);
+  }
+
+  message(m) {
+    if (m.error) { this.onError?.(`${m.error.code ?? ''} ${m.error.message || ''}`.trim()); return; }
+    const tr = m.result?.transcription;
+    if (!tr) return; // speechStarted / speechStopped / usage
+    const text = (tr.transcript || '').trim();
+    if (!tr.isFinal) { this.partial = text; this.onInterim?.(text); return; }
+    this.partial = ''; this.openSec = 0; this.ending = false;
+    this.onInterim?.('');
+    if (text) this.onFinal?.(text, { soft: false });
+  }
+
+  chunk(c) {
+    if (!c.sent) return;
+    this.openSec += c.ms / 1000;
+    if (this.partial && !this.ending && (this.openSec >= COMMIT_MAX_S || (this.openSec >= COMMIT_TRY_S && c.rms < 0.01))) {
+      this.ending = true; // one endTurn per turn; the final result resets this
+      this.pipe.text(this.sock, JSON.stringify({ endTurn: {} }));
+    }
+  }
+
+  stop() {
+    if (!this.running) return;
+    this.running = false;
+    clearInterval(this.tokenTimer);
+    if (this.partial) this.onFinal?.(this.partial, { soft: false });
+    // let Inworld drain (and count usage) before closing
+    this.pipe?.close(this.sock, { text: JSON.stringify({ closeStream: {} }), delayMs: 1500 });
+    this.sock = null;
+    this.pipe?.stop({ delayMs: 1500 });
+    this.tokens?.stop();
   }
 }
