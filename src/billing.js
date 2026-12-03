@@ -15,7 +15,8 @@
  * page Paystack sends the payer back to, or a card charge.
  *
  * Secrets: SUPABASE_SECRET_KEY (service role, for payments and reminders), PAYSTACK_SECRET_KEY.
- * Email: the EMAIL send_email binding (Cloudflare Email Service); without it, reminders are only logged.
+ * Email: Resend (RESEND_API_KEY secret, sending from EMAIL_FROM on a domain verified in Resend); without the key,
+ * reminders are only logged.
  */
 
 // prices in cedis; included hours and rooms are decided in the database (plan_hours, plan_rooms) and match these
@@ -85,11 +86,16 @@ async function email(env, to, subject, lines, button) {
     ${lines.map((l) => `<p style="margin:0 0 16px">${esc(l)}</p>`).join("")}
     ${button ? `<p style="margin:24px 0"><a href="${esc(button[1])}" style="background:#1d1b18;color:#fff;text-decoration:none;padding:12px 20px;border-radius:999px;display:inline-block">${esc(button[0])}</a></p>` : ""}
     <p style="margin:24px 0 0;color:#8a847a;font-size:13px">Pneuma · ${SITE.replace("https://", "")}</p></div>`;
-  if (!env.EMAIL) { console.log("email (no EMAIL binding):", to.join(", "), subject); return; }
+  if (!env.RESEND_API_KEY) { console.log("email (no RESEND_API_KEY):", to.join(", "), subject); return; }
   try {
-    await env.EMAIL.send({ to, from: { email: env.EMAIL_FROM || "billing@twelvesixeight.com", name: "Pneuma" }, subject, text, html });
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: `Pneuma <${env.EMAIL_FROM || "billing@twelvesixeight.com"}>`, to, subject, text, html }),
+    });
+    if (!res.ok) console.error("email failed", res.status, await res.text());
   } catch (err) {
-    console.error("email failed", err.code, err.message);
+    console.error("email failed", err.message);
   }
 }
 const contacts = async (env, church) => (await adminRpc(env, "billing_contacts", { c: church })) || [];
