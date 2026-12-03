@@ -132,8 +132,23 @@ function enhance(sel) {
       if (i >= 0) { if (!isOpen) open(); setActive(i); }
     }
   });
-  const row = wrap.closest('label.select'); // the whole pill opens it, not just the text
-  if (row) row.addEventListener('click', (e) => { if (!e.target.closest('.dd-btn')) { e.preventDefault(); btn.click(); } });
+  // Clicking a label of the select (its text, the pill around it) must open this menu. Left alone, the browser hands
+  // the click to the hidden native <select> and its own grey system menu pops up.
+  for (const lab of sel.labels || []) {
+    let wasOpen = false; // read before the page-wide click handler closes it
+    lab.addEventListener('pointerdown', () => { wasOpen = !menu.hidden; });
+    lab.addEventListener('click', (e) => {
+      if (e.target.closest('.dd-btn, .dd-menu')) return;
+      e.preventDefault();
+      if (wasOpen) close(); else open();
+      btn.focus();
+    });
+  }
+  // and the native select itself never opens: anything that reaches it goes to the themed menu instead
+  sel.addEventListener('mousedown', (e) => { e.preventDefault(); open(); btn.focus(); });
+  sel.addEventListener('focus', () => btn.focus());
+  sel.addEventListener('keydown', (e) => { e.preventDefault(); btn.focus(); });
+  sel.showPicker = () => open();
   menu.addEventListener('mousemove', (e) => { const el = e.target.closest('.dd-opt'); if (el) setActive(+el.dataset.i, false); });
   menu.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus on the button
   menu.addEventListener('click', (e) => { e.stopPropagation(); const el = e.target.closest('.dd-opt'); if (el) choose(+el.dataset.i); });

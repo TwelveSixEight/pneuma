@@ -192,6 +192,8 @@
       <div class="set-row"><div><b>Interface size</b><p>How big the console looks on this screen. The projector isn’t affected.</p></div>
         <div class="ui-seg" id="uiScale" role="radiogroup" aria-label="Interface size">
           <button type="button" data-v="0.8">80%</button><button type="button" data-v="0.9">90%</button><button type="button" data-v="1">100%</button></div></div>
+      <div class="set-row"><div><b>Tour of the console</b><p>A quick walk through listening, the detected verses and the projector.</p></div>
+        <button type="button" id="tourBtn">Take the tour</button></div>
     </div>
 
     <div class="box" data-pane-box="keyboard" hidden>
@@ -210,11 +212,8 @@
 <section class="page" data-view="account" hidden>
   <div class="page-in narrow">
     <div class="page-head"><div><h1>Account</h1><p id="acctSub">Your sign-in, plan and data.</p></div></div>
-    <div class="box" id="acctBoxWrap">
-      <div class="box-head"><h2>Signed in</h2></div>
-      <div id="acctBox" class="acct-box"></div>
-      <div id="acctLocal" class="acct-local" hidden></div>
-    </div>
+    <div class="box acct-profile" id="acctBox"></div>
+    <div class="box acct-proj" id="projBox" hidden></div>
     <div class="box" id="billing"></div>
     <div class="box">
       <div class="box-head"><h2>Your data</h2></div>

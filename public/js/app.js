@@ -20,6 +20,7 @@ import { record, initSessions, sessionsReady } from './sessions.js';
 import { initPages, renderChurch, go } from './pages.js';
 import { initQuick } from './quick.js';
 import { penLogo } from './logo.js';
+import { startTour, maybeTour } from './tour.js';
 import { openSec } from './layout.js'; // resizable / collapsible panels
 
 const $ = (id) => document.getElementById(id);
@@ -89,7 +90,7 @@ function wipeLive() {
   showSeq++; shownPayload = null; // the version-rewritten copy of the slide is what the TVs were still being sent
   lastWordBase = null;
   ai.finals = [];
-  transcript.innerHTML = EMPTY_TRANSCRIPT; followTranscript = true;
+  transcript.innerHTML = EMPTY_TRANSCRIPT; setFollow(true);
   renderQueue();
   const q = $('queue'); if (q) q.innerHTML = EMPTY_QUEUE;
   if (version.temp) setVersion(version.base, { reshow: false });
@@ -348,6 +349,34 @@ function fixJohn(ref, heard = '') {
   return { ...ref, book: FIRST_JOHN, v2: ref.v2 && ref.v2 <= max ? ref.v2 : null };
 }
 
+// "Isaiah sixty-one" heard as "Isaiah fifty-one": tens that sound alike (fifty/sixty, forty/fifty) and teens vs tens
+// (fifteen/fifty) are the listener's commonest number slip. While a chapter of this book is being preached, a call
+// to its sound-alike chapter with no "turn to / go to" is taken as the chapter he is in. Said again within 90s, it
+// is believed: he really is going there.
+const soundAlike = (a, b) => {
+  if (a === b) return false;
+  const [lo, hi] = a < b ? [a, b] : [b, a];
+  if (lo >= 13 && lo <= 19 && hi === (lo - 10) * 10) return true; // fifteen ↔ fifty
+  return lo >= 20 && lo % 10 === hi % 10 && Math.floor(hi / 10) - Math.floor(lo / 10) === 1; // fifty-one ↔ sixty-one
+};
+let misheard = null;
+function fixSoundAlike(ref, fresh = '', heard = '') {
+  const here = liveVerse() || callCtx();
+  // only a call that says the chapter number counts as hearing it ("Isaiah 51 verse 5"); a bare "verse 4" just
+  // borrows the chapter from the words before it, which may be the slip itself
+  const saidCh = ref && new RegExp(`\\b${ref.ch}\\b`).test(heard);
+  if (saidCh && here && ref.book === here.book && ref.ch === here.ch) misheard = null; // he said the right one again
+  if (!ref || !here?.ch || ref.book !== here.book || !soundAlike(ref.ch, here.ch) || (saidCh && MOVE_CUE.test(fresh))) return ref;
+  const max = verseCount(here.book, here.ch);
+  if (!max || (ref.v1 && ref.v1 > max)) return ref;
+  const key = `${ref.book}:${ref.ch}`;
+  if (saidCh) {
+    if (misheard?.key === key && Date.now() - misheard.at < 90000) { misheard = null; return ref; }
+    misheard = { key, at: Date.now() };
+  }
+  return { ...ref, ch: here.ch, v2: ref.v2 && ref.v2 <= max ? ref.v2 : null };
+}
+
 function itemKey(it) {
   if (it.kind === 'verse') return refLabel(it.ref);
   const base = liveVerse(); // the same word in a new verse is a new word study
@@ -492,6 +521,7 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
     // "come to Hebrews chapter 10": no verse yet, so nothing to show. Remember the chapter: his next "from the
     // verse 1" is Hebrews 10:1 at once. The chapter waits in the list in case the operator wants it up.
     if (!r.ref.v1 && r.confidence !== 'low') {
+      if (!interim) r.ref = fixSoundAlike(r.ref, fresh, r.heard);
       if (!interim) state.cue = { book: r.ref.book, ch: r.ref.ch, at: Date.now() };
       items.push({ kind: 'verse', ...r, confidence: 'low', heard: `${r.heard} (chapter)` });
       continue;
@@ -502,7 +532,7 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
     // always a misheard number ("Isaiah sixty-one" → "Isaiah fifty-one") unless he is sending them there: let the
     // finished words decide, so one bad guess can't anchor every bare "verse 4" after it to the wrong chapter.
     if (interim && live && r.ref.v1 && r.ref.book === live.book && r.ref.ch !== live.ch && !MOVE_CUE.test(fresh)) continue;
-    items.push({ kind: 'verse', ...r, ref: fixJohn(r.ref, r.heard), again });
+    items.push({ kind: 'verse', ...r, ref: fixJohn(interim ? r.ref : fixSoundAlike(r.ref, fresh, r.heard), r.heard), again });
   }
   // several verses in one breath: the one said last is where he's going ("So 1 John 1:9 can't mean that… come to
   // chapter 3, go to verse 5" → 1 John 3:5), so it goes first and is the one put on screen
@@ -1212,18 +1242,39 @@ function setTranscribing(on) {
     interimEl?.classList.remove('transcribing');
   }
 }
-// Follow the newest words unless the operator scrolled up to read back. Whether they did is decided only by
-// their own wheel/touch/drag, never by the gap at the moment text lands: a big sentence (or a smooth scroll
-// still in flight) used to look like "reading back" and the transcript stopped following for good.
-let scrollQueued = false, followTranscript = true;
-const userScrolled = () => requestAnimationFrame(() => {
-  followTranscript = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 60;
-});
-for (const ev of ['wheel', 'touchmove', 'pointerup', 'keyup']) transcript.addEventListener(ev, userScrolled, { passive: true });
+// Follow the newest words unless the operator scrolled up to read back. Scrolling up stops following at once (the
+// wheel used to be checked a frame later, while a smooth scroll had barely moved, so the next word yanked the view
+// back down mid-scroll); scrolling back to the bottom, or the "Latest" pill, follows again. Our own scrolls are
+// told apart from theirs by the position we set, so landing text never looks like "reading back".
+let scrollQueued = false, followTranscript = true, ourTop = -1;
+const latestBtn = document.createElement('button');
+latestBtn.type = 'button';
+latestBtn.className = 'latest-pill';
+latestBtn.hidden = true;
+latestBtn.textContent = '↓ Latest';
+transcript.after(latestBtn);
+function setFollow(on) {
+  followTranscript = on;
+  latestBtn.hidden = on;
+}
+const atBottom = () => transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 24;
+transcript.addEventListener('wheel', (e) => { if (e.deltaY < 0) setFollow(false); }, { passive: true });
+transcript.addEventListener('keydown', (e) => { if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) setFollow(false); });
+transcript.addEventListener('scroll', () => {
+  if (Math.abs(transcript.scrollTop - ourTop) < 2) return; // the scroll we just made
+  ourTop = -1;
+  setFollow(atBottom());
+}, { passive: true });
+latestBtn.addEventListener('click', () => { setFollow(true); scrollTranscript(); });
 function scrollTranscript() {
   if (!followTranscript || scrollQueued) return;
   scrollQueued = true;
-  requestAnimationFrame(() => { scrollQueued = false; transcript.scrollTop = transcript.scrollHeight; });
+  requestAnimationFrame(() => {
+    scrollQueued = false;
+    if (!followTranscript) return;
+    transcript.scrollTop = transcript.scrollHeight;
+    ourTop = transcript.scrollTop;
+  });
 }
 
 /* ---------------- speech input (mic) ---------------- */
@@ -1772,7 +1823,7 @@ const studio = initStudio({
     return service.profile.colors[service.theme][k];
   },
   onSlidesChanged: () => { renderServiceButtons(); renderChurch(); },
-  onProfileChanged: () => { setPreachingNotes(service.profile.preaching); renderSetupNudge(); broadcast(); $('churchName').textContent = service.profile.name || 'Pneuma'; renderChurch(); },
+  onProfileChanged: () => { setPreachingNotes(service.profile.preaching); renderSetupNudge(); broadcast(); $('churchName').textContent = service.profile.name || 'Pneuma'; renderChurch(); renderAccount(); },
 });
 // the Bible under the preview: browse by hand, click a verse to put it up (shift-click for several). Songs and
 // scripture never go up at the same time, so opening it folds Service and Songs away, and they fold it (js/layout.js).
@@ -1922,39 +1973,60 @@ async function loadService() {
   sessionsReady();
   if (document.body.dataset.view === 'church') renderChurch();
   obDone(); // everything is in place: fade the splash / onboarding away
+  if (document.body.dataset.view === 'live' || !document.body.dataset.view) maybeTour(); // first time here: a short walk through the console
 }
 loadService();
 
-// Settings → who's signed in, which church, the projector link for TVs elsewhere, sign out
+// Account → who's signed in and for which church (a profile header), and the projector link for TVs elsewhere
+const ROLE_NAMES = { owner: 'Owner', admin: 'Admin', operator: 'Operator', member: 'Member' };
 function renderAccount() {
-  const box = $('acctBox');
-  box.hidden = !acct.on;
-  $('acctLocal').hidden = acct.on;
+  const p = service.profile, local = service.mode === 'local';
+  const name = (acct.on ? acct.church.name : p.name) || 'Your church';
+  const badge = p.logo
+    ? `<span class="acct-badge has-logo${p.logoOnDark === 'white' ? ' white' : ''}"><img src="${esc(p.logo)}" alt=""></span>`
+    : `<span class="acct-badge">${esc(name.trim()[0]?.toUpperCase() || 'P')}</span>`;
   if (!acct.on) {
-    const local = service.mode === 'local';
-    $('acctBoxWrap').querySelector('h2').textContent = local ? 'This computer' : 'Not signed in';
-    $('acctLocal').innerHTML = local
-      ? `<p>Pneuma is running on this laptop for <b>${esc(service.profile.name || 'your church')}</b>. Slides, songs and sessions are saved in its <b>library</b> folder, and nobody needs to sign in.</p><p class="muted">Accounts are for the online version, where several people and computers share one church.</p>`
-      : '<p>Everything is saved in this browser only. Sign-in arrives with the online version.</p>';
+    $('acctBox').innerHTML = `<div class="acct-head">${badge}
+      <div class="acct-id"><b>${esc(name)}</b><span>${local ? 'Running on this computer' : 'Saved in this browser only'}</span></div></div>
+      <p class="acct-note">${local
+        ? 'Slides, songs and past services are saved in the <b>library</b> folder on this laptop, and nobody needs to sign in. Accounts are for the online version, where several people and computers share one church.'
+        : 'Everything you set up is kept in this browser. Use the online version to share it across computers.'}</p>`;
+    $('projBox').hidden = true;
     return;
   }
-  $('acctBoxWrap').querySelector('h2').textContent = 'Signed in';
   const others = acct.churches.filter((c) => c.id !== acct.church.id);
-  box.innerHTML = `<div class="acct-who"><b>${esc(acct.church.name || 'Your church')}</b><em>${esc(acct.session.user.email)} · ${esc(acct.role)}</em></div>
-    <label class="field"><span>Projector link <em>open it on any TV or computer</em></span>
-      <span class="acct-link"><input readonly value="${esc(projectorLink())}"><button type="button" data-a="copy">Copy</button></span></label>
-    <div class="acct-acts">${['owner', 'admin'].includes(acct.role) ? '<button type="button" data-a="rotate" title="Old TV links stop working">New link</button>' : ''}
-      ${others.length ? `<select data-a="switch"><option value="">Switch church…</option>${others.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>` : ''}
-      <span class="sp"></span><button type="button" data-a="out">Sign out</button></div>`;
+  const role = ROLE_NAMES[acct.role] || acct.role;
+  $('acctBox').innerHTML = `<div class="acct-head">${badge}
+      <div class="acct-id"><b>${esc(name)}</b><span>${esc(acct.session.user.email)}<i class="acct-role">${esc(role)}</i></span></div>
+      <div class="acct-head-acts">
+        ${others.length ? `<select data-a="switch" aria-label="Switch church"><option value="">Switch church…</option>${others.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>` : ''}
+        <button type="button" data-a="out">Sign out</button></div></div>`;
+  const link = projectorLink();
+  const key = acct.church.display_key || '';
+  const shown = link.replace(/^https?:\/\//, '').replace(key, key.length > 12 ? `${key.slice(0, 6)}…${key.slice(-4)}` : key);
+  const canRotate = ['owner', 'admin'].includes(acct.role);
+  $('projBox').hidden = false;
+  $('projBox').innerHTML = `<div class="proj-head"><span class="proj-icon">${icon('tv', 18)}</span>
+      <div><h3>Projector link</h3><p>Open it on the computer connected to the TV, then press F11 for full screen. It shows whatever you put up.</p></div></div>
+    <div class="proj-link"><code title="${esc(link)}">${esc(shown)}</code>
+      <button type="button" class="primary" data-a="copy">Copy link</button>
+      <a class="btn" href="${esc(link)}" target="_blank" rel="noopener">Open</a></div>
+    ${canRotate ? `<div class="proj-foot"><span>Link shared with the wrong person? Make a new one; TVs on the old link stop showing slides.</span>
+      <button type="button" class="ghost-danger" data-a="rotate">Make a new link</button></div>` : ''}`;
 }
-$('acctBox').onclick = async (e) => {
+async function accountAction(e) {
   const btn = e.target.closest('[data-a]'), a = btn?.dataset.a;
-  if (a === 'copy') { await navigator.clipboard?.writeText(projectorLink()).catch(() => {}); e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = 'Copy'; }, 1500); }
+  if (a === 'copy') {
+    await navigator.clipboard?.writeText(projectorLink()).catch(() => {});
+    btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy link'; }, 1500);
+  }
   if (a === 'out' && await ask(btn, { title: 'Sign out on this computer?', ok: 'Sign out', danger: false })) signOut();
-  if (a === 'rotate' && await ask(btn, { title: 'Make a new projector link?', body: 'TVs using the old link stop showing slides until you open the new one on them.', ok: 'Make new link', danger: false })) {
+  if (a === 'rotate' && await ask(btn, { title: 'Make a new projector link?', body: 'TVs using the old link stop showing slides until you open the new one on them.', ok: 'Make new link', danger: true })) {
     try { await newProjectorLink(); renderAccount(); broadcast(); notify('ok', 'New projector link made', 'Open it on each TV; the old link has stopped working.'); } catch (err) { showError(err, { context: 'Couldn’t make a new link' }); }
   }
-};
+}
+$('acctBox').onclick = accountAction;
+$('projBox').onclick = accountAction;
 $('acctBox').onchange = (e) => { if (e.target.dataset.a === 'switch' && e.target.value) switchChurch(e.target.value); };
 
 /* ---------------- your own songs and slides ---------------- */
@@ -2082,12 +2154,23 @@ fillVersions();
 preload(version.key);
 $('version').onchange = () => { showError(''); setVersion($('version').value); };
 enhanceSelects();
+$('tourBtn').onclick = () => { go('live'); setTimeout(() => startTour(), 250); };
 
+// Defaults: AssemblyAI 3.6 Pro listening and Jev alone deciding (Dec 2026). Applied once to computers that had
+// other choices saved; after that, whatever the operator picks in Settings is remembered.
+const DEFAULT_ENGINE = 'jev', DEFAULT_LISTENER = 'assembly36';
+try {
+  if (localStorage.getItem('pneuma-defaults') !== '2026-12') {
+    localStorage.setItem('pneuma-engine', DEFAULT_ENGINE);
+    localStorage.setItem('pneuma-listener4', DEFAULT_LISTENER);
+    localStorage.setItem('pneuma-defaults', '2026-12');
+  }
+} catch {}
 // AI engine picker (remembered per computer)
 for (const [k, e] of Object.entries(ENGINES)) $('engine').add(new Option(`AI: ${e.label}`, k));
-let savedEngine = 'both';
-try { savedEngine = localStorage.getItem('pneuma-engine') || 'both'; } catch {}
-$('engine').value = ENGINES[savedEngine] ? savedEngine : 'both';
+let savedEngine = DEFAULT_ENGINE;
+try { savedEngine = localStorage.getItem('pneuma-engine') || DEFAULT_ENGINE; } catch {}
+$('engine').value = ENGINES[savedEngine] ? savedEngine : DEFAULT_ENGINE;
 $('engine').onchange = () => { try { localStorage.setItem('pneuma-engine', $('engine').value); } catch {} ai.warnedFallback = false; setAIStatus(''); };
 try {
   const st = await (await fetch('/api/status')).json();
@@ -2098,10 +2181,10 @@ try {
   if (st.hasYouVersion) loadYouVersion().then((added) => { if (added.length) fillVersions(); });
 } catch { ai.hasKey = false; }
 if (!ai.hasKey) setAIStatus('AI off: start with start.sh and put your OpenRouter key in .env', true);
-// listener: what this computer used last, else Whisper turbo on Groq
+// listener: what this computer used last, else AssemblyAI 3.6 Pro (Whisper on Groq if there's no AssemblyAI key)
 let savedListener = null;
 try { savedListener = localStorage.getItem('pneuma-listener4'); } catch {}
-$('listener').value = LISTENERS[savedListener] ? savedListener : 'whisper';
+$('listener').value = LISTENERS[savedListener] ? savedListener : DEFAULT_LISTENER;
 if ($('listener').value === 'deepgram' && !ai.hasDeepgram) $('listener').value = 'whisper';
 if (LISTENERS[$('listener').value]?.kind === 'assemblyai' && !ai.hasAssembly) $('listener').value = 'whisper';
 // The listener works in any modern browser.
