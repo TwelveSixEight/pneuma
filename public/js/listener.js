@@ -713,6 +713,10 @@ export class DeepgramListener {
 // matched by when they were said: once a word is SETTLE_MS behind the newest one it's taken as finished, and
 // anything that started before the last finished word is never handed over again.
 const SETTLE_MS = 1400, SETTLE_MIN = 4;
+// Shouts, "amen"s and extra voices fill the pauses, so AssemblyAI keeps the turn open and no newer word arrives to
+// settle the last ones: they stayed grey (and the AI never saw them) until the noise stopped. Audio we have sent
+// counts as time passing too, less this much for the trip to the server and back.
+const SERVER_LAG_MS = 1000;
 const norm = (t) => t.toLowerCase().replace(/[^a-z0-9']/g, '');
 export class AssemblyAIListener {
   constructor({ model, mode, onInterim, onFinal, onStatus, onError }) {
@@ -744,6 +748,8 @@ export class AssemblyAIListener {
     this.statusTimer = setInterval(() => {
       if (!this.running) return;
       this.tokens.warm();
+      // no new words for a while but audio still going: settle what is old enough (see SERVER_LAG_MS)
+      if (this.turn != null && this.lastWords?.length && this.sentMs - this.newest > SETTLE_MS + SERVER_LAG_MS) this.settle(this.lastWords, true);
       const buffered = this.buffered;
       const behind = Math.max(0, this.sentMs - this.newest) / 1000;
       const msg = `${behind.toFixed(1)}s behind${buffered > 32000 ? ` · ${(buffered / 32000).toFixed(1)}s audio stuck uploading` : ''}`;
@@ -792,10 +798,17 @@ export class AssemblyAIListener {
     if (newest) this.newest = newest;
     logListen('as', { type: m.type, turn: m.turn_order, eot: !!m.end_of_turn, words: words.length, newest: Math.round(newest), sentMs: Math.round(this.sentMs), buffered: this.buffered, text: (m.transcript || '').slice(-80) });
     if (m.end_of_turn) { this.finishTurn(words); this.closed = m.turn_order; this.turn = null; return; }
+    this.settle(words);
+  }
+
+  // hand over the words that are old enough to be sure of; the rest stay grey
+  settle(words, idle = false) {
+    const now = Math.max(this.newest, this.sentMs - SERVER_LAG_MS);
     let k = this.cut(words);
     const settled = [];
-    while (k < words.length && words[k].end <= newest - SETTLE_MS) settled.push(words[k++]);
-    if (settled.length >= SETTLE_MIN) this.handOver(settled, true);
+    while (k < words.length && words[k].end <= now - SETTLE_MS) settled.push(words[k++]);
+    // a pause full of noise: the last few words go too, however few (normally 4 are needed so a sentence isn't cut up)
+    if (settled.length >= SETTLE_MIN || (idle && settled.length)) this.handOver(settled, true);
     else k -= settled.length;
     this.onInterim?.(words.slice(k).map((w) => w.text).join(' '));
   }

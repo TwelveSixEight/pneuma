@@ -1373,3 +1373,7 @@ html.booting .rail, html.booting .shell { display: none !important; }
 .tour-skip:hover { color: var(--fg); background: none; }
 .tour-block.out, .tour-spot.out, .tour-card.out { opacity: 0; transition: opacity .18s ease-out; }
 @keyframes tour-fade { from { opacity: 0; } }
+
+/* Detected: why a confident pick stayed in the list */
+.card .waited { display: block; margin: 2px 0 4px; font: 500 11px/1.4 var(--mono); color: #e8c07a; opacity: .85; }
+.card .waited::before { content: '⏸ '; }

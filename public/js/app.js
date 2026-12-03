@@ -615,6 +615,15 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
     fresh.push(it);
     // Auto-project the first confident hit (verses win over word studies said in the same breath)
     const holding = ['song', 'offering', 'logo', 'slide'].includes(state.live?.type) && !state.blank; // operator's slide stays up
+    // a confident pick that stays in the list says why, so the operator (and we) can see which rule held it back
+    if ($('auto').checked && confident && !(it.kind === 'verse' && insideLive(it.ref))) {
+      const opLeft = Math.ceil((ai.operatorHoldUntil - Date.now()) / 1000);
+      const why = holding ? `${state.live.type} is on screen`
+        : opLeft > 0 ? `you chose something, hands off ${opLeft}s more`
+        : !allowAuto ? (Date.now() < (ai.holdUntil || 0) ? 'he just named a verse' : 'a newer verse went up first')
+        : autoDone ? 'another verse from the same words went up' : '';
+      if (why) it.waited = why;
+    }
     if ($('auto').checked && allowAuto && !autoDone && confident && !holding && Date.now() >= ai.operatorHoldUntil) {
       // "42 to 45" is up and he says "42" again: keep the range. Verses come newest first (the last one he said),
       // so when that one is already up, nothing older from the same breath may replace it ("chapter 3… verse 9…
@@ -750,11 +759,15 @@ function handleAIResult(r, seq, engineKey, win = null) {
         const inPassage = home(state.ctx) || home(activeCue());
         let c = inPassage && v.confidence >= HOME_AT ? 'high' : tag(v.confidence);
         if (!c) continue;
+        let waited = c === 'low' ? `needs ${Math.round((inPassage ? HOME_AT : AUTO_AT) * 100)}%` : '';
         // Jev only matches words; it can't tell he announced another book, so a borderline cross-book pick waits
         // in the list — but once it's this sure (quoting-ness × choice already folds both in), trust it like any other.
-        if (engineKey === 'jev' && state.ctx && v.ref.book !== state.ctx.book && v.confidence < JEV_CROSS_BOOK_AT) c = 'low';
-        if (reading && !insideLive(v.ref)) c = 'low'; // he's reading the verse on screen: suggest, don't replace it
-        items.push({ kind: 'verse', ref: v.ref, confidence: c, anchor: named.has(v.ref.book) || activeCue()?.book === v.ref.book, heard: `AI ${Math.round(v.confidence * 100)}%` });
+        if (engineKey === 'jev' && state.ctx && v.ref.book !== state.ctx.book && v.confidence < JEV_CROSS_BOOK_AT) {
+          if (c === 'high') waited = `another book, needs ${Math.round(JEV_CROSS_BOOK_AT * 100)}%`;
+          c = 'low';
+        }
+        if (reading && !insideLive(v.ref)) { if (c === 'high') waited = 'he’s reading the verse on screen'; c = 'low'; } // suggest, don't replace it
+        items.push({ kind: 'verse', ref: v.ref, confidence: c, waited, anchor: named.has(v.ref.book) || activeCue()?.book === v.ref.book, heard: `AI ${Math.round(v.confidence * 100)}%` });
       }
       // "here kai means even": the AI heard which meaning he gave the word on screen
       if (r.swap && state.live?.type === 'wordverse' && (!r.word || r.word.id === state.word?.id)) setSwap(r.swap);
@@ -1060,10 +1073,11 @@ function cardHTML(it, i) {
   if (it.kind === 'verse') {
     const p = versePayload(it.ref);
     const meta = it.heard ? `heard “${it.heard}”` : '';
+    const wait = it.waited && !live && !state.recent.get(it.key ?? itemKey(it))?.shown ? `<span class="waited" title="Why this didn’t go on screen by itself">waited: ${esc(it.waited)}</span>` : '';
     return `<div class="card k-verse ${live ? 'live' : ''}" data-i="${i}" data-key="${key}">
       <div class="top"><span class="chip">${icon('book', 13)}</span>
         <span class="title">${esc(it.ref.v1 ? p.label : `${BOOKS[it.ref.book]} ${it.ref.ch}`)}${badge}${liveTag}</span><span class="meta">${esc(meta)}</span></div>
-      <div class="body">${esc(p.verses.map((v) => v.t).join(' '))}</div></div>`;
+      ${wait}<div class="body">${esc(p.verses.map((v) => v.t).join(' '))}</div></div>`;
   }
   // Greek/Hebrew: the word, how it sounds and what it means in a few words; not the whole dictionary entry
   const e = strongsEntry(it.id), g = strongsPayload(it.id).g || e.d.split(/[;,]/)[0];
@@ -1083,7 +1097,7 @@ function queueSig() {
   if (!state.items.length) return 'empty';
   const liveKey = state.blank ? 'blank' : state.live
     ? (state.live.type === 'verse' ? refLabel(state.live.ref) : state.live.id || state.live.label || state.live.type) : '';
-  return `${state.items.map((it) => `${it.key}|${it.confidence}|${it.heard || it.why || ''}`).join('\n')}\n@${liveKey}`;
+  return `${state.items.map((it) => `${it.key}|${it.confidence}|${it.heard || it.why || ''}|${it.waited || ''}|${state.recent.get(it.key)?.shown ? 1 : 0}`).join('\n')}\n@${liveKey}`;
 }
 function renderQueue() {
   const q = $('queue');
@@ -1378,15 +1392,18 @@ async function startListening() {
   showError('');
   let stream;
   try {
-    // no echo cancellation / noise suppression: they mangle a voice over music; the speech model copes better
-    const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: true };
+    // no echo cancellation / noise suppression: they mangle a voice over music; the speech model copes better.
+    // Auto gain only for the computer's own mic (far from the pulpit, it needs the boost). A mixer feed is already
+    // levelled, and on it a shout or a loud "amen" made the browser turn everything down for seconds after, so
+    // the pastor came through faint and the listener slowed right when it mattered.
     const want = $('audioIn').value;
+    const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: !want };
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: want ? { ...audio, deviceId: { exact: want } } : audio });
     } catch (err) {
       if (!want || err.name === 'NotAllowedError') throw err;
       // the chosen input was unplugged: keep the service going on the default one
-      stream = await navigator.mediaDevices.getUserMedia({ audio });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { ...audio, autoGainControl: true } });
       notice('The chosen audio input isn’t connected, so Pneuma is using the system default. Check the mixer cable.');
     }
     fillInputs(); // labels only appear once the mic is allowed
@@ -1421,8 +1438,8 @@ async function startListening() {
     pro = new DeepgramListener({
       onInterim: (t) => liveInterim(t),
       onFinal: (t, o) => liveFinal(t, o),
-      onStatus: () => setStatus('Listening · Deepgram live', true),
-      onError: (msg) => setStatus(`Listening · Deepgram: ${msg.slice(0, 80)}`, true),
+      onStatus: (s) => { if (s === 'connected') netSay('connected'); setStatus('Listening · Deepgram live', true); },
+      onError: (msg) => { if (/reconnecting/.test(msg)) netSay('lost'); setStatus(`Listening · Deepgram: ${msg.slice(0, 80)}`, true); },
     });
     try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start Deepgram', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
   } else if (asMode()) {
@@ -1434,8 +1451,8 @@ async function startListening() {
       // the listener itself decides which words are finished (by when they were said), so no word counting here
       onInterim: (t) => liveInterim(t),
       onFinal: (t, o) => liveFinal(t, o),
-      onStatus: (s) => setStatus(`Listening · ${name}${s === 'connected' ? '' : ` · ${s}`}`, true),
-      onError: (msg) => setStatus(`Listening · AssemblyAI: ${msg.slice(0, 80)}`, true),
+      onStatus: (s) => { if (s === 'connected') netSay('connected'); setStatus(`Listening · ${name}${s === 'connected' ? '' : ` · ${s}`}`, true); },
+      onError: (msg) => { if (/reconnecting/.test(msg)) netSay('lost'); setStatus(`Listening · AssemblyAI: ${msg.slice(0, 80)}`, true); },
     });
     try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start AssemblyAI', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
   } else if (proMode()) {
@@ -1454,6 +1471,54 @@ async function startListening() {
   }
   setMic(true);
   setStatus('Listening', true);
+  netWatch(true);
+}
+
+/* ---------------- connection watch: say so when the internet drops or crawls ---------------- */
+// The operator can't see the WebSocket. When the line goes, or audio piles up waiting to upload, a card in the
+// corner says what is happening and what still works; when it recovers, a short "back" replaces it.
+const net = { down: false, slow: 0, slowShown: false, lostAt: 0, lostShown: false, timer: 0 };
+const OFFLINE_TEXT = 'Check the Wi-Fi or cable. Search, the Bible and verses you click keep working; listening and the AI wait until it’s back.';
+addEventListener('offline', () => {
+  net.down = true;
+  notify('error', 'This computer is offline', OFFLINE_TEXT, { key: 'net', sticky: true });
+});
+addEventListener('online', () => {
+  if (!net.down) return;
+  net.down = false;
+  notify('ok', 'Back online', listening ? 'Listening picks up where it left off.' : '', { key: 'net' });
+});
+if (navigator.onLine === false) dispatchEvent(new Event('offline'));
+function netSay(what) {
+  if (what === 'lost' && !net.lostAt) net.lostAt = Date.now();
+  if (what === 'connected') {
+    if (net.lostShown && !net.down) notify('ok', 'Reconnected', 'The speech service is hearing the pastor again.', { key: 'net' });
+    net.lostAt = 0; net.lostShown = false;
+  }
+}
+function netWatch(on) {
+  clearInterval(net.timer);
+  Object.assign(net, { slow: 0, slowShown: false, lostAt: 0, lostShown: false });
+  if (!on) { if (!net.down) dismiss('net'); return; }
+  net.timer = setInterval(() => {
+    if (!pro || net.down) return;
+    // a reconnect that takes more than a moment (a blip under 3 s goes unnoticed: the audio is replayed)
+    if (net.lostAt && !net.lostShown && Date.now() - net.lostAt > 3000) {
+      net.lostShown = true;
+      notify('warn', 'Connection to the speech service lost', 'Reconnecting… The audio is kept and sent once it’s back, so the words may arrive late.', { key: 'net', sticky: true });
+      return;
+    }
+    // audio waiting to upload: 16 kHz × 2 bytes = 32000 bytes a second
+    const stuck = (pro.buffered || 0) / 32000;
+    net.slow = stuck >= 1.5 ? net.slow + 1 : 0;
+    if (net.slow >= 2 && !net.slowShown && !net.lostShown) {
+      net.slowShown = true;
+      notify('warn', 'The internet is slow', `Audio is ${stuck.toFixed(1)}s behind getting to the speech service, so verses may go up late. Pneuma catches up by itself when the line clears.`, { key: 'net', sticky: true });
+    } else if (net.slowShown && stuck < 0.5) {
+      net.slowShown = false;
+      notify('ok', 'Connection is back to normal', '', { key: 'net' });
+    }
+  }, 1500);
 }
 
 /* ---------------- audio input picker (mixer feed vs laptop mic) ---------------- */
@@ -1491,6 +1556,7 @@ fillInputs();
 
 function stopListening() {
   listening = false;
+  netWatch(false);
   clearTimeout(interimTimer); // a held reference must not fire (and project) after stop
   dropQueuedInterim();
   setTranscribing(false);
