@@ -5,7 +5,8 @@ import * as store from './store.js';
 import { initStudio, LAYOUTS } from './studio.js';
 import { bibleBrowser } from './biblepane.js';
 import { ask } from './confirm.js';
-import { acct, signOut, switchChurch, projectorLink, newProjectorLink } from './account.js';
+import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus } from './account.js';
+import { obChurch, obLook, obReady, obDone, ACCENTS } from './onboard.js';
 import { notify, dismiss, showProblem } from './notify.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
@@ -1884,10 +1885,32 @@ $('songList').onclick = (e) => {
 const nextTheme = () => { const k = Object.keys(THEMES); return k[(k.indexOf(service.theme) + 1) % k.length]; };
 $('themeBtn').onclick = () => setTheme(nextTheme());
 
+// A new church (a new account, or a laptop that's never been named) finishes setting up on the onboarding page
+// before the console appears: its name (laptop only; accounts named it already), logo and colour, then the
+// projector link and how to start.
+async function welcome() {
+  const saveProfile = async (patch) => { Object.assign(service.profile, patch); await store.save('profile', service.profile); };
+  if (!service.profile.name) await obChurch({ save: (name) => saveProfile({ name }) });
+  const p = service.profile;
+  const picked = await obLook({
+    name: p.name, logo: p.logo, accent: p.colors.dark.accent,
+    upload: (f) => store.upload(f, { maxW: 1200 }),
+    save: ({ logo, accent }) => saveProfile({ logo, colors: { ...p.colors, dark: { ...p.colors.dark, accent } } }),
+  });
+  // they made it their own: show slides in the church's colours rather than the classic gold
+  if (picked && (picked.logo || picked.accent.toLowerCase() !== ACCENTS[0][0])) service.theme = 'dark';
+  const st = await serverStatus();
+  await obReady({ name: p.name, projectorUrl: acct.on ? projectorLink() : st.projectorUrl || `${location.origin}/display.html` });
+}
+
 async function loadService() {
   let d;
-  try { d = await store.load(); } catch (err) { showError(err, { context: 'Couldn’t load your church’s slides', actions: [{ label: 'Try again', run: loadService }] }); return; }
+  try { d = await store.load(); } catch (err) { obDone(); showError(err, { context: 'Couldn’t load your church’s slides', actions: [{ label: 'Try again', run: loadService }] }); return; }
   Object.assign(service, { mode: d.mode, profile: d.profile, slides: d.slides, songs: d.songs });
+  if (acct.on ? acct.isNew : !service.profile.name) {
+    try { await welcome(); } catch (err) { showProblem(err, 'Setup didn’t finish'); }
+    acct.isNew = false;
+  }
   setPreachingNotes(service.profile.preaching);
   renderServiceButtons();
   renderSongs();
@@ -1898,6 +1921,7 @@ async function loadService() {
   $('avatar').textContent = (acct.on ? acct.session.user.email : service.profile.name || 'P').trim()[0].toUpperCase();
   sessionsReady();
   if (document.body.dataset.view === 'church') renderChurch();
+  obDone(); // everything is in place: fade the splash / onboarding away
 }
 loadService();
 
