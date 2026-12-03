@@ -579,10 +579,10 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
           <span class="label">Free</span>
           <h3>Chapel</h3>
           <div class="price"><b><small>GH₵</small>0</b><span class="per">forever</span></div>
-          <div class="hours">Unlimited, browser listening</div>
+          <div class="hours">2 live hours a month, then browser listening</div>
           <ul>
-            <li>Spoken references caught by rules</li>
-            <li>Chrome / Edge speech recognition</li>
+            <li>2 hours of live listening and AI each month</li>
+            <li>Then free Chrome, Edge or Safari speech recognition, with spoken references caught by rules</li>
             <li>KJV, BSB, WEB · search · word studies by hand</li>
             <li>Songs, service slides, one projector</li>
           </ul>
@@ -591,34 +591,34 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
         <div class="plan pick">
           <span class="label">Most churches</span>
           <h3>Church</h3>
-          <div class="price"><b><small>GH₵</small>150</b><span class="per">/ month</span></div>
-          <div class="hours">10 live hours a month</div>
+          <div class="price"><b><small>GH₵</small>250</b><span class="per">/ month</span></div>
+          <div class="hours">15 live hours a month</div>
           <ul>
             <li>Live listening built for music in the room</li>
             <li>AI detection: quotes, paraphrases, misheard words</li>
             <li>Automatic Hebrew &amp; Greek word studies</li>
-            <li>iPad console, several projector screens</li>
-            <li>Extra hours GH₵15 each</li>
+            <li>iPad console, as many screens as you like</li>
+            <li>Extra hours GH₵20 each</li>
           </ul>
           <a class="btn" href="/app/?plan=church">Try 2 Sundays free</a>
         </div>
         <div class="plan">
           <span class="label">Several rooms</span>
           <h3>Ministry</h3>
-          <div class="price"><b><small>GH₵</small>350</b><span class="per">/ month</span></div>
-          <div class="hours">25 live hours a month</div>
+          <div class="price"><b><small>GH₵</small>600</b><span class="per">/ month</span></div>
+          <div class="hours">40 live hours a month</div>
           <ul>
             <li>Everything in Church</li>
-            <li>Main hall, youth church and overflow at the same time</li>
-            <li>Separate operators per room</li>
+            <li>Up to 4 rooms listening at once: main hall, youth church, overflow</li>
+            <li>Each room with its own projector link</li>
             <li>Help setting up, by WhatsApp</li>
-            <li>Extra hours GH₵13 each</li>
+            <li>Extra hours GH₵15 each</li>
           </ul>
           <a class="btn line" href="/app/?plan=ministry">Try 2 Sundays free</a>
         </div>
       </div>
       <div class="plans-foot rv">
-        <div><h4>Pay yearly, get two months free</h4><p>GH₵1,500 a year for Church, GH₵3,500 for Ministry. Pay by mobile money or card.</p></div>
+        <div><h4>Pay yearly, get two months free</h4><p>GH₵2,500 a year for Church, GH₵6,000 for Ministry. Pay by mobile money or card: cards renew by themselves, and mobile money gets an email reminder before the plan ends.</p></div>
         <div><h4>Run it yourself for free</h4><p>Pneuma is open source. Host it on your own computer with your own speech and AI keys, and pay the providers directly.</p></div>
       </div>
 
@@ -637,8 +637,8 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
           <div class="ln"><span>Plan</span><span id="r-p">Church</span></div>
           <div class="ln"><span>Included hours</span><span id="r-i">10</span></div>
           <div class="ln"><span>Extra hours</span><span id="r-x">0</span></div>
-          <div class="ln tot"><span>Per month</span><span id="r-t">GH₵150.00</span></div>
-          <div class="verdict" id="r-v">About GH₵15.00 a live hour.</div>
+          <div class="ln tot"><span>Per month</span><span id="r-t">GH₵250.00</span></div>
+          <div class="verdict" id="r-v">About GH₵25.00 a live hour.</div>
         </div>
       </div>
 
@@ -689,7 +689,7 @@ details[open] summary ~ * { animation: fade-slide .3s cubic-bezier(.2,.8,.2,1); 
         <details><summary>Does it work with music playing behind the preacher?</summary><p>The free browser listener struggles with keyboard and band underneath. The live listeners on the paid plans are built for it and do much better.</p></details>
         <details><summary>Which Bibles can we show?</summary><p>KJV, the Berean Standard Bible and the World English Bible are built in and work offline. Versions like NIV, ESV and NLT are copyrighted; they appear where a licensed provider makes them available. Detection always runs on the KJV underneath, whatever you project.</p></details>
         <details><summary>Do you record our services?</summary><p>No. Audio streams to the transcription service while you’re listening and the text is used to find scripture. Pneuma doesn’t store recordings.</p></details>
-        <details><summary>What happens if we run out of hours?</summary><p>Nothing stops mid-sermon. Extra hours are added at the plan’s rate, and you can set a limit. Below that, Pneuma falls back to the free browser listener.</p></details>
+        <details><summary>What happens if we run out of hours?</summary><p>Nothing stops mid-sermon: Pneuma switches to the free browser listener, so spoken references still go up. We email you when 2 hours are left. Extra hours are bought ahead at your plan’s rate (GH₵20 on Church, GH₵15 on Ministry) and don’t expire; included hours come back on the 1st.</p></details>
         <details><summary>Can we pay in cedis?</summary><p>Yes. Prices are in Ghana cedis, and you can pay by mobile money (MTN MoMo, Telecel Cash, AirtelTigo Money) or by card. Churches outside Ghana can pay by card; their bank converts the amount.</p></details>
         <details><summary>Will the AI put up the wrong verse?</summary><p>Only finds it’s at least 90% sure of go up on their own. Everything less certain waits for the operator. You can also turn auto-project off completely.</p></details>
       </div>
@@ -802,7 +802,7 @@ document.querySelectorAll('[data-i]').forEach(el => {
 
 // ---------- calculator ----------
 // plan: [name, monthly price, included hours, extra per hour, max rooms]
-const PLANS = [['Church', 150, 10, 15, 1], ['Ministry', 350, 25, 13, 4]];
+const PLANS = [['Church', 250, 15, 20, 1], ['Ministry', 600, 40, 15, 4]];
 const cedis = n => 'GH₵' + n.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const $ = id => document.getElementById(id);
 function calc() {

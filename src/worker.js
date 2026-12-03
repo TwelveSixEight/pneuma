@@ -23,6 +23,8 @@
  * gate protects everything and there is one shared projector channel.
  */
 
+import { billingRoute, requireLease, dailyBilling } from "./billing.js";
+
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const SYSTEMONE_URL = "https://openrouter.ai/api/v1/systemone";
 const STT_URL = "https://openrouter.ai/api/v1/audio/transcriptions";
@@ -451,6 +453,11 @@ async function handleNlt(request, env, url) {
 /* ---------------- entry ---------------- */
 
 export default {
+  // daily at 08:00 UTC (wrangler.toml): plan renewals and reminder emails
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(dailyBilling(env).catch((err) => console.error("daily billing", err.message)));
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -465,11 +472,21 @@ export default {
     // Accounts (Supabase): the app and projector pages are public (the console asks people to sign in); every API
     // call that spends money needs a signed-in person. Without SUPABASE_URL the old shared PIN protects everything.
     const accounts = !!(env.SUPABASE_URL && env.SUPABASE_PUBLISHABLE_KEY);
+    let user = null;
     if (accounts) {
       if (path === "/pin") return redirect("/app", 302);
-      const open = path === "/api/status" || path === "/api/display/stream";
-      if (path.startsWith("/api/") && !open && !(await signedInUser(request, env))) {
+      const open = path === "/api/status" || path === "/api/display/stream" || path === "/api/paystack/webhook";
+      if (path.startsWith("/api/") && !open && !(user = await signedInUser(request, env))) {
         return json({ error: "Sign in again (your session ended)." }, 401);
+      }
+      // plans, live hours and payments
+      if (path.startsWith("/api/listen/") || path.startsWith("/api/billing/") || path === "/api/paystack/webhook") {
+        return (await billingRoute(request, env, url, user, ctx)) || json({ error: "not found" }, 404);
+      }
+      // speech and AI cost money: only while listening live, within the church's hours
+      if (/^\/api\/(deepgram-token|assembly-token|ai|jev|stt)$/.test(path)) {
+        const refused = await requireLease(request, env, user);
+        if (refused) return refused;
       }
     } else if (pin) {
       if (path === "/pin") return handlePin(request, env, url);
@@ -544,6 +561,9 @@ async function projectKeys(env, force = false) {
   return jwksCache.keys;
 }
 
+// who is calling: their id, email, and the token itself (passed on to Supabase so their own permissions apply)
+const person = (claims, token) => ({ sub: claims.sub, email: claims.email || "", token });
+
 async function signedInUser(request, env) {
   const auth = request.headers.get("Authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
@@ -566,7 +586,7 @@ async function signedInUser(request, env) {
       // older projects sign with a shared secret: set SUPABASE_JWT_SECRET to allow those tokens
       if (!env.SUPABASE_JWT_SECRET) return null;
       const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.SUPABASE_JWT_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-      return (await crypto.subtle.verify("HMAC", key, sig, data)) ? claims.sub : null;
+      return (await crypto.subtle.verify("HMAC", key, sig, data)) ? person(claims, token) : null;
     }
     let jwk = (await projectKeys(env)).find((k) => k.kid === header.kid);
     if (!jwk) jwk = (await projectKeys(env, true)).find((k) => k.kid === header.kid); // keys were rotated
@@ -575,7 +595,7 @@ async function signedInUser(request, env) {
     if (!algo) return null;
     const key = await crypto.subtle.importKey("jwk", jwk, algo, false, ["verify"]);
     const ok = await crypto.subtle.verify(header.alg === "ES256" ? { name: "ECDSA", hash: "SHA-256" } : algo, key, sig, data);
-    return ok ? claims.sub : null;
+    return ok ? person(claims, token) : null;
   } catch {
     return null;
   }

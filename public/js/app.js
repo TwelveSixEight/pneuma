@@ -5,19 +5,19 @@ import * as store from './store.js';
 import { initStudio, LAYOUTS } from './studio.js';
 import { bibleBrowser } from './biblepane.js';
 import { ask } from './confirm.js';
-import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus } from './account.js';
+import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus, lease, startLease, stopLease, currentRoom, setRoom, addRoom, removeRoom } from './account.js';
 import { obChurch, obLook, obReady, obDone, ACCENTS } from './onboard.js';
 import { notify, dismiss, showProblem } from './notify.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
-import { ProListener, DeepgramListener, AssemblyAIListener, LISTENERS, endsOpenNumber } from './listener.js';
+import { ProListener, DeepgramListener, AssemblyAIListener, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
 import { searchAll, searchSongs, warmUp } from './lookup.js';
 import { icon, paintIcons } from './icons.js';
 import { enhanceSelects } from './dropdown.js';
 import { focusVoice } from './voice.js';
 import { initScreens } from './screens.js';
 import { record, initSessions, sessionsReady } from './sessions.js';
-import { initPages, renderChurch, go } from './pages.js';
+import { initPages, renderChurch, go, paymentReturn } from './pages.js';
 import { initQuick } from './quick.js';
 import { penLogo } from './logo.js';
 import { startTour, maybeTour } from './tour.js';
@@ -286,7 +286,7 @@ const SWAP_SURE = 0.6, SWAP_WINDOW_MS = 120000, SWAP_EVERY_WORDS = 3, CUE_WORDS 
 const swapCheck = { key: '', since: 0, cueAt: -1e9, words: -1, busy: false, again: false };
 function wordSwapCheck(text = '') {
   const base = liveVerse();
-  if (!base || !ai.hasKey || !$('auto').checked) return;
+  if (!base || !aiOn() || !$('auto').checked) return;
   const total = ai.words + countWords(text);
   const recent = `${ai.finals.slice(-1).join(' ')} ${text}`;
   if (WORD_CUE.test(recent) && !TRANSLATION_CUE.test(recent)) swapCheck.cueAt = total;
@@ -668,6 +668,8 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
 }
 
 /* ---------------- AI step (quotes, paraphrases, word studies) ---------------- */
+// the AI runs on the server's key: on the hosted version only while listening live, within the church's hours
+const aiOn = () => ai.hasKey && (!acct.on || !!lease.id);
 const ai = { heardWords: 0, projWords: 0, inFlight: 0, queue: [], seq: 0, lastProjectedSeq: 0, finals: [], words: 0, checkedAt: 0, hasKey: false, operatorHoldUntil: 0 };
 const AI_MAX_PARALLEL = 3;
 const AUTO_AT = 0.6;  // AI at least this sure → straight on screen
@@ -736,7 +738,7 @@ function setAIStatus(text, isError = false) {
 }
 // Every finished sentence gets checked (never dropped); mid-sentence checks are extras, skipped when busy.
 function scheduleAI(win, { final = false } = {}) {
-  if ($('engine').value === 'off' || !ai.hasKey) return;
+  if ($('engine').value === 'off' || !aiOn()) return;
   const job = { win, seq: ++ai.seq };
   if (ai.inFlight < AI_MAX_PARALLEL) runAI(job);
   else if (final) { ai.queue.push(job); ai.queue = ai.queue.slice(-3); } // never fall far behind the pastor
@@ -878,7 +880,7 @@ function followSermon(text) {
 // shown verses this sermon, newest last (the AI shouldn't keep expecting what's been read)
 const shownLabels = () => [...state.shown.keys()].slice(-12).join(', ');
 async function thinkAhead({ soon = false } = {}) {
-  if (ahead.busy || !ai.hasKey || $('engine').value === 'off') return;
+  if (ahead.busy || !aiOn() || $('engine').value === 'off') return;
   const since = Date.now() - ahead.at;
   if (!(since >= AHEAD_MS || (soon && since >= 6000)) || ahead.words - ahead.wordsAt < (soon ? 5 : AHEAD_WORDS)) return;
   ahead.busy = true; ahead.at = Date.now(); ahead.wordsAt = ahead.words;
@@ -1448,6 +1450,30 @@ async function startListening() {
       notice(`Voice focus couldn’t start (${String(err.message).slice(0, 80)}), listening to the plain feed.`);
     }
   }
+  // hosted: live hours and rooms are checked by the server; out of hours, the free browser listener takes over
+  freeMode = false;
+  if (acct.on) {
+    const r = await startLease();
+    if (!listening) { stopLease(); return; } // stopped while we waited
+    if (r.ok) {
+      lease.onEnd = leaseEnded;
+      if (r.left < 1800) notice(`${Math.max(1, Math.round(r.left / 60))} minutes of live listening left this month. Add hours in Account so it doesn’t switch to the free listener.`);
+    } else if (r.reason === 'no_hours') {
+      freeMode = true;
+      outOfHours(r.plan);
+    } else {
+      showError(r.reason === 'room_busy' ? `${r.room} is already listening: Someone is running it on another computer. Pick another room in Settings, or stop it there first.`
+        : r.reason === 'rooms_full' ? `All rooms are busy: Your plan listens in ${r.rooms} room${r.rooms === 1 ? '' : 's'} at once${r.rooms === 1 ? '. Ministry listens in up to 4.' : '. Stop one first.'}`
+        : `Couldn’t start listening: ${r.error || 'try again in a moment'}`, { actions: r.reason === 'rooms_full' && r.rooms === 1 ? [{ label: 'See plans', run: () => go('account') }] : [] });
+      stopListening(); return;
+    }
+  }
+  if (freeMode) {
+    if (!(await startBrowserListener())) { stopListening(); return; }
+    setMic(true);
+    netWatch(true);
+    return;
+  }
   if ($('listener').value === 'deepgram' && !ai.hasDeepgram) {
     showError('Deepgram isn’t set up yet: add DEEPGRAM_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R).');
     stopListening(); return;
@@ -1499,6 +1525,47 @@ async function startListening() {
   setMic(true);
   setStatus('Listening', true);
   netWatch(true);
+}
+
+/* ---------------- live hours: the free browser listener when they run out ---------------- */
+let freeMode = false;
+function outOfHours(plan) {
+  const paid = plan === 'church' || plan === 'ministry';
+  notify('warn', paid ? 'Live hours used up' : 'Free live hours used up',
+    `Pneuma switched to the free browser listener: spoken references still go up; quotes, paraphrases and word studies wait. ${paid ? 'Add hours' : 'Choose a plan'} in Account to switch back.`,
+    { key: 'hours', sticky: true, actions: [{ label: paid ? 'Add hours' : 'See plans', run: () => go('account') }] });
+}
+async function startBrowserListener() {
+  if (!browserListenerWorks()) {
+    showError('Out of live hours: This browser has no free listener. Open Pneuma in Chrome, Edge or Safari, or add hours in Account.', { actions: [{ label: 'Account', run: () => go('account') }] });
+    return false;
+  }
+  pro = new BrowserListener({
+    onInterim: (t) => liveInterim(t),
+    onFinal: (t, o) => liveFinal(t, o),
+    onStatus: () => { netSay('connected'); setStatus('Listening · free browser listener', true); },
+    onError: (msg) => setStatus(`Listening · browser listener: ${msg.slice(0, 80)}`, true),
+  });
+  try { await pro.start(); } catch (err) { showError(err, { context: 'Couldn’t start the browser listener' }); return false; }
+  setStatus('Listening · free browser listener', true);
+  return true;
+}
+// the server ended the lease mid-service: hours ran out (switch listeners), or it lapsed (a sleeping laptop: try again)
+async function leaseEnded(reason) {
+  if (!listening) return;
+  if (reason !== 'no_hours') {
+    const r = await startLease();
+    if (!listening) { stopLease(); return; }
+    if (r.ok) { lease.onEnd = leaseEnded; return; }
+    if (r.reason !== 'no_hours') {
+      notify('warn', 'Live listening stopped', r.reason === 'room_busy' ? `${r.room} was taken over on another computer.` : (r.error || 'Pneuma lost track of this listening session.'), { key: 'hours' });
+    }
+  }
+  const was = lease.plan;
+  pro?.stop();
+  pro = null;
+  freeMode = true;
+  if (await startBrowserListener()) { if (reason === 'no_hours') outOfHours(was); } else stopListening();
 }
 
 /* ---------------- connection watch: say so when the internet drops or crawls ---------------- */
@@ -1583,6 +1650,9 @@ fillInputs();
 
 function stopListening() {
   listening = false;
+  lease.onEnd = null;
+  stopLease();
+  freeMode = false;
   netWatch(false);
   clearTimeout(interimTimer); // a held reference must not fire (and project) after stop
   dropQueuedInterim();
@@ -2060,6 +2130,7 @@ async function loadService() {
   renderSongs();
   renderSetupNudge();
   renderAccount();
+  paymentReturn(); // back from Paystack (?paid=…)
   setTheme(service.theme);
   $('churchName').textContent = service.profile.name || 'Pneuma';
   $('avatar').textContent = (acct.on ? acct.session.user.email : service.profile.name || 'P').trim()[0].toUpperCase();
@@ -2094,32 +2165,72 @@ function renderAccount() {
       <div class="acct-head-acts">
         ${others.length ? `<select data-a="switch" aria-label="Switch church"><option value="">Switch church…</option>${others.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>` : ''}
         <button type="button" data-a="out">Sign out</button></div></div>`;
-  const link = projectorLink();
-  const key = acct.church.display_key || '';
-  const shown = link.replace(/^https?:\/\//, '').replace(key, key.length > 12 ? `${key.slice(0, 6)}…${key.slice(-4)}` : key);
-  const canRotate = ['owner', 'admin'].includes(acct.role);
+  const canEdit = ['owner', 'admin'].includes(acct.role);
+  const short = (link, key) => link.replace(/^https?:\/\//, '').replace(key, key.length > 12 ? `${key.slice(0, 6)}…${key.slice(-4)}` : key);
+  const many = acct.rooms.length > 1;
+  const rows = acct.rooms.map((r) => {
+    const link = projectorLink(r);
+    return `<div class="proj-room" data-room="${esc(r.id)}">${many ? `<b>${esc(r.name)}${r.id === acct.room ? ' <i class="acct-role">This computer</i>' : ''}</b>` : ''}
+      <div class="proj-link"><code title="${esc(link)}">${esc(short(link, r.display_key || ''))}</code>
+        <button type="button" class="primary" data-a="copy">Copy link</button>
+        <a class="btn" href="${esc(link)}" target="_blank" rel="noopener">Open</a>
+        ${canEdit && r.id !== 'main' ? '<button type="button" class="ghost-danger" data-a="unroom">Remove</button>' : ''}</div></div>`;
+  }).join('');
   $('projBox').hidden = false;
   $('projBox').innerHTML = `<div class="proj-head"><span class="proj-icon">${icon('tv', 18)}</span>
-      <div><h3>Projector link</h3><p>Open it on the computer connected to the TV, then press F11 for full screen. It shows whatever you put up.</p></div></div>
-    <div class="proj-link"><code title="${esc(link)}">${esc(shown)}</code>
-      <button type="button" class="primary" data-a="copy">Copy link</button>
-      <a class="btn" href="${esc(link)}" target="_blank" rel="noopener">Open</a></div>
-    ${canRotate ? `<div class="proj-foot"><span>Link shared with the wrong person? Make a new one; TVs on the old link stop showing slides.</span>
+      <div><h3>${many ? 'Rooms and projector links' : 'Projector link'}</h3><p>Open it on the computer connected to the TV, then press F11 for full screen. Any number of screens can open the same link${many ? '; each room shows only what its own console puts up' : ''}.</p></div></div>
+    ${rows}
+    ${canEdit ? `<div class="proj-foot"><span>Another service at the same time, like a youth church or overflow? Add a room: it gets its own link and listens on its own. Ministry runs up to 4 rooms.</span>
+      <span class="room-add"><input type="text" id="roomName" maxlength="60" placeholder="Youth church" aria-label="New room name"><button type="button" data-a="room">Add room</button></span></div>
+    <div class="proj-foot"><span>Link shared with the wrong person? Make a new one; TVs on the old link stop showing slides.</span>
       <button type="button" class="ghost-danger" data-a="rotate">Make a new link</button></div>` : ''}`;
+  fillRooms();
 }
+// Settings → Room: which room this computer runs (only shown once the church has more than one)
+function fillRooms() {
+  const sel = $('roomPick');
+  $('roomRow').hidden = !acct.on || acct.rooms.length < 2;
+  if (!acct.on) return;
+  sel.innerHTML = '';
+  for (const r of acct.rooms) sel.add(new Option(r.name, r.id));
+  sel.value = acct.room;
+}
+$('roomPick').onchange = () => {
+  const was = listening;
+  if (was) stopListening();
+  setRoom($('roomPick').value);
+  broadcast();
+  renderAccount();
+  notify('ok', `This computer runs ${currentRoom().name}`, 'Slides now go to that room’s projector link.');
+  if (was) startListening();
+};
 async function accountAction(e) {
   const btn = e.target.closest('[data-a]'), a = btn?.dataset.a;
+  const room = acct.rooms.find((r) => r.id === btn?.closest('[data-room]')?.dataset.room) || currentRoom();
   if (a === 'copy') {
-    await navigator.clipboard?.writeText(projectorLink()).catch(() => {});
+    await navigator.clipboard?.writeText(projectorLink(room)).catch(() => {});
     btn.textContent = 'Copied'; setTimeout(() => { btn.textContent = 'Copy link'; }, 1500);
   }
   if (a === 'out' && await ask(btn, { title: 'Sign out on this computer?', ok: 'Sign out', danger: false })) signOut();
-  if (a === 'rotate' && await ask(btn, { title: 'Make a new projector link?', body: 'TVs using the old link stop showing slides until you open the new one on them.', ok: 'Make new link', danger: true })) {
+  if (a === 'room') {
+    const name = $('roomName').value;
+    if (!name.trim()) { $('roomName').focus(); return; }
+    {
+      try { await addRoom(name.trim()); renderAccount(); notify('ok', `${name.trim()} added`, 'Open its projector link on that room’s TV, and pick the room in Settings on the computer that runs it.'); } catch (err) {
+        showError(err, { context: 'Couldn’t add the room', actions: /plan/i.test(err.message) ? [{ label: 'See plans', run: () => go('account') }] : [] });
+      }
+    }
+  }
+  if (a === 'unroom' && await ask(btn, { title: `Remove ${room.name}?`, body: 'Its projector link stops working. Past services are kept.', ok: 'Remove room', danger: true })) {
+    try { await removeRoom(room.id); renderAccount(); broadcast(); } catch (err) { showError(err, { context: 'Couldn’t remove the room' }); }
+  }
+  if (a === 'rotate' && await ask(btn, { title: 'Make a new projector link?', body: `${acct.rooms.length > 1 ? `For ${currentRoom().name} (this computer’s room). ` : ''}TVs using the old link stop showing slides until you open the new one on them.`, ok: 'Make new link', danger: true })) {
     try { await newProjectorLink(); renderAccount(); broadcast(); notify('ok', 'New projector link made', 'Open it on each TV; the old link has stopped working.'); } catch (err) { showError(err, { context: 'Couldn’t make a new link' }); }
   }
 }
 $('acctBox').onclick = accountAction;
 $('projBox').onclick = accountAction;
+$('projBox').onkeydown = (e) => { if (e.key === 'Enter' && e.target.id === 'roomName') $('projBox').querySelector('[data-a="room"]').click(); };
 $('acctBox').onchange = (e) => { if (e.target.dataset.a === 'switch' && e.target.value) switchChurch(e.target.value); };
 
 /* ---------------- your own songs and slides ---------------- */

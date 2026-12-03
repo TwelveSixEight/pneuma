@@ -5,6 +5,7 @@
 import { icon, paintIcons } from './icons.js';
 import { notify } from './notify.js';
 import { refreshList, sessionsThisMonth } from './sessions.js';
+import { acct, billingStatus, checkout, verifyPayment, setAutoRenew } from './account.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -145,32 +146,116 @@ export function renderChurch() {
 }
 
 /* ---------------- Account: plan and billing ---------------- */
+// Hosted: the plan, this month's live hours and extra hours come from the server (it counts them); paying opens
+// Paystack (mobile money or card) and comes back to #account. On the laptop server nothing is billed.
 const PLANS = [
-  { id: 'free', name: 'Chapel', price: 0, hours: 0, note: 'Browser listening, unlimited' },
-  { id: 'church', name: 'Church', price: 150, hours: 10, note: '10 live hours a month · extra GH₵15 each' },
-  { id: 'ministry', name: 'Ministry', price: 350, hours: 25, note: '25 live hours, several rooms · extra GH₵13 each' },
+  { id: 'free', name: 'Chapel', monthly: 0, hours: 2, note: '2 live hours a month, then the free browser listener' },
+  { id: 'church', name: 'Church', monthly: 250, yearly: 2500, hours: 15, extra: 20, note: '15 live hours a month · extra hours GH₵20 each' },
+  { id: 'ministry', name: 'Ministry', monthly: 600, yearly: 6000, hours: 40, extra: 15, note: '40 live hours, up to 4 rooms at once · extra hours GH₵15 each' },
 ];
+const cedis = (n) => `GH₵${Number(n).toLocaleString('en-GH')}`;
+const hoursOf = (s) => { const h = s / 3600; return h < 10 ? h.toFixed(1).replace(/\.0$/, '') : String(Math.round(h)); };
+const dateOf = (d) => new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+const bill = { cycle: 'monthly', topup: 5, st: null };
+
 export async function renderBilling() {
-  const planId = o.plan?.() || 'free';
-  const plan = PLANS.find((p) => p.id === planId) || PLANS[0];
-  const month = await sessionsThisMonth();
-  const ms = month.reduce((n, s) => n + (s.listenedMs || 0), 0);
-  const hours = ms / 3600e3;
-  const cap = plan.hours || 10;
   const local = o.service.mode === 'local';
+  if (local || !acct.on) {
+    const month = await sessionsThisMonth();
+    const hours = month.reduce((n, s) => n + (s.listenedMs || 0), 0) / 3600e3;
+    $('billing').innerHTML = `<div class="box-head row"><div><h2>Plan</h2><p>${local ? 'Running on your own computer with your own speech and AI keys: you pay those providers directly, and nothing here is billed.' : 'Plans come with the online version.'}</p></div></div>
+      <div class="bill-now"><div><span class="label-s">Live listening this month</span><b>${hoursOf(hours * 3600)} h</b><em>${month.length} service${month.length === 1 ? '' : 's'} since the 1st</em></div></div>`;
+    return;
+  }
+  let st;
+  try { st = bill.st = await billingStatus(); } catch (err) {
+    $('billing').innerHTML = `<div class="box-head row"><div><h2>Plan</h2><p>Couldn’t load your plan (${esc(err.message)}). Check the internet and open this page again.</p></div></div>`;
+    return;
+  }
+  const can = ['owner', 'admin'].includes(acct.role);
+  const plan = PLANS.find((p) => p.id === st.plan) || { id: 'trial', name: 'Free trial', monthly: 0 };
+  const paid = st.plan === 'church' || st.plan === 'ministry';
+  const ended = st.period_end && new Date(st.period_end) < new Date();
+  let when = '';
+  if (st.plan === 'trial') when = `Trial until ${dateOf(st.trial_ends)}, then Chapel unless you choose a plan`;
+  else if (paid && ended) when = `Ended ${dateOf(st.period_end)}: renew within 3 days to keep it`;
+  else if (paid && st.method === 'card' && st.auto_renew && st.card) when = `Renews ${dateOf(st.period_end)} on ${esc(st.card)}`;
+  else if (paid) when = `Paid until ${dateOf(st.period_end)}`;
+  else if (st.chosen === 'church' || st.chosen === 'ministry') when = 'Your plan lapsed, so you’re on Chapel';
+  else when = 'Free';
+  const usedInc = Math.min(st.used, st.included);
+  const pct = st.included ? Math.min(100, (usedInc / st.included) * 100) : 100;
+  const live = (st.live || []).length;
+  const payBtns = (attrs, renew) => !can ? '' : `<div class="pay-btns">
+      <button type="button" ${attrs} data-method="momo">${renew ? 'Renew' : 'Pay'} with MoMo</button>
+      <button type="button" ${attrs} data-method="card">${st.card ? 'New card' : 'Card'}</button>
+      ${st.card ? `<button type="button" ${attrs} data-method="saved" title="Charge ${esc(st.card)}">${esc(st.card.replace(/ •••• /, ' ··'))}</button>` : ''}</div>`;
+
   $('billing').innerHTML = `
-    <div class="box-head row"><div><h2>Plan</h2><p>${local ? 'Running on your own computer with your own speech and AI keys: you pay those providers directly, and nothing here is billed.' : 'Live listening is what costs money; everything else is free.'}</p></div></div>
+    <div class="box-head row"><div><h2>Plan</h2><p>Live listening (the live speech service and the AI) is what costs money, so plans are counted in live hours. Screens, operators, slides and songs are unlimited on every plan.</p></div></div>
     <div class="bill-now">
-      <div><span class="label-s">Current plan</span><b>${esc(plan.name)}</b><em>${plan.price ? `GH₵${plan.price} / month` : 'Free'}</em></div>
+      <div><span class="label-s">Current plan</span><b>${esc(plan.name)}</b><em>${when}</em></div>
       <div class="usage"><span class="label-s">Live listening this month</span>
-        <b>${hours < 10 ? hours.toFixed(1) : Math.round(hours)} h${plan.hours ? ` <em>of ${plan.hours} h</em>` : ''}</b>
-        <span class="bar"><i style="width:${Math.min(100, (hours / cap) * 100).toFixed(1)}%"></i></span>
-        <em>${month.length} service${month.length === 1 ? '' : 's'} since the 1st</em></div>
+        <b>${hoursOf(st.used)} h <em>of ${hoursOf(st.included)} h included${st.extra ? ` · ${hoursOf(st.extra)} h extra left` : ''}</em></b>
+        <span class="bar"><i style="width:${pct.toFixed(1)}%"></i></span>
+        <em>${st.left > 0 ? `${hoursOf(st.left)} h left` : 'None left: the free browser listener takes over'} · included hours come back on the 1st${live ? ` · <span class="live-dot">${live} room${live === 1 ? '' : 's'} live now</span>` : ''}</em></div>
     </div>
-    <div class="plans-s">${PLANS.map((p) => `<div class="plan-s${p.id === plan.id ? ' cur' : ''}">
-      <div><b>${esc(p.name)}</b><span>${p.price ? `GH₵${p.price}<em>/mo</em>` : 'Free'}</span></div><p>${esc(p.note)}</p>
-      ${p.id === plan.id ? '<span class="tag-s">Your plan</span>' : `<button type="button" data-plan="${p.id}">${p.price > plan.price ? 'Upgrade' : 'Switch'}</button>`}</div>`).join('')}</div>
-    <div class="bill-foot"><span>${icon('card', 15)}Mobile money or card, in cedis</span><span>Pay yearly, get two months free</span></div>`;
+    <div class="cycle-pick" role="group" aria-label="Billing period">
+      <button type="button" data-cycle="monthly" class="${bill.cycle === 'monthly' ? 'on' : ''}">Monthly</button>
+      <button type="button" data-cycle="yearly" class="${bill.cycle === 'yearly' ? 'on' : ''}">Yearly <em>2 months free</em></button>
+    </div>
+    <div class="plans-s">${PLANS.map((p) => {
+      const cur = p.id === st.plan;
+      const price = p[bill.cycle] ?? p.monthly;
+      const renewable = cur && paid && (st.method !== 'card' || !st.auto_renew || ended);
+      return `<div class="plan-s${cur ? ' cur' : ''}">
+        <div><b>${esc(p.name)}</b><span>${price ? `${cedis(price)}<em>/${bill.cycle === 'yearly' ? 'yr' : 'mo'}</em>` : 'Free'}</span></div><p>${esc(p.note)}</p>
+        ${cur ? '<span class="tag-s">Your plan</span>' : ''}
+        ${p.monthly && (!cur || renewable) ? payBtns(`data-plan="${p.id}"`, cur) : ''}</div>`;
+    }).join('')}</div>
+    ${paid ? `<div class="topup">
+      <div><h3>Extra hours</h3><p>For a month with more services. ${cedis(PLANS.find((p) => p.id === st.plan).extra)} an hour on ${esc(plan.name)}. They’re used after the included hours and don’t expire.</p></div>
+      <div class="topup-pick" role="group" aria-label="Extra hours">${(st.topups || [5, 10, 20]).map((h) => `<button type="button" data-hours="${h}" class="${bill.topup === h ? 'on' : ''}">${h} h <em>${cedis(h * PLANS.find((p) => p.id === st.plan).extra)}</em></button>`).join('')}</div>
+      ${payBtns('data-topup="1"')}</div>` : ''}
+    ${paid && st.card && st.method === 'card' && can ? `<label class="renew-row"><span><b>Renew automatically</b> on ${esc(st.card)}. We email you 3 days before every charge.</span>
+      <span class="switch"><input type="checkbox" id="autoRenew"${st.auto_renew ? ' checked' : ''}><span class="track"></span></span></label>` : ''}
+    <div class="bill-foot"><span>${icon('card', 15)}${can ? 'Mobile money (MTN, Telecel, AirtelTigo) or card, in cedis, through Paystack' : 'Only the church’s owner or an admin can change the plan'}</span>
+      <span>MoMo plans get an email reminder before they end; cards renew by themselves</span></div>`;
+}
+
+async function billingClick(e) {
+  const c = e.target.closest('[data-cycle]');
+  if (c) { bill.cycle = c.dataset.cycle; renderBilling(); return; }
+  const h = e.target.closest('[data-hours]');
+  if (h) { bill.topup = Number(h.dataset.hours); $('billing').querySelectorAll('[data-hours]').forEach((b) => b.classList.toggle('on', b === h)); return; }
+  const b = e.target.closest('[data-method]');
+  if (!b) return;
+  if (!bill.st?.payments) { notify('info', 'Online payments open soon', 'Plans can’t be bought in the app yet. Message us on WhatsApp and we’ll set yours up.'); return; }
+  const body = b.dataset.plan ? { kind: 'plan', plan: b.dataset.plan, cycle: bill.cycle, method: b.dataset.method } : { kind: 'topup', hours: bill.topup, method: b.dataset.method };
+  b.disabled = true;
+  try {
+    const r = await checkout(body);
+    if (r.url) { location.href = r.url; return; } // Paystack's page, then back here with ?paid=
+    notify('ok', 'Paid', body.kind === 'plan' ? 'Your plan is active.' : `${body.hours} extra hours added.`);
+    renderBilling();
+  } catch (err) {
+    notify('error', 'Payment didn’t go through', err.message);
+  } finally { b.disabled = false; }
+}
+
+// back from Paystack: ask the server to check the payment with Paystack, then show the result
+export async function paymentReturn() {
+  const ref = new URLSearchParams(location.search).get('paid');
+  if (!ref || !acct.on) return;
+  history.replaceState(null, '', location.pathname + location.hash);
+  notify('info', 'Checking your payment…', '', { key: 'pay' });
+  for (let i = 0; i < 6; i++) {
+    const r = await verifyPayment(ref);
+    if (r.status === 'paid') { notify('ok', 'Payment received', r.kind === 'topup' ? 'Your extra hours are ready.' : 'Your plan is active. A receipt is on its way by email.', { key: 'pay' }); renderBilling(); return; }
+    if (['failed', 'abandoned', 'reversed', 'unknown', 'mismatch'].includes(r.status)) { notify('warn', 'The payment didn’t complete', 'Nothing was charged. Try again, or use another way to pay.', { key: 'pay' }); return; }
+    await new Promise((res) => setTimeout(res, 4000)); // MoMo: waiting for the payer to approve on their phone
+  }
+  notify('info', 'Payment still processing', 'Mobile money can take a minute. Your plan updates by itself once it’s through; refresh this page in a moment.', { key: 'pay', sticky: true });
 }
 
 /* ---------------- start ---------------- */
@@ -192,8 +277,12 @@ export function initPages(opts) {
     if (a === 'slides') o.openSlides();
     if (a === 'song') o.addSong();
   });
-  $('billing').addEventListener('click', (e) => {
-    if (e.target.closest('[data-plan]')) notify('info', 'Online payments open soon', 'Plans can’t be bought in the app yet. Until then, everything you see here keeps working on the free plan.');
+  $('billing').addEventListener('click', billingClick);
+  $('billing').addEventListener('change', async (e) => {
+    if (e.target.id !== 'autoRenew') return;
+    try { await setAutoRenew(e.target.checked); notify('ok', e.target.checked ? 'Renews automatically' : 'Won’t renew automatically', e.target.checked ? '' : 'We’ll email a reminder before the plan ends instead.'); } catch (err) {
+      e.target.checked = !e.target.checked; notify('error', 'Couldn’t save', err.message);
+    }
   });
 
   // settings sidebar: one section at a time on the right

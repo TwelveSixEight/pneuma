@@ -71,6 +71,7 @@ npm run deploy
 - Local dev: `npm run dev` (reads `.dev.vars`; leave `PNEUMA_PIN` empty to skip the PIN).
 - Secrets, set once with `npx wrangler secret put NAME`: `OPENROUTER_API_KEY`, `DEEPGRAM_API_KEY`, `ASSEMBLYAI_API_KEY`, `YOUVERSION_API_KEY`, optional `NLT_API_KEY`, and `PNEUMA_PIN`.
 - **Accounts:** with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` set, churches sign in, every API call that spends credit needs a signed-in person, and each church’s slides go only to its own projector link. Without them, the shared `PNEUMA_PIN` protects the console and API (the landing page and blog stay public).
+- **Plans and live hours:** with accounts on, live listening is metered by the server (`src/billing.js`, `supabase/migrations/20261203000000_billing.sql`): the console holds a lease while it listens, speech tokens and AI calls need a live lease, and a church out of hours falls back to the free browser listener. Rooms are how many consoles can listen at once (Ministry: 4); screens are unlimited. Payments use Paystack (MoMo and card, in cedis): set `SUPABASE_SECRET_KEY` and `PAYSTACK_SECRET_KEY` as secrets and point the Paystack webhook at `/api/paystack/webhook`. Reminder emails use Cloudflare Email Service (`npx wrangler email sending enable twelvesixeight.com`).
 
 ## Listening
 

@@ -29,6 +29,9 @@ ENVIRONMENT = "production"
 # Remove these two lines to go back to the shared PIN.
 SUPABASE_URL = "https://cwfspgalschufizuqvud.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "sb_publishable_G2FMiIF7wjbKhITJELpGCw_my-7ZC6l"
+# Billing emails come from this address. Secrets for payments: SUPABASE_SECRET_KEY and PAYSTACK_SECRET_KEY
+# (npx wrangler secret put NAME). Without them, live hours are still enforced; buying a plan says "opens soon".
+EMAIL_FROM = "billing@twelvesixeight.com"
 
 # Projector relay: one Durable Object holds the SSE subscribers and broadcasts each slide.
 [[durable_objects.bindings]]
@@ -41,3 +44,13 @@ new_sqlite_classes = ["DisplayHub"]
 
 [observability]
 enabled = true
+
+# Daily at 08:00 UTC (08:00 in Accra): plan renewals (saved cards) and reminder emails (src/billing.js)
+[triggers]
+crons = ["0 8 * * *"]
+
+# Reminder and receipt emails (Cloudflare Email Service; the sending domain must be onboarded first:
+# npx wrangler email sending enable twelvesixeight.com)
+[[send_email]]
+name = "EMAIL"
+

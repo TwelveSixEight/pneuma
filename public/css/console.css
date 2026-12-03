@@ -818,6 +818,10 @@ button.danger-solid:hover { background: #ff5a36; border-color: #ff5a36; }
 .proj-link .btn:hover { border-color: var(--line-2); background: var(--hover); }
 .proj-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .proj-foot span { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.proj-room + .proj-room { margin-top: 12px; }
+.proj-room > b { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; margin-bottom: 6px; }
+.room-add { display: flex; gap: 8px; flex: none; }
+.room-add input { width: 160px; height: var(--ctl); background: var(--bg); border: 1px solid var(--line-2); color: var(--fg); padding: 0 10px; font-size: 13px; border-radius: var(--r); }
 button.ghost-danger { flex: none; background: none; border-color: transparent; color: #ff9a85; font-size: 12.5px; padding: 6px 10px; }
 button.ghost-danger:hover { background: rgba(242, 72, 34, .1); border-color: rgba(242, 72, 34, .4); }
 
@@ -1042,6 +1046,22 @@ button.danger-ghost:hover { color: #ff9a85; border-color: rgba(242, 72, 34, .5);
 .plan-s button { height: 32px; font-size: 12.5px; }
 .tag-s { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 32px; font: 600 10.5px/1 var(--mono); color: var(--blue); letter-spacing: .08em; text-transform: uppercase; }
 .tag-s::before { content: '✓'; display: grid; place-items: center; width: 18px; height: 18px; background: var(--blue); color: #fff; font-size: 11px; }
+.pay-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.pay-btns button { flex: 1 1 auto; white-space: nowrap; }
+.pay-btns button:first-child { background: var(--blue); border-color: var(--blue); color: #fff; }
+.cycle-pick, .topup-pick { display: inline-flex; border: 1px solid var(--line-2); margin: 0 0 10px; }
+.cycle-pick button, .topup-pick button { height: 30px; border: 0; border-radius: 0; background: none; color: var(--fg-2); font-size: 12.5px; padding: 0 12px; }
+.cycle-pick button.on, .topup-pick button.on { background: var(--raise); color: var(--fg); box-shadow: inset 0 -2px 0 var(--blue); }
+.cycle-pick em, .topup-pick em { font-style: normal; color: var(--muted); font-size: 11px; margin-left: 4px; }
+.topup { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 20px; align-items: center; margin-top: 14px; padding: 16px; border: 1px solid var(--line); background: var(--raise); }
+.topup h3 { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; }
+.topup p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.topup .topup-pick { margin: 0; }
+.topup .pay-btns { grid-column: 1 / -1; justify-content: flex-end; }
+.topup .pay-btns button { flex: 0 0 auto; }
+.renew-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--fg-2); cursor: pointer; }
+.live-dot { display: inline; font: inherit; color: var(--red, #f24822); }
+@media (max-width: 700px) { .topup { grid-template-columns: 1fr; } .topup .pay-btns { justify-content: stretch; } .topup .pay-btns button { flex: 1; } }
 .bill-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 12px; color: var(--muted); }
 .bill-foot span { display: inline-flex; align-items: center; gap: 6px; }
 

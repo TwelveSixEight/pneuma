@@ -852,3 +852,55 @@ export class AssemblyAIListener {
     this.tokens?.stop();
   }
 }
+
+/* ---------------- the free browser listener (Chapel, or when a church's live hours run out) ---------------- */
+// The speech recognition built into Chrome, Edge and Safari: free and nothing to set up, but it hears the
+// computer's default microphone (not the input picked above), struggles with music underneath, and stops by itself
+// every so often, so it's restarted until stop(). Rules still catch spoken references; the AI stays off.
+export const browserListenerWorks = () => !!(globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition);
+export class BrowserListener {
+  constructor({ onInterim, onFinal, onStatus, onError, lang = 'en-GB' }) {
+    Object.assign(this, { onInterim, onFinal, onStatus, onError, lang });
+    this.running = false;
+    this.buffered = 0;
+  }
+  async start() {
+    const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+    if (!SR) throw new Error('This browser has no built-in speech recognition. Use Chrome, Edge or Safari.');
+    this.running = true;
+    this.fails = 0;
+    this.open(SR);
+  }
+  open(SR) {
+    const r = new SR();
+    r.lang = this.lang;
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    r.onstart = () => { this.fails = 0; this.onStatus?.('connected'); };
+    r.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript.trim();
+        if (!t) continue;
+        if (e.results[i].isFinal) { logListen('white', { text: t, browser: true }); this.onFinal?.(t, {}); } else interim += `${t} `;
+      }
+      this.onInterim?.(interim.trim());
+    };
+    r.onerror = (e) => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.running = false; this.onError?.('the microphone isn’t allowed for speech recognition'); return; }
+      this.fails++;
+      this.onError?.(e.error === 'network' ? 'reconnecting (no internet)' : e.error);
+    };
+    // it ends after a pause or a minute or so: start again (a little later if it keeps failing)
+    r.onend = () => { if (this.running) setTimeout(() => this.running && this.open(SR), Math.min(5000, 250 * 2 ** this.fails)); };
+    this.rec = r;
+    try { r.start(); } catch {}
+  }
+  stop() {
+    this.running = false;
+    try { this.rec?.stop(); } catch {}
+    this.rec = null;
+  }
+}
