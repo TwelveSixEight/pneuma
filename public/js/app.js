@@ -414,12 +414,13 @@ function dropQueuedInterim() { clearTimeout(queuedTimer); queuedTimer = null; qu
 // A full reference ("John 3:16") fires at once; a bare chapter waits for another word after it,
 // so "John 3:1…" never fires before "…6" arrives. If the pastor pauses right after it, we fire after ~0.4s.
 let interimTimer = null;
+const spokenProj = { pos: null, at: 0 }; // where in the sermon the reference now on screen was said
 let tail = ''; // last few words of the previous piece: a reference is often split across two ("Song of" | "Solomon chapter five")
 function handleInterim(text) {
   clearTimeout(interimTimer);
   ai.heardWords = ai.words + countWords(text);
   const words = text.trim().split(/\s+/);
-  if (words.length > 1) handleText(`${tail} ${words.slice(0, -1).join(' ')}`, { interim: true, fresh: words.slice(0, -1).join(' '), settled: false });
+  if (words.length > 1) handleText(`${tail} ${words.slice(0, -1).join(' ')}`, { interim: true, fresh: words.slice(0, -1).join(' '), settled: false, ahead: words[words.length - 1] });
   // "Acts ten forty…" may still get its "three": a tens number at the end waits a little longer
   interimTimer = setTimeout(() => handleText(`${tail} ${text}`, { interim: true, fresh: text }), endsOpenNumber(text) ? 1200 : 400);
   followAlong(text);
@@ -503,7 +504,7 @@ function followAlong(text) {
   if (best) ingest([{ kind: 'verse', ref: { book: r.book, ch: r.ch, v1: best, v2: null }, confidence: 'high', heard: 'reading on' }]);
 }
 
-function handleText(text, { interim = false, fresh = text, settled = true } = {}) {
+function handleText(text, { interim = false, fresh = text, settled = true, ahead = '', open = false } = {}) {
   if (!interim) askedVersion(fresh); // includes the end of the previous piece: "…here it means" | "even"
   let items = [];
   // the words carried over from the last piece only complete a reference split across the cut ("Song of" |
@@ -514,6 +515,9 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
   const cue = bookCue(fresh);
   if (cue !== null && cue !== state.ctx?.book && cue !== activeCue()?.book && !found.some((r) => r.ref.book === cue)) state.cue = { book: cue, at: Date.now() };
   const live = liveVerse();
+  // where in the sermon each reference was said (in words), to tell older words from newer ones
+  const said = normalize(text), carriedWords = countWords(said.slice(0, carried));
+  const posOf = (r) => (r.at == null ? null : ai.words + countWords(said.slice(0, r.at + r.heard.length)) - carriedWords);
   for (const r of found) {
     if (r.heard === 'next verse') continue; // stepping is handled by nextCommand(), once per spoken "next"
     // "teaching you from Leviticus 4, 5, 6 on to 21": a survey, nothing specific to show — not even in the list
@@ -532,7 +536,12 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
     // always a misheard number ("Isaiah sixty-one" → "Isaiah fifty-one") unless he is sending them there: let the
     // finished words decide, so one bad guess can't anchor every bare "verse 4" after it to the wrong chapter.
     if (interim && live && r.ref.v1 && r.ref.book === live.book && r.ref.ch !== live.ch && !MOVE_CUE.test(fresh)) continue;
-    items.push({ kind: 'verse', ...r, ref: fixJohn(interim ? r.ref : fixSoundAlike(r.ref, fresh, r.heard), r.heard), again });
+    const pos = posOf(r);
+    // The finished copy of earlier words can arrive after the grey words already put a newer verse up ("That's the
+    // verse 1. Why the verse 4?": 4 went up mid-speech, then the finished "verse 1" pulled 1 back, then 4 again —
+    // a flash). A verse said before the one he put up last only waits in the list.
+    const older = !interim && pos != null && spokenProj.pos != null && pos < spokenProj.pos - 1 && Date.now() - spokenProj.at < 20000;
+    items.push({ kind: 'verse', ...r, ref: fixJohn(interim ? r.ref : fixSoundAlike(r.ref, fresh, r.heard), r.heard), again, pos, older });
   }
   // several verses in one breath: the one said last is where he's going ("So 1 John 1:9 can't mean that… come to
   // chapter 3, go to verse 5" → 1 John 3:5), so it goes first and is the one put on screen
@@ -577,7 +586,16 @@ function handleText(text, { interim = false, fresh = text, settled = true } = {}
   if (interim && !settled) {
     const said = normalize(text);
     const wordsAfter = (heard) => countWords(said.slice(said.lastIndexOf(heard) + heard.length));
-    items = items.filter((it) => it.kind !== 'verse' || it.ref.v1 || !it.heard || wordsAfter(it.heard) >= 2);
+    // "Leviticus 4, 5" (two bare numbers, no "verse" or colon) may be the start of "4, 5, 6 on to 21": it waits too
+    const bare = (h) => /\d+ \d+$/.test(h) && !/[:.]|verse|chapter/.test(h);
+    items = items.filter((it) => it.kind !== 'verse' || ((it.ref.v1 && !bare(it.heard || '')) || !it.heard || wordsAfter(it.heard) >= 2));
+  }
+  // "…from verse 5 to (verse)" with the rest still to come (grey words, or a piece cut mid-speech): the range ends
+  // in what follows — showing 5 now would flash 5, then 5–9
+  if (interim || open) {
+    const all = `${normalize(text)} ${interim ? normalize(ahead) : ''}`;
+    const dangling = (h) => /^\s*(?:to|through|thru|till|until|and)(?:\s+(?:the\s+)?verses?)?\s*$/.test(all.slice(all.lastIndexOf(h) + h.length));
+    items = items.filter((it) => it.kind !== 'verse' || !it.heard || !dangling(it.heard));
   }
   ingest(items);
   return items;
@@ -623,8 +641,9 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
         : !allowAuto ? (Date.now() < (ai.holdUntil || 0) ? 'he just named a verse' : 'a newer verse went up first')
         : autoDone ? 'another verse from the same words went up' : '';
       if (why) it.waited = why;
+      else if (it.older) it.waited = 'said before the verse now up';
     }
-    if ($('auto').checked && allowAuto && !autoDone && confident && !holding && Date.now() >= ai.operatorHoldUntil) {
+    if ($('auto').checked && allowAuto && !autoDone && confident && !holding && !it.older && Date.now() >= ai.operatorHoldUntil) {
       // "42 to 45" is up and he says "42" again: keep the range. Verses come newest first (the last one he said),
       // so when that one is already up, nothing older from the same breath may replace it ("chapter 3… verse 9…
       // go to verse 5": with 3:5 up, the 3:9 he mentioned before it stays in the list).
@@ -636,6 +655,7 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
       }
       autoDone = true;
       project(it, { auto: true });
+      if (it.pos != null) Object.assign(spokenProj, { pos: it.pos, at: Date.now() });
       rec.shown = true;
       onProject();
     }
@@ -756,7 +776,11 @@ function handleAIResult(r, seq, engineKey, win = null) {
         // a verse in the passage being preached is likely: 45% is enough to show it
         const home = (x) => x && x.book === v.ref.book && x.ch === v.ref.ch;
         if (passing.has(v.ref.book)) continue; // "Leviticus 4, 5, 6 on to 21": a survey, nothing to show
-        const inPassage = home(state.ctx) || home(activeCue());
+        // the lower bar is for where he is reading: a few verses either side of the one on screen. Elsewhere in the
+        // chapter, shared words are enough for a weak pick (Hebrews 10:11 at 53% because he said "take away sins"
+        // while preaching 10:4) — those need the full 60% like any other verse.
+        const near = !live || !home(live) || (v.ref.v1 >= live.v1 - 3 && v.ref.v1 <= (live.v2 || live.v1) + 3);
+        const inPassage = (home(state.ctx) || home(activeCue())) && near;
         let c = inPassage && v.confidence >= HOME_AT ? 'high' : tag(v.confidence);
         if (!c) continue;
         let waited = c === 'low' ? `needs ${Math.round((inPassage ? HOME_AT : AUTO_AT) * 100)}%` : '';
@@ -792,7 +816,7 @@ function onFinal(text, { soft = false } = {}) {
   finalText = text;
   try {
     // references he said first: a quote check must know he just named a verse in these same words
-    const found = handleText(`${tail} ${text}`, { fresh: text });
+    const found = handleText(`${tail} ${text}`, { fresh: text, open: soft });
     followAlong(text);
     quickQuote(text);
     addFinal(text, found, { soft });
@@ -954,7 +978,10 @@ function meaningCheck(text, { final = false } = {}) {
   const inHome = (h) => home && h.book === home.book && h.ch === home.ch;
   const homeBest = hits.find(inHome);
   const clear = (!b || a.score >= b.score * CLEAR) && (inHome(a) || !homeBest || a.score >= homeBest.score * 2);
-  const readyHit = hits.slice(0, 3).find((h) => ready.has(h.id) && h.score >= READY_AT && hits.every((x) => x === h || h.score >= x.score * 1.25));
+  // a weak ready match (under 20) only from a book he has been in this sermon: "your sins are forgiven you" put
+  // Luke 6:37 up at 15 in the middle of 1 John (1 John 3:5 at 16, the right one, still goes up)
+  const preached = (h) => h.score >= READY_AT + 5 || state.recentBooks.some((x) => x.book === h.book) || state.ctx?.book === h.book;
+  const readyHit = hits.slice(0, 3).find((h) => ready.has(h.id) && h.score >= READY_AT && preached(h) && hits.every((x) => x === h || h.score >= x.score * 1.25));
   let item = null;
   if (readyHit) item = { ref: refOfId(readyHit.id), confidence: 'high', heard: `${ready.get(readyHit.id)} · meaning ${Math.round(readyHit.score)}` };
   else if ((clear && (a.score >= SURE_AT || (a.score >= CUED_AT && CUE.test(spoken))))

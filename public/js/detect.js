@@ -147,7 +147,9 @@ export function detectReferences(text, ctx = null) {
   const cueCtx = cue && !found.some((f) => f.ref.book === cue.book) && ctx?.book !== cue.book ? { book: cue.book, ch: null, v1: null } : null;
   // "So 1 John 1:9 … come to chapter 3, go to verse 5" is 1 John 3:5: the book he named last before a bare
   // chapter/verse call is its book — not a book named later in the same breath, nor what was on screen
-  const said = (i) => found.filter((f) => !f.passing && f.at < i).pop();
+  // the one SAID last, by position: the list is in the order they were found, and a bare "verse 4" earlier in the
+  // words is found after "Hebrews chapter 10" (it took "from verse 1" back to the previous chapter)
+  const said = (i) => found.filter((f) => !f.passing && f.at < i).reduce((a, f) => (!a || f.at > a.at ? f : a), null);
   const at = (i) => {
     const f = said(i), cued = cueCtx && i >= cue.index;
     if (f && (!cued || f.at > cue.index)) return { book: f.ref.book, ch: f.ref.ch, v1: null };
