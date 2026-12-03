@@ -8,6 +8,7 @@ import { showProblem } from './notify.js';
 import { ask } from './confirm.js';
 import { bibleBrowser } from './biblepane.js';
 import { verseText, refLabel } from './bible.js';
+import { uiScale, placePopover } from './scale.js';
 
 export const LAYOUTS = [
   ['title', 'Title', 'screen'], ['verse', 'Verse', 'quote'], ['list', 'List', 'playlist'],
@@ -261,12 +262,11 @@ export function initStudio(d) {
   // pop-overs (font list, colour picker) live in the top layer, so they're never hidden behind the dialog
   function popAt(pop, btn) {
     pop.showPopover();
-    const r = btn.getBoundingClientRect(), z = parseFloat(getComputedStyle(document.body).zoom) || 1;
+    const r = btn.getBoundingClientRect(), z = uiScale();
     const w = pop.offsetWidth, h = pop.offsetHeight, W = innerWidth / z, H = innerHeight / z;
     let top = r.bottom / z + 6;
     if (top + h > H - 8) top = Math.max(8, r.top / z - h - 6);
-    pop.style.top = `${top}px`;
-    pop.style.left = `${Math.max(8, Math.min(r.left / z, W - w - 8))}px`;
+    placePopover(pop, top, Math.max(8, Math.min(r.left / z, W - w - 8)));
   }
   const groups = [...new Set(fonts.map((f) => f[2]))];
   function openFonts() {

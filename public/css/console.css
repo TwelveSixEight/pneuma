@@ -12,8 +12,17 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.45 Inter, system-ui, sans-serif; }
-/* the whole console scales like browser zoom (80/90/100%); the height is divided back so it still fills the window */
-body { display: flex; -webkit-font-smoothing: antialiased; zoom: var(--ui); height: calc(100vh / var(--ui)); overflow: hidden; }
+/* The whole console scales (80/90/100%, Settings → Display): laid out 1/--ui times the window, then drawn at --ui, so
+   it fills the window exactly. A transform, not CSS zoom: Safari lays out a zoomed page differently from Chrome (the
+   left rail slid half off the edge on Macs). The page itself never scrolls, so a trackpad can't nudge it sideways.
+   Positions in script: js/scale.js. */
+html { overflow: hidden; }
+body { display: flex; -webkit-font-smoothing: antialiased; width: calc(100vw / var(--ui)); height: calc(100vh / var(--ui));
+  transform: scale(var(--ui)); transform-origin: 0 0; overflow: hidden; }
+/* popovers and dialogs live in the top layer, outside the body's transform: each scales itself, popovers from the
+   corner they're placed by (js/scale.js placePopover), dialogs from their centre */
+[popover] { scale: var(--ui); transform-origin: 0 0; }
+dialog { scale: var(--ui); }
 button, select, input { font: inherit; color: inherit; }
 .hi { flex: none; display: block; }
 [hidden] { display: none !important; }
@@ -42,7 +51,7 @@ button.active, .icon-btn.active { background: var(--red); border-color: var(--re
 .chip-btn { margin-left: auto; height: 24px; padding: 0 9px; font-size: 12px; gap: 5px; color: var(--fg-2); }
 
 /* ---------- top bar ---------- */
-header.top { position: relative; z-index: 20; display: grid; grid-template-columns: minmax(150px, 1fr) minmax(260px, 560px) minmax(0, 1fr);
+header.top { position: relative; z-index: 20; display: grid; grid-template-columns: minmax(150px, 1fr) minmax(260px, 560px) auto;
   gap: 10px 16px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .brand b { font-weight: 700; font-size: 14px; letter-spacing: -.01em; white-space: nowrap; }
@@ -680,7 +689,7 @@ dialog.se { width: min(1480px, calc(100vw - 24px)); height: min(920px, calc(100v
   .se-font { min-width: 150px; }
 }
 @media (max-width: 820px) {
-  dialog.studio { width: 100vw; height: 100vh; max-height: 100vh; border: 0; }
+  dialog.studio { width: 100vw; height: 100vh; max-height: 100vh; border: 0; scale: none; } /* full screen: no scale */
   .se-body, .se-body.with-bible { grid-template-columns: 1fr; grid-template-rows: auto auto auto auto; overflow-y: auto; }
   .se-strip { border-right: 0; border-bottom: 1px solid var(--line); }
   .se-thumbs { display: flex; overflow-x: auto; }

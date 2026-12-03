@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1440">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<title>Pneuma demo console</title>
+<!-- The landing page's live demo. It is the real console: the same stylesheet, the same markup as index.html and the
+     same projector page (display.html?demo), played by a short script instead of a sermon. Nothing here talks to a
+     real console, projector or the API. -->
+<style>html{background:#0f0f10;color-scheme:dark}</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=GFS+Didot&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="css/console.css">
+<style>
+  /* a demo, not a tool: nothing to click, select or scroll by hand */
+  body { pointer-events: none; user-select: none; }
+  .transcript, .queue { scrollbar-width: none; }
+  .transcript::-webkit-scrollbar, .queue::-webkit-scrollbar { display: none; }
+  /* the level meter moves with transform (cheap) instead of width; it looks the same */
+  #meterBar { width: 100%; transform-origin: 0 50%; transform: scaleX(0); transition: transform .06s linear; }
+</style>
+</head>
+<body data-view="live">
+<nav class="rail" aria-hidden="true">
+  <span class="rail-logo"><svg class="logo" viewBox="0 0 76 52" aria-hidden="true"><rect x="5" y="5" width="66" height="42" fill="none" stroke="#0d99ff" stroke-width="2.6"/><text x="38" y="37.5" text-anchor="middle" font-family="'GFS Didot', Didot, Georgia, serif" font-size="31" fill="#e8c07a">πα</text><g fill="#fff" stroke="#0d99ff" stroke-width="2"><rect x="1" y="1" width="8.5" height="8.5"/><rect x="66.5" y="1" width="8.5" height="8.5"/><rect x="1" y="42.5" width="8.5" height="8.5"/><rect x="66.5" y="42.5" width="8.5" height="8.5"/></g></svg></span>
+  <button type="button" class="rail-btn on"><i data-icon="live" data-size="19"></i><span>Live</span></button>
+  <button type="button" class="rail-btn"><i data-icon="clock" data-size="19"></i><span>Sessions</span></button>
+  <button type="button" class="rail-btn"><i data-icon="church" data-size="19"></i><span>Church</span></button>
+  <button type="button" class="rail-btn"><i data-icon="settings" data-size="19"></i><span>Settings</span></button>
+  <span class="rail-sp"></span>
+  <button type="button" class="rail-btn"><span class="avatar">G</span><span>Account</span></button>
+</nav>
+
+<div class="shell" aria-hidden="true">
+<header class="top">
+  <div class="where">
+    <b class="where-name">Grace Chapel</b>
+    <span class="where-line"><span id="status" class="status listening">Listening</span>
+    <span id="meter" class="meter"><span id="meterBar"></span></span></span>
+  </div>
+  <div class="omni">
+    <form class="omni-box" onsubmit="return false">
+      <i data-icon="search"></i>
+      <input placeholder="Search verses, words, Hebrew & Greek, songs…" tabindex="-1">
+      <kbd>/</kbd>
+    </form>
+  </div>
+  <div class="controls">
+    <label class="select"><i data-icon="book" data-size="16"></i><div class="dd"><button type="button" class="dd-btn"><span class="dd-label">KJV</span><i data-icon="down" data-size="14"></i></button></div></label>
+    <label class="toggle"><input type="checkbox" checked tabindex="-1"><span class="track"></span><span>Auto</span></label>
+    <span class="sep"></span>
+    <button class="icon-btn"><i data-icon="tv"></i></button>
+    <button class="icon-btn"><i data-icon="blank"></i></button>
+    <button class="icon-btn"><i data-icon="trash"></i></button>
+    <button class="icon-btn"><i data-icon="settings"></i></button>
+    <span class="sep"></span>
+    <button class="primary live"><i data-icon="micOff"></i><span>Stop listening</span></button>
+  </div>
+</header>
+
+<main class="resizable" style="grid-template-columns: minmax(220px, 1fr) 10px minmax(220px, 1fr) 10px minmax(320px, 1.1fr);">
+  <section class="panel" data-panel="transcript">
+    <div class="ph"><span class="dot c-blue"><i data-icon="transcript" data-size="14"></i></span><h2>Live transcript</h2><button class="chip-btn"><i data-icon="plus" data-size="13"></i>New session</button><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
+    <p id="aheadPoint" class="ahead-point"></p>
+    <div id="transcript" class="transcript"></div>
+    <form class="sim" onsubmit="return false">
+      <i data-icon="keyboard" data-size="16"></i>
+      <input placeholder="Test without a mic: type what the pastor says, press Enter" tabindex="-1">
+    </form>
+  </section>
+  <div class="gutter"></div>
+  <section class="panel" data-panel="detected">
+    <div class="ph"><span class="dot c-purple"><i data-icon="radar" data-size="14"></i></span><h2>Detected</h2><span class="ph-aside">click to project</span><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
+    <div id="queue" class="queue"></div>
+  </section>
+  <div class="gutter"></div>
+  <section class="panel side" data-panel="screen">
+    <div class="ph"><span class="dot c-red"><i data-icon="live" data-size="14"></i></span><h2>On screen now</h2>
+      <button class="chip-btn"><i data-icon="sparkles" data-size="14"></i>Classic slides</button><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
+    <div class="frame">
+      <span class="frame-label">Projector <em>1600 × 900</em></span>
+      <div class="preview"><iframe id="preview" src="display.html?demo" title="Projector preview" tabindex="-1"></iframe></div>
+      <b class="h tl"></b><b class="h tr"></b><b class="h bl"></b><b class="h br"></b>
+    </div>
+    <div class="nav">
+      <button><i data-icon="prev" data-size="16"></i>Prev</button>
+      <button>Next<i data-icon="next" data-size="16"></i></button>
+      <button class="clear-nav"><i data-icon="trash" data-size="16"></i></button>
+    </div>
+    <div class="sec grow bible-sec collapsed">
+      <div class="ph sub clickable"><span class="dot c-blue"><i data-icon="book" data-size="14"></i></span><h2>Bible</h2><span class="ph-aside">V</span><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
+    </div>
+    <div class="sec">
+      <div class="ph sub clickable"><span class="dot c-orange"><i data-icon="church" data-size="14"></i></span><h2>Service</h2><button class="add-btn">Edit slides</button><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
+      <div class="svc">
+        <button><i data-icon="wave"></i><span>Welcome</span></button><button><i data-icon="clap"></i><span>Praise</span></button><button><i data-icon="sparkles"></i><span>Worship</span></button><button><i data-icon="prayer"></i><span>Prayer</span></button><button><i data-icon="megaphone"></i><span>Testimony</span></button><button><i data-icon="wallet"></i><span>Offering</span></button><button><i data-icon="image"></i><span>Logo</span></button>
+      </div>
+    </div>
+    <div class="sec grow">
+      <div class="ph sub clickable"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span class="ph-aside">3</span><button class="add-btn">+ Song</button><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
+      <label class="filter"><i data-icon="search" data-size="15"></i><input placeholder="Filter songs or lyrics" tabindex="-1"></label>
+      <div class="songs">
+        <div class="song"><span class="name">Amazing Grace</span><span class="n">6 parts</span><span class="snippet">Amazing grace! How sweet the sound / That saved a wretch like me</span></div>
+        <div class="song"><span class="name">It Is Well with My Soul</span><span class="n">5 parts</span><span class="snippet">When peace like a river attendeth my way / When sorrows like sea billows roll</span></div>
+        <div class="song"><span class="name">Holy, Holy, Holy</span><span class="n">4 parts</span><span class="snippet">Holy, holy, holy! Lord God Almighty! / Early in the morning our song shall rise to Thee</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+
+<script type="module">
+import { icon, paintIcons } from './js/icons.js';
+paintIcons();
+
+const $ = (id) => document.getElementById(id);
+const tr = $('transcript'), queue = $('queue'), point = $('aheadPoint'), frame = $('preview');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const EMPTY_QUEUE = '<div class="empty-state"><div class="shapes" aria-hidden="true"><i class="s1"></i><i class="s2"></i><i class="s3"></i></div><p>Scriptures and Hebrew/Greek words the pastor mentions show up here.</p></div>';
+
+// below the console's wide breakpoint the panels stack, as in the real app (js/layout.js does the same)
+if (innerWidth <= 1300) { const m = document.querySelector('main'); m.classList.remove('resizable'); m.style.gridTemplateColumns = ''; }
+
+// the projector: the real display.html, fed by postMessage (it ignores the console's channel in demo mode)
+new ResizeObserver(() => { frame.style.transform = `scale(${frame.parentElement.clientWidth / 1600})`; }).observe(frame.parentElement);
+const BRAND = { name: 'Grace Chapel', logo: '', colors: {} };
+const loaded = () => { try { return frame.contentDocument?.readyState === 'complete' && frame.contentWindow.location.href !== 'about:blank'; } catch { return false; } };
+const projReady = loaded() ? Promise.resolve() : new Promise((r) => frame.addEventListener('load', r, { once: true }));
+const project = async (p) => { await projReady; frame.contentWindow.postMessage({ kind: 'show', payload: { ...p, theme: 'classic', font: '', brand: BRAND } }, location.origin); };
+
+const ROM = 'And we know that all things work together for good to them that love God, to them who are the called according to his purpose.';
+const PHP = 'I can do all things through Christ which strengtheneth me.';
+const verse = (label, book, ch, v, t) => ({ type: 'verse', ref: { book, ch, v1: v, v2: v }, label, verses: [{ n: v, t }], translation: 'KJV' });
+const romans = verse('Romans 8:28', 'ROM', 8, 28, ROM);
+const philippians = verse('Philippians 4:13', 'PHP', 4, 13, PHP);
+const romansWord = {
+  type: 'wordverse', id: 'G25', ref: romans.ref, label: 'Romans 8:28', translation: 'KJV',
+  lang: 'Greek', l: 'ἀγαπάω', x: 'agapáō', g: 'to love', note: 'to love (in a social or moral sense)', swap: '',
+  verses: [{ n: 28, parts: [{ t: 'And we know that all things work together for good to them that ' }, { t: 'love', hl: true }, { t: ' God, to them who are the called according to his purpose.' }] }],
+};
+
+// the Detected list: the same card markup as cardHTML() in js/app.js
+function card(c) {
+  queue.querySelector('.empty-state')?.remove();
+  if (c.live) queue.querySelectorAll('.card.live').forEach((x) => { x.classList.remove('live'); x.querySelector('.live-tag')?.remove(); });
+  const badge = `<span class="badge ${c.confidence}">${c.confidence}</span>`, live = c.live ? '<span class="live-tag">LIVE</span>' : '';
+  const d = document.createElement('div');
+  if (c.word) {
+    d.className = `card k-strongs word-card${c.live ? ' live' : ''}`;
+    d.innerHTML = `<div class="top"><span class="chip">${icon('translate', 13)}</span><span class="title">Greek · ${c.id}${badge}${live}</span><span class="meta">${c.meta}</span></div>
+      <div class="wrow"><span class="lemma gr" dir="ltr">${c.lemma}</span><span class="wtxt"><i>${c.xlit}</i><b>${c.gloss}</b></span></div>`;
+  } else {
+    d.className = `card k-verse${c.live ? ' live' : ''}`;
+    d.innerHTML = `<div class="top"><span class="chip">${icon('book', 13)}</span><span class="title">${c.title}${badge}${live}</span><span class="meta">${c.meta}</span></div><div class="body">${c.body}</div>`;
+  }
+  queue.prepend(d);
+}
+
+// the transcript: grey interim words while he talks, then the finished sentence with its marks, as in the app
+const words = (s) => s.split(' ').map((w, i) => `<span class="tw" style="--i: ${i}">${w}</span>`).join(' ');
+async function hear(text) {
+  const p = document.createElement('p'); p.className = 'interim'; tr.append(p);
+  const ws = text.split(' ');
+  for (let i = 0; i < ws.length; i++) {
+    p.textContent = ws.slice(0, i + 1).join(' ');
+    tr.scrollTop = tr.scrollHeight;
+    await sleep(reduce ? 0 : 150 + Math.random() * 110);
+  }
+  return p;
+}
+function settle(p, text, mark = '') {
+  p.className = '';
+  p.innerHTML = `${words(text)} ${mark}`;
+  tr.scrollTop = tr.scrollHeight;
+}
+const onScreen = (ref, said) => `<span class="mark proj-line"><span class="proj-tag">ON SCREEN</span> <b>${ref}</b> · he said “${said}”</span>`;
+const aiLine = (ref, why) => `<span class="mark ai-line"><span class="ai-tag">AI</span> <mark>→ ${ref} <span class="badge high">${why}</span></mark></span>`;
+const setPoint = (t) => { point.innerHTML = t ? `<b>Following:</b> ${t}` : ''; };
+
+// mic level
+if (!reduce) setInterval(() => { $('meterBar').style.transform = `scaleX(${(0.18 + Math.random() * 0.7).toFixed(2)})`; }, 110);
+
+const beats = [
+  async () => {
+    const t = 'So don’t give up on this. Paul says it plainly in Romans chapter eight, verse twenty-eight.';
+    const p = await hear(t);
+    project(romans);
+    card({ title: 'Romans 8:28', confidence: 'high', meta: 'heard “romans chapter 8 verse 28”', live: 1, body: ROM });
+    settle(p, t, onScreen('Romans 8:28', 'romans chapter 8 verse 28'));
+    setPoint('God works every season together for good for those who love him.');
+  },
+  async () => {
+    const t = 'And that word love there, in the Greek it’s agapaō.';
+    const p = await hear(t);
+    project(romansWord);
+    card({ word: 1, id: 'G25', confidence: 'high', meta: 'in Romans 8:28', live: 1, lemma: 'ἀγαπάω', xlit: 'agapáō', gloss: 'to love' });
+    settle(p, t, onScreen('Greek · G25', 'in the Greek it’s agapaō'));
+  },
+  async () => {
+    const t = 'It’s a love that chooses. Like he told the church at Philippi, I can do all things through Christ.';
+    const p = await hear(t);
+    project(philippians);
+    card({ title: 'Philippians 4:13', confidence: 'high', meta: 'quoted, no reference', live: 1, body: PHP });
+    settle(p, t, `${aiLine('Philippians 4:13', 'quoted')} ${onScreen('Philippians 4:13', 'I can do all things through Christ')}`);
+    setPoint('Strength to endure comes from Christ, not from us.');
+  },
+];
+
+function reset() {
+  tr.innerHTML = ''; queue.innerHTML = EMPTY_QUEUE; setPoint('');
+  project({ blank: true });
+}
+
+async function run() {
+  if (reduce) { // no motion: the finished picture, once
+    reset();
+    for (const b of beats) await b();
+    return;
+  }
+  for (;;) {
+    reset();
+    await sleep(1400);
+    for (const b of beats) { await b(); await sleep(2600); }
+    await sleep(2400);
+  }
+}
+run();
+</script>
+</body>
+</html>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Link-preview card (1200 × 630), rendered to PNG by tools/build_blog.py with headless Chrome.
+     ?title=…&kicker=…  a post's card;  no title: the site's own card. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;0,6..72,500;1,6..72,300;1,6..72,400&family=Inter+Tight:wght@500;600&family=GFS+Didot&family=JetBrains+Mono:wght@500&display=block">
+<style>
+  :root { --paper: #f5f2ea; --paper-2: #ece7db; --ink: #15130f; --ink-2: #3d3930; --muted: #7a7466; --rule: #d9d2c2; --rule-2: #c7bfac;
+    --gold: #e8c07a; --blue: #0d99ff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body { background: var(--paper); color: var(--ink); font-family: 'Inter Tight', sans-serif; -webkit-font-smoothing: antialiased;
+    background-image: linear-gradient(var(--rule) 1px, transparent 1px), linear-gradient(90deg, var(--rule) 1px, transparent 1px);
+    background-size: 48px 48px; background-position: -1px -1px; }
+  .card { position: absolute; inset: 40px; background: var(--paper); border: 2px solid var(--ink); box-shadow: 12px 12px 0 var(--rule-2);
+    display: grid; grid-template-columns: minmax(0, 1fr) 430px; }
+  .card.solo { grid-template-columns: minmax(0, 1fr); }
+  .left { padding: 46px 52px 40px; display: flex; flex-direction: column; min-width: 0; }
+  .brand { display: flex; align-items: center; gap: 14px; font: 700 30px/1 'Bricolage Grotesque', sans-serif; letter-spacing: -.03em; }
+  .brand svg { width: 54px; height: 37px; overflow: visible; }
+  .kicker { margin-top: auto; font: 500 17px/1 'JetBrains Mono', monospace; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  h1 { margin: 18px 0 0; font: 300 76px/1 Newsreader, serif; letter-spacing: -.035em; text-wrap: balance; }
+  h1 em { font-style: italic; }
+  .post h1 { font-weight: 400; font-size: 70px; line-height: 1.02; }
+  .url { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--rule); font: 500 18px/1 'JetBrains Mono', monospace; color: var(--ink-2); display: flex; justify-content: space-between; }
+  .url span { color: var(--muted); }
+  /* the projector: a classic Pneuma slide */
+  .right { background: #07080c; border-left: 2px solid var(--ink); display: grid; place-items: center; padding: 34px; }
+  .frame { position: relative; width: 100%; aspect-ratio: 16 / 9; outline: 2px solid var(--blue); background: #05070d; color: #f4f1ea;
+    display: flex; flex-direction: column; justify-content: center; padding: 20px 24px; font-family: Newsreader, serif; }
+  .frame .lab { position: absolute; bottom: calc(100% + 8px); left: -2px; font: 500 13px/1 'Inter Tight', sans-serif; color: var(--blue); }
+  .frame .lab em { font: 500 11px 'JetBrains Mono', monospace; color: #85858d; font-style: normal; margin-left: 6px; }
+  .frame i { position: absolute; width: 10px; height: 10px; background: #fff; border: 2px solid var(--blue); }
+  .frame i:nth-of-type(1) { top: -6px; left: -6px; } .frame i:nth-of-type(2) { top: -6px; right: -6px; }
+  .frame i:nth-of-type(3) { bottom: -6px; left: -6px; } .frame i:nth-of-type(4) { bottom: -6px; right: -6px; }
+  .ref { font-size: 15px; margin-bottom: 10px; } .ref b { color: var(--gold); font-weight: 500; } .ref span { font-weight: 600; margin-left: 5px; }
+  .t { font-size: 19px; line-height: 1.28; font-weight: 450; }
+  .hl { color: var(--gold); background: linear-gradient(transparent 62%, rgba(232, 192, 122, .25) 62%); }
+  .wb { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 9px; border-top: 1px solid #2a2720; }
+  .wb .wl { font: 21px/1 'GFS Didot', serif; } .wb small { font-size: 11.5px; color: var(--gold); font-style: italic; line-height: 1.2; }
+  .live { margin-top: 26px; display: flex; gap: 10px; align-items: center; font: 500 14px/1.3 'Inter Tight', sans-serif; color: #c8c8cd; width: 100%; }
+  .live b { flex: none; font: 700 11px/1 'Inter Tight', sans-serif; letter-spacing: .06em; color: #14ae5c; border-left: 3px solid #14ae5c; padding: 5px 0 5px 8px; background: rgba(20,174,92,.1); padding-right: 8px; }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="left">
+    <div class="brand"><svg viewBox="0 0 76 52"><rect x="5" y="5" width="66" height="42" fill="none" stroke="#0d99ff" stroke-width="2.6"/><text x="38" y="37.5" text-anchor="middle" font-family="'GFS Didot', Didot, Georgia, serif" font-size="31" fill="#b47a1f">πα</text><g fill="#fff" stroke="#0d99ff" stroke-width="2"><rect x="1" y="1" width="8.5" height="8.5"/><rect x="66.5" y="1" width="8.5" height="8.5"/><rect x="1" y="42.5" width="8.5" height="8.5"/><rect x="66.5" y="42.5" width="8.5" height="8.5"/></g></svg>Pneuma</div>
+    <div class="kicker" id="kicker">Scripture that follows the sermon</div>
+    <h1 id="title">The verse is up before the pastor <em>finishes saying it.</em></h1>
+    <div class="url"><b id="url">pneuma.twelvesixeight.com</b><span>Free &amp; open source</span></div>
+  </div>
+  <div class="right" id="right">
+    <div style="width:100%">
+      <div class="frame"><span class="lab">Projector<em>1600 × 900</em></span><i></i><i></i><i></i><i></i>
+        <div class="ref"><b>Romans</b><span>8:28</span></div>
+        <div class="t">And we know that all things work together for good to them that <span class="hl">love</span> God…</div>
+        <div class="wb"><span class="wl">ἀγαπάω</span><small>agapáō · to love</small></div>
+      </div>
+      <div class="live"><b>ON SCREEN</b><span>he said “Romans chapter eight, verse twenty-eight”</span></div>
+    </div>
+  </div>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  if (q.get('title')) {
+    const card = document.getElementById('card');
+    card.classList.add('post');
+    document.getElementById('title').textContent = q.get('title');
+    document.getElementById('kicker').textContent = q.get('kicker') || 'Pneuma blog';
+    document.getElementById('url').textContent = q.get('url') || 'pneuma.twelvesixeight.com/blog';
+    if (q.get('title').length > 34) { card.classList.add('solo'); document.getElementById('right').remove(); }
+  }
+</script>
+</body>
+</html>

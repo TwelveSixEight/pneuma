@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Pneuma hears a verse · Pneuma</title>
+<meta name="description" content="How Pneuma turns a sermon into scripture on the screen: spoken references, quotes and paraphrases, confidence, and the Detected list.">
+<link rel="canonical" href="https://pneuma.twelvesixeight.com/blog/how-pneuma-hears-a-verse/">
+<link rel="alternate" type="application/rss+xml" title="Pneuma blog" href="https://pneuma.twelvesixeight.com/blog/feed.xml">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Pneuma">
+<meta property="og:title" content="How Pneuma hears a verse · Pneuma">
+<meta property="og:description" content="How Pneuma turns a sermon into scripture on the screen: spoken references, quotes and paraphrases, confidence, and the Detected list.">
+<meta property="og:url" content="https://pneuma.twelvesixeight.com/blog/how-pneuma-hears-a-verse/">
+<meta property="og:image" content="https://pneuma.twelvesixeight.com/og/how-pneuma-hears-a-verse.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="How Pneuma hears a verse · Pneuma">
+<meta name="twitter:description" content="How Pneuma turns a sermon into scripture on the screen: spoken references, quotes and paraphrases, confidence, and the Detected list.">
+<meta name="twitter:image" content="https://pneuma.twelvesixeight.com/og/how-pneuma-hears-a-verse.png">
+<meta name="theme-color" content="#f5f2ea">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"How Pneuma hears a verse","description":"How Pneuma turns a sermon into scripture on the screen: spoken references, quotes and paraphrases, confidence, and the Detected list.","datePublished":"2026-12-03","image":"https://pneuma.twelvesixeight.com/og/how-pneuma-hears-a-verse.png","url":"https://pneuma.twelvesixeight.com/blog/how-pneuma-hears-a-verse/","author":{"@type":"Organization","name":"Pneuma"},"publisher":{"@type":"Organization","name":"Pneuma"}}</script>
+<meta property="article:published_time" content="2026-12-03">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 76 52'%3E%3Crect x='5' y='5' width='66' height='42' fill='%230f0f10' stroke='%230d99ff' stroke-width='3'/%3E%3Ctext x='38' y='37' text-anchor='middle' font-family='GFS Didot,Didot,Georgia,serif' font-size='30' fill='%23e8c07a'%3E%CF%80%CE%B1%3C/text%3E%3Cg fill='%23fff' stroke='%230d99ff' stroke-width='1.5'%3E%3Crect x='1' y='1' width='9' height='9'/%3E%3Crect x='66' y='1' width='9' height='9'/%3E%3Crect x='1' y='42' width='9' height='9'/%3E%3Crect x='66' y='42' width='9' height='9'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,300;1,6..72,400&family=Inter+Tight:wght@400;500;600&family=GFS+Didot&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="/blog/blog.css">
+</head>
+<body>
+<nav class="top">
+  <div class="wrap row">
+    <a class="brand" href="/" aria-label="Pneuma home"><svg class="mark" viewBox="0 0 76 52" aria-hidden="true"><rect x="5" y="5" width="66" height="42" fill="none" stroke="#0d99ff" stroke-width="2.6"/><text x="38" y="37.5" text-anchor="middle" font-family="'GFS Didot', Didot, Georgia, serif" font-size="31" fill="var(--bar, #b47a1f)">πα</text><g fill="#fff" stroke="#0d99ff" stroke-width="2"><rect x="1" y="1" width="8.5" height="8.5"/><rect x="66.5" y="1" width="8.5" height="8.5"/><rect x="1" y="42.5" width="8.5" height="8.5"/><rect x="66.5" y="42.5" width="8.5" height="8.5"/></g></svg>Pneuma</a>
+    <div class="links">
+      <a href="/#how">How it works</a>
+      <a href="/#features">Features</a>
+      <a href="/#pricing">Pricing</a>
+      <a href="/blog/" aria-current="page">Blog</a>
+      <a href="https://github.com/teddbug-S/pneuma">GitHub</a>
+    </div>
+    <a class="btn solid" href="/app/">Open Pneuma</a>
+  </div>
+</nav>
+<main>
+  <header class="wrap"><div class="p-head">
+    <a class="back" href="/blog/">← All posts</a>
+    <h1>How Pneuma hears a verse</h1>
+    <p class="dek">From the pastor’s microphone to the projector in about a second, and what decides whether a verse goes up by itself.</p>
+    <div class="p-meta"><time datetime="2026-12-03">December 3, 2026</time><span>How it works</span><span>3 min read</span></div>
+  </div></header>
+  <div class="wrap">
+    <article class="prose">
+<p>A pastor rarely says “John 3:16” and stops. He says “turn with me to John chapter three”, then “verse sixteen”, then quotes the next verse from memory without naming it. A media volunteer has to follow all of that and type fast. Pneuma follows it for them. Here is what happens between the microphone and the screen.</p>
+
+<h2>1. Listening</h2>
+<p>The console listens through the browser, ideally to the pastor’s microphone straight from the sound desk rather than a laptop mic in the room. You choose the listener: AssemblyAI (the default) or Deepgram stream the audio live, so a word shows up about a second after it is said, and Whisper is a cheaper backup. Words appear in the <strong>Live transcript</strong> as they are spoken, grey while they are still a guess and then settled once the sentence ends.</p>
+<p>The API keys stay on the server. The browser only ever gets a token that lasts a few seconds.</p>
+
+<h2>2. References said out loud</h2>
+<p>Most verses are announced. Plain rules catch those the moment they are said, with no AI involved:</p>
+<ul>
+  <li><span class="said">John three sixteen</span>, <span class="said">Romans chapter eight verse twenty-eight</span>, <span class="said">First Corinthians 13 4 through 7</span></li>
+  <li><span class="said">verse 18</span>, <span class="said">chapter 5 verse 3</span>, <span class="said">the next verse</span>, which take the book and chapter from what is already being preached</li>
+</ul>
+<p>A confident match goes straight to the projector, and the transcript marks the spot: <em>ON SCREEN Romans 8:28 · he said “romans chapter 8 verse 28”</em>. That line is there so the media team can always see why the screen changed.</p>
+
+<h2>3. Quotes and paraphrases</h2>
+<p>The harder case is the verse nobody names: “I can do all things through Christ”, or a paraphrase of it. For those, Pneuma does two things in the browser first. It searches the whole KJV for the ten or so verses closest to what was just said, and it looks up any Hebrew or Greek words that might be in play. Then an AI model reads the last couple of sentences together with those candidates.</p>
+<p>Reading them together matters. Speech arrives in short pieces, and a quote is often split across two of them. The model also works out misheard words; a listener that hears “brain drill” usually means “brethren”. It answers with the verse it thinks was meant and how sure it is.</p>
+
+<h2>4. Who decides: the confidence</h2>
+<p>How sure the model is decides what happens next:</p>
+<ul>
+  <li><strong>60% or more:</strong> it goes on the screen by itself. Inside the chapter being preached, 45% is enough, because a verse from the passage everyone has open is far more likely.</li>
+  <li><strong>40% or more:</strong> it waits in the <strong>Detected</strong> list for the operator to click.</li>
+  <li><strong>Below that:</strong> it is ignored.</li>
+</ul>
+<p>When something waits instead of going up, the card says why, in words: <em>needs 60%</em>, <em>he’s reading the verse on screen</em>, or <em>said before the verse now up</em>. Nobody has to guess what the software was thinking.</p>
+<p>And if you would rather approve every slide yourself, turn off <strong>Auto</strong> in the top bar. Everything still gets detected; nothing goes up until you click it.</p>
+
+<h2>5. The screen</h2>
+<p>The projector is just a browser window: drag it onto the screen and double-click for full screen, or open the projector link on any TV or laptop. It shows the verse in the version you picked (KJV, BSB and WEB are built in and work offline), even though detection always works from the KJV underneath.</p>
+<p>The whole round trip, from the end of the phrase to the verse on screen, usually takes about a second for a spoken reference and a second or two for a quote. Often that is before the pastor has finished the sentence.</p>
+    </article>
+    <aside class="p-end"><div><b>Try it on Sunday.</b><span>Free to start, runs in the browser on the laptop you already have.</span></div><a class="btn solid" href="/app/">Open Pneuma →</a></aside>
+    <section class="more"><h3 class="label">More from the blog</h3><ul class="posts"><li class="post-row"><a href="/blog/isaiah-61-or-51/"><time datetime="2026-12-03">December 3, 2026</time><h2>Isaiah 61 or Isaiah 51?</h2><span class="go" aria-hidden="true">→</span><p>Sixty-one and fifty-one sound almost the same over a church PA. Here is how Pneuma keeps the right chapter on the screen.</p></a></li><li class="post-row"><a href="/blog/hebrew-and-greek-in-the-verse/"><time datetime="2026-12-03">December 3, 2026</time><h2>Hebrew and Greek, right in the verse</h2><span class="go" aria-hidden="true">→</span><p>When the pastor explains the original word, the congregation sees it in the verse they are reading, not on a separate slide.</p></a></li></ul></section>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <div class="row">
+      <a class="brand" href="/"><svg class="mark" viewBox="0 0 76 52" aria-hidden="true"><rect x="5" y="5" width="66" height="42" fill="none" stroke="#0d99ff" stroke-width="2.6"/><text x="38" y="37.5" text-anchor="middle" font-family="'GFS Didot', Didot, Georgia, serif" font-size="31" fill="var(--bar, #b47a1f)">πα</text><g fill="#fff" stroke="#0d99ff" stroke-width="2"><rect x="1" y="1" width="8.5" height="8.5"/><rect x="66.5" y="1" width="8.5" height="8.5"/><rect x="1" y="42.5" width="8.5" height="8.5"/><rect x="66.5" y="42.5" width="8.5" height="8.5"/></g></svg>Pneuma</a>
+      <nav aria-label="Footer">
+        <a href="/">Home</a><a href="/blog/">Blog</a><a href="/blog/feed.xml">RSS</a><a href="https://github.com/teddbug-S/pneuma">Source code</a><a href="/app/">Open Pneuma</a>
+      </nav>
+    </div>
+    <p class="credits">© 2026 Pneuma · Free and open source. Bible text: KJV, BSB and WEB, all in the public domain. Hebrew and Greek from Strong’s, with brief definitions from STEPBible.org (CC&nbsp;BY&nbsp;4.0).</p>
+  </div>
+</footer>
+</body>
+</html>

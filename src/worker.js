@@ -46,6 +46,11 @@ const escapeHtml = (s) =>
 
 /* ---------------- PIN gate (same idea as server.py --wifi) ---------------- */
 
+// Pages anyone may open even behind the PIN: the landing page, the blog, link-preview images, and the files the
+// landing's demo console loads (static pages only; nothing here can reach the API or a church's projector).
+const PUBLIC_FILES = new Set(["/", "/robots.txt", "/sitemap.xml", "/app/demo.html", "/app/display.html", "/app/css/console.css", "/app/js/icons.js", "/app/js/fonts.js"]);
+const isPublicPage = (path) => PUBLIC_FILES.has(path) || path === "/blog" || path.startsWith("/blog/") || path.startsWith("/og/");
+
 async function pinToken(pin) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("pneuma"));
@@ -467,8 +472,8 @@ export default {
       }
     } else if (pin) {
       if (path === "/pin") return handlePin(request, env, url);
-      // the landing page stays public; the console (/app) and API stay behind the PIN
-      if (path !== "/" && !(await isAuthed(request, env))) {
+      // the landing page, blog and the landing's demo stay public; the console (/app) and API stay behind the PIN
+      if (!isPublicPage(path) && !(await isAuthed(request, env))) {
         if (path.startsWith("/api/")) return json({ error: "Enter the PIN first (reload the page)." }, 401);
         return redirect(`/pin?next=${encodeURIComponent(path + url.search)}`, 302);
       }
@@ -514,6 +519,8 @@ export default {
       app.pathname = path === "/app/" ? "/index.html" : `/${path.slice("/app/".length)}`;
       return env.ASSETS.fetch(new Request(app, request));
     }
+    // blog posts live at /blog/<slug>/ (an index.html each): add the slash the link left off
+    if (path === "/blog" || /^\/blog\/[a-z0-9-]+$/.test(path)) return redirect(`${path}/${url.search}`, 301);
     // static app (exact paths)
     const assetUrl = new URL(request.url);
     if (assetUrl.pathname.endsWith("/")) assetUrl.pathname += "index.html";

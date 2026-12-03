@@ -1,0 +1,38 @@
+<!--
+title: How Pneuma hears a verse
+date: 2026-12-03
+dek: From the pastor’s microphone to the projector in about a second, and what decides whether a verse goes up by itself.
+description: How Pneuma turns a sermon into scripture on the screen: spoken references, quotes and paraphrases, confidence, and the Detected list.
+kicker: How it works
+-->
+<p>A pastor rarely says “John 3:16” and stops. He says “turn with me to John chapter three”, then “verse sixteen”, then quotes the next verse from memory without naming it. A media volunteer has to follow all of that and type fast. Pneuma follows it for them. Here is what happens between the microphone and the screen.</p>
+
+<h2>1. Listening</h2>
+<p>The console listens through the browser, ideally to the pastor’s microphone straight from the sound desk rather than a laptop mic in the room. You choose the listener: AssemblyAI (the default) or Deepgram stream the audio live, so a word shows up about a second after it is said, and Whisper is a cheaper backup. Words appear in the <strong>Live transcript</strong> as they are spoken, grey while they are still a guess and then settled once the sentence ends.</p>
+<p>The API keys stay on the server. The browser only ever gets a token that lasts a few seconds.</p>
+
+<h2>2. References said out loud</h2>
+<p>Most verses are announced. Plain rules catch those the moment they are said, with no AI involved:</p>
+<ul>
+  <li><span class="said">John three sixteen</span>, <span class="said">Romans chapter eight verse twenty-eight</span>, <span class="said">First Corinthians 13 4 through 7</span></li>
+  <li><span class="said">verse 18</span>, <span class="said">chapter 5 verse 3</span>, <span class="said">the next verse</span>, which take the book and chapter from what is already being preached</li>
+</ul>
+<p>A confident match goes straight to the projector, and the transcript marks the spot: <em>ON SCREEN Romans 8:28 · he said “romans chapter 8 verse 28”</em>. That line is there so the media team can always see why the screen changed.</p>
+
+<h2>3. Quotes and paraphrases</h2>
+<p>The harder case is the verse nobody names: “I can do all things through Christ”, or a paraphrase of it. For those, Pneuma does two things in the browser first. It searches the whole KJV for the ten or so verses closest to what was just said, and it looks up any Hebrew or Greek words that might be in play. Then an AI model reads the last couple of sentences together with those candidates.</p>
+<p>Reading them together matters. Speech arrives in short pieces, and a quote is often split across two of them. The model also works out misheard words; a listener that hears “brain drill” usually means “brethren”. It answers with the verse it thinks was meant and how sure it is.</p>
+
+<h2>4. Who decides: the confidence</h2>
+<p>How sure the model is decides what happens next:</p>
+<ul>
+  <li><strong>60% or more:</strong> it goes on the screen by itself. Inside the chapter being preached, 45% is enough, because a verse from the passage everyone has open is far more likely.</li>
+  <li><strong>40% or more:</strong> it waits in the <strong>Detected</strong> list for the operator to click.</li>
+  <li><strong>Below that:</strong> it is ignored.</li>
+</ul>
+<p>When something waits instead of going up, the card says why, in words: <em>needs 60%</em>, <em>he’s reading the verse on screen</em>, or <em>said before the verse now up</em>. Nobody has to guess what the software was thinking.</p>
+<p>And if you would rather approve every slide yourself, turn off <strong>Auto</strong> in the top bar. Everything still gets detected; nothing goes up until you click it.</p>
+
+<h2>5. The screen</h2>
+<p>The projector is just a browser window: drag it onto the screen and double-click for full screen, or open the projector link on any TV or laptop. It shows the verse in the version you picked (KJV, BSB and WEB are built in and work offline), even though detection always works from the KJV underneath.</p>
+<p>The whole round trip, from the end of the phrase to the verse on screen, usually takes about a second for a spoken reference and a second or two for a quote. Often that is before the pastor has finished the sentence.</p>

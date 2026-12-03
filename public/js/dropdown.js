@@ -1,5 +1,6 @@
 // Themed dropdown that replaces native <select> menus. The real <select> stays in the DOM (hidden), so existing
 // code that reads/sets .value, adds options or listens for "change" keeps working unchanged.
+import { uiScale, placePopover } from './scale.js';
 let openDd = null;
 
 function closeOpen() { if (openDd) openDd.close(); }
@@ -57,8 +58,8 @@ function enhance(sel) {
   }
 
   function place() {
-    // the console can be scaled down (body zoom): the button's box is in screen pixels, the menu's style in zoomed ones
-    const z = parseFloat(getComputedStyle(document.body).zoom) || 1;
+    // the console is scaled (js/scale.js): the button's box is in screen pixels, the menu's style in scaled ones
+    const z = uiScale();
     const b = btn.getBoundingClientRect();
     const r = { left: b.left / z, top: b.top / z, bottom: b.bottom / z, width: b.width / z };
     const innerHeight = window.innerHeight / z, innerWidth = window.innerWidth / z;
@@ -70,8 +71,10 @@ function enhance(sel) {
     const room = down ? below : above;
     menu.style.maxHeight = Math.min(320, room) + 'px';
     const h = Math.min(mh, Math.min(320, room));
-    menu.style.top = (down ? r.bottom + 4 : r.top - h - 4) + 'px';
-    menu.style.left = Math.max(8, Math.min(r.left, innerWidth - mw - 8)) + 'px';
+    const top = down ? r.bottom + 4 : r.top - h - 4, left = Math.max(8, Math.min(r.left, innerWidth - mw - 8));
+    // a popover menu sits in the top layer (outside the body's scale); without popover support it's inside <body>
+    if (menu.popover) placePopover(menu, top, left);
+    else { menu.style.top = top + 'px'; menu.style.left = left + 'px'; }
   }
 
   function setActive(i, scroll = true) {

@@ -1,5 +1,6 @@
 // A short guided tour of the console: a spotlight on one control at a time with a card that says what it does.
 // Shown once after a church is set up (or on first open), and again from Settings → "Take the tour".
+import { uiScale } from './scale.js';
 const SEEN_KEY = 'pneuma-tour1';
 
 const STEPS = [
@@ -67,7 +68,7 @@ export function startTour({ onEnd } = {}) {
   document.body.append(block, spot, card);
 
   let i = 0;
-  const zoom = () => parseFloat(getComputedStyle(document.body).zoom) || 1;
+  const zoom = uiScale; // the tour's boxes are inside <body>, so they share its scale
 
   function place() {
     const s = steps[i];

@@ -89,10 +89,16 @@ export function obDone() {
   document.documentElement.classList.remove('booting');
   if (!r.isConnected) return;
   // let the console lay out and paint once underneath before the splash starts fading, so Safari never shows it half-drawn
-  requestAnimationFrame(() => requestAnimationFrame(() => {
+  // (with a timer too: a tab loading in the background gets no animation frames, and must not keep the splash)
+  let left = false;
+  const leave = () => {
+    if (left) return;
+    left = true;
     r.classList.add('ob-leave');
     setTimeout(() => r.remove(), 380);
-  }));
+  };
+  requestAnimationFrame(() => requestAnimationFrame(leave));
+  setTimeout(leave, 120);
 }
 
 /* ---------------- 1. sign in: email, then the code (or the link) ---------------- */

@@ -174,7 +174,11 @@
   const frameEl = document.getElementById('frame');
   // the width text is sized from: the real width on 16:9, more on a squarer screen (see --u in the CSS)
   const frameW = () => Math.max(frameEl.clientWidth || innerWidth, (frameEl.clientHeight || innerHeight) * 16 / 9);
-  const ch = new BroadcastChannel('pneuma-display');
+  // ?demo: the landing page's demo console. Its slides come only from the page around it (postMessage), never
+  // from or to a real console: a church's own projector open in another tab must not pick up the demo's verses.
+  const DEMO = new URLSearchParams(location.search).has('demo');
+  const ch = DEMO ? { postMessage() {}, addEventListener() {} } : new BroadcastChannel('pneuma-display');
+  if (DEMO) addEventListener('message', (e) => { if (e.source === window.parent && e.data?.kind === 'show') receive(e.data.payload); });
   if (window !== window.top) hint.style.display = 'none'; // inside the console preview
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -424,7 +428,7 @@
   });
   ch.onmessage = (e) => { if (e.data?.kind === 'show') receive(e.data.payload); };
   if (new URLSearchParams(location.search).has('still')) ch.onmessage = null; // font preview: show only what it's given
-  if (window === window.top && window.EventSource && !new URLSearchParams(location.search).has('still')) {
+  if (!DEMO && window === window.top && window.EventSource && !new URLSearchParams(location.search).has('still')) {
     // with accounts: this church's channel, from the projector link (?ch=) or the console in this browser
     let chKey = new URLSearchParams(location.search).get('ch') || '';
     try { chKey ||= localStorage.getItem('pneuma-channel') || ''; } catch {}

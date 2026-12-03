@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Pneuma blog</title>
+    <link>https://pneuma.twelvesixeight.com/blog/</link>
+    <atom:link href="https://pneuma.twelvesixeight.com/blog/feed.xml" rel="self" type="application/rss+xml"/>
+    <description>Notes from building Pneuma, scripture projection that follows the sermon.</description>
+    <language>en</language>
+    <item>
+      <title>Isaiah 61 or Isaiah 51?</title>
+      <link>https://pneuma.twelvesixeight.com/blog/isaiah-61-or-51/</link>
+      <guid>https://pneuma.twelvesixeight.com/blog/isaiah-61-or-51/</guid>
+      <pubDate>Thu, 03 Dec 2026 09:00:00 +0000</pubDate>
+      <description>Sound-alike chapter numbers like fifty-one and sixty-one, or fifteen and fifty, and how Pneuma tells a slip of the ear from a real change of chapter.</description>
+    </item>
+    <item>
+      <title>How Pneuma hears a verse</title>
+      <link>https://pneuma.twelvesixeight.com/blog/how-pneuma-hears-a-verse/</link>
+      <guid>https://pneuma.twelvesixeight.com/blog/how-pneuma-hears-a-verse/</guid>
+      <pubDate>Thu, 03 Dec 2026 09:00:00 +0000</pubDate>
+      <description>How Pneuma turns a sermon into scripture on the screen: spoken references, quotes and paraphrases, confidence, and the Detected list.</description>
+    </item>
+    <item>
+      <title>Hebrew and Greek, right in the verse</title>
+      <link>https://pneuma.twelvesixeight.com/blog/hebrew-and-greek-in-the-verse/</link>
+      <guid>https://pneuma.twelvesixeight.com/blog/hebrew-and-greek-in-the-verse/</guid>
+      <pubDate>Thu, 03 Dec 2026 09:00:00 +0000</pubDate>
+      <description>How Pneuma shows Hebrew and Greek word studies inside the verse on screen, using the KJV with Strong’s numbers and STEPBible’s brief lexicons.</description>
+    </item>
+  </channel>
+</rss>

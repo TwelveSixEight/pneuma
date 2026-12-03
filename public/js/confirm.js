@@ -1,6 +1,7 @@
 // A small "are you sure?" that opens next to the button you pressed, in place of the browser's confirm() box.
 // Enter confirms, Esc or a click elsewhere cancels. Lives in the top layer, so it works over the editors too.
 //   if (!(await ask(button, { title: 'Delete this slide?', ok: 'Delete' }))) return;
+import { uiScale, placePopover } from './scale.js';
 
 let open = null;
 
@@ -33,14 +34,13 @@ export function ask(anchor, { title, body = '', ok = 'Delete', cancel = 'Cancel'
     pop.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } });
 
     pop.showPopover();
-    // under the button, kept on screen (the console may be zoomed: rects are in screen pixels, styles in zoomed ones)
-    const z = parseFloat(getComputedStyle(document.body).zoom) || 1;
+    // under the button, kept on screen (the console is scaled: rects are in screen pixels, see js/scale.js)
+    const z = uiScale();
     const r = anchor ? anchor.getBoundingClientRect() : { left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 3, bottom: innerHeight / 3 };
     const w = pop.offsetWidth, h = pop.offsetHeight, W = innerWidth / z, H = innerHeight / z;
     let top = r.bottom / z + 8;
     if (top + h > H - 8) top = Math.max(8, r.top / z - h - 8);
-    pop.style.top = `${top}px`;
-    pop.style.left = `${Math.max(8, Math.min(r.right / z - w, W - w - 8))}px`;
+    placePopover(pop, top, Math.max(8, Math.min(r.right / z - w, W - w - 8)));
     pop.querySelector('[data-a="1"]').focus();
   });
 }

@@ -5,6 +5,7 @@
 // the KJV loaded by js/bible.js shows meanwhile and wherever another version can't be reached.
 
 import { BOOKS, OT_COUNT, bookAliases, chapterCount, verseCount, verseText, refLabel } from './bible.js';
+import { uiScale, placePopover } from './scale.js';
 
 let aliases = null;
 const compact = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -118,9 +119,8 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
     const cur = version().key;
     vpop.innerHTML = versions().map((v) => `<button type="button" data-ver="${esc(v.key)}" class="${v.key === cur ? 'on' : ''}"><b>${esc(v.abbr)}</b><span>${esc(v.name)}</span></button>`).join('');
     vpop.showPopover();
-    const z = parseFloat(getComputedStyle(document.body).zoom) || 1, r = e.currentTarget.getBoundingClientRect();
-    vpop.style.top = `${r.bottom / z + 4}px`;
-    vpop.style.left = `${Math.max(8, Math.min(r.right / z - vpop.offsetWidth, innerWidth / z - vpop.offsetWidth - 8))}px`;
+    const z = uiScale(), r = e.currentTarget.getBoundingClientRect();
+    placePopover(vpop, r.bottom / z + 4, Math.max(8, Math.min(r.right / z - vpop.offsetWidth, innerWidth / z - vpop.offsetWidth - 8)));
   });
   vpop.addEventListener('click', (e) => {
     const b = e.target.closest('[data-ver]'); if (!b) return;

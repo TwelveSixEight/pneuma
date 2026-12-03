@@ -1,0 +1,31 @@
+<!--
+title: Isaiah 61 or Isaiah 51?
+date: 2026-12-03
+dek: Sixty-one and fifty-one sound almost the same over a church PA. Here is how Pneuma keeps the right chapter on the screen.
+description: Sound-alike chapter numbers like fifty-one and sixty-one, or fifteen and fifty, and how Pneuma tells a slip of the ear from a real change of chapter.
+kicker: Under the hood
+-->
+<p>Picture a sermon on Isaiah 61. “The Spirit of the Lord God is upon me…” The pastor is in full flow, the room is loud, the keyboard is playing softly, and the speech-to-text hears “Isaiah fifty-one, verse three”.</p>
+<p>Isaiah 51:3 is a real verse. A naive system puts it on the screen, and two hundred people see the wrong scripture while the pastor carries on reading from chapter 61.</p>
+
+<h2>Numbers that sound alike</h2>
+<p>Some pairs of numbers are easy to confuse when spoken quickly:</p>
+<ul>
+  <li><strong>fifteen and fifty</strong>, sixteen and sixty, and so on: only the last syllable, “-teen” or “-ty”, tells them apart</li>
+  <li><strong>fifty-one and sixty-one</strong>, twenty-three and thirty-three: the same last digit, with neighbouring tens</li>
+</ul>
+<p>Pneuma knows these pairs. When it hears a chapter that sounds like the one already being preached, in the same book, it treats that as a likely slip of the ear rather than a change of passage. If the verse exists in the current chapter, the current chapter wins: “Isaiah fifty-one verse three” during Isaiah 61 puts up <strong>Isaiah 61:3</strong>.</p>
+
+<h2>But sometimes he really means 51</h2>
+<p>Pastors do jump around, so the correction has to know when to back off. It stands aside when:</p>
+<ul>
+  <li><strong>He says it again.</strong> If the same sound-alike chapter comes back within a minute and a half, Pneuma believes it the second time. Hearing the same mistake twice in a row is unlikely; meaning it is not.</li>
+  <li><strong>He moves on.</strong> Words like <span class="said">turn to</span>, <span class="said">go to</span>, <span class="said">look at</span> or <span class="said">open to</span> signal a new passage, so the chapter is taken as said.</li>
+  <li><strong>The verse doesn’t exist.</strong> If chapter 61 has no verse with that number, the correction can’t apply, and the reference is used as heard.</li>
+  <li><strong>It’s a different book.</strong> The rule only ever compares chapters within the book on screen.</li>
+</ul>
+<p>There is one subtle case. A bare “verse four” doesn’t name a chapter at all; it borrows one from what came before, which may itself have been the slip. So only a reference that actually says the chapter number counts as hearing that chapter.</p>
+
+<h2>Why bother</h2>
+<p>A wrong verse on the screen is worse than no verse. It pulls the congregation’s attention away at exactly the moment the pastor wants it on the text. Most of the work in Pneuma goes into small rules like this one, found by listening back to real services and asking why a verse went up wrong, so that the screen follows the sermon and not the microphone’s mistakes.</p>
+<p>And when Pneuma is unsure, it doesn’t guess on the big screen. It puts the verse in the <strong>Detected</strong> list, says why it waited, and leaves the call to the person at the desk.</p>
