@@ -34,7 +34,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 POSTS = os.path.join(ROOT, "blog", "posts")
 PUBLIC = os.path.join(ROOT, "public")
 SITE = "https://pneuma.twelvesixeight.com"
-GITHUB = "https://github.com/teddbug-S/pneuma"
+GITHUB = "https://github.com/TwelveSixEight/pneuma"
 FONTS = ("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700"
          "&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,300;1,6..72,400"
          "&family=Inter+Tight:wght@400;500;600&family=GFS+Didot&family=JetBrains+Mono:wght@500&display=swap")
