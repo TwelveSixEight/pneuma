@@ -152,16 +152,19 @@ export function obSignIn(sb) {
       // grow as you type; a pasted or autofilled code goes straight in, and once a sign-in has worked the length is
       // remembered, so a typed code is checked the moment its last digit goes in.
       const LEN_KEY = 'pneuma-code-len';
-      let known = 0;
-      try { known = Number(localStorage.getItem(LEN_KEY)) || 0; } catch {}
+      // Supabase's "Email OTP Length" (Authentication → Sign In / Providers → Email) is 8 on this project; a code of
+      // another length (6 to 10) still works, and the length that last signed in on this computer wins
+      const CODE_LEN = 8;
+      let known = CODE_LEN;
+      try { known = Number(localStorage.getItem(LEN_KEY)) || CODE_LEN; } catch {}
       const box = p.querySelector('#obCode'), field = p.querySelector('#obCodeIn'), slots = p.querySelector('.ob-slots');
       const code = () => field.value;
       const draw = () => {
-        const v = field.value, n = Math.min(10, Math.max(known || 6, v.length + (v.length >= (known || 6) && v.length < 10 && !known ? 1 : 0)));
+        const v = field.value, n = Math.min(10, Math.max(known, v.length));
         const at = document.activeElement === field ? Math.min(v.length, n - 1) : -1;
         slots.innerHTML = Array.from({ length: n }, (_, i) =>
-          `<i class="${i < v.length ? 'on' : ''}${i === at ? ' at' : ''}${i >= (known || 6) ? ' more' : ''}">${v[i] || ''}</i>`).join('');
-        box.classList.toggle('full', v.length >= (known || 6));
+          `<i class="${i < v.length ? 'on' : ''}${i === at ? ' at' : ''}${i >= known ? ' more' : ''}">${v[i] || ''}</i>`).join('');
+        box.classList.toggle('full', v.length >= known);
       };
       field.addEventListener('input', (e) => {
         const before = field.value;
@@ -169,7 +172,7 @@ export function obSignIn(sb) {
         msg('');
         draw();
         const whole = e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText' || !e.inputType;
-        if ((known && field.value.length === known) || (whole && field.value.length >= 6)) submit();
+        if (field.value.length === known || (whole && field.value.length >= 6)) submit();
       });
       field.addEventListener('focus', draw);
       field.addEventListener('blur', draw);
