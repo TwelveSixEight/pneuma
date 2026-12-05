@@ -152,9 +152,9 @@ export function obSignIn(sb) {
       // grow as you type; a pasted or autofilled code goes straight in, and once a sign-in has worked the length is
       // remembered, so a typed code is checked the moment its last digit goes in.
       const LEN_KEY = 'pneuma-code-len';
-      // Supabase's "Email OTP Length" (Authentication → Sign In / Providers → Email) is 8 on this project; a code of
+      // Supabase's "Email OTP Length" (Authentication → Sign In / Providers → Email) is 6 on this project; a code of
       // another length (6 to 10) still works, and the length that last signed in on this computer wins
-      const CODE_LEN = 8;
+      const CODE_LEN = 6;
       let known = CODE_LEN;
       try { known = Number(localStorage.getItem(LEN_KEY)) || CODE_LEN; } catch {}
       const box = p.querySelector('#obCode'), field = p.querySelector('#obCodeIn'), slots = p.querySelector('.ob-slots');
