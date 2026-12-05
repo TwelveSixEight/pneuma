@@ -151,3 +151,13 @@ footer .legal-links nav { margin-left: 0; gap: 8px 20px; font-size: 13px; }
   .toc .l-tabs a { text-align: center; padding: 10px 6px; font-size: 13px; }
   .toc h3, .toc ol { display: none; }
 }
+
+/* narrow phones: nothing wider than the screen */
+.legal article.prose { min-width: 0; }
+@media (max-width: 500px) {
+  .legal.wrap { grid-template-columns: minmax(0, 1fr); }
+  .prose th, .prose td { padding: 9px 7px; overflow-wrap: anywhere; }
+  .prose th { letter-spacing: 0; }
+  .prose td:first-child { min-width: 0; }
+  .prose table { font-size: 13px; }
+}

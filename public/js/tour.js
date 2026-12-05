@@ -82,10 +82,13 @@ export function startTour({ onEnd } = {}) {
     };
     b.width = b.right - b.left; b.height = b.bottom - b.top;
     const pad = 6;
-    const vw = innerWidth / z, vh = innerHeight / z;
-    const r = { left: b.left / z - pad, top: b.top / z - pad, width: b.width / z + pad * 2, height: b.height / z + pad * 2 };
+    // the tour's boxes sit in <body>, which starts inside the safe areas: measure from its corner
+    const o = document.body.getBoundingClientRect();
+    const vw = o.width / z, vh = o.height / z;
+    const r = { left: (b.left - o.left) / z - pad, top: (b.top - o.top) / z - pad, width: b.width / z + pad * 2, height: b.height / z + pad * 2 };
     // a whole panel taller than the window: light only what can be seen
     r.top = Math.max(4, r.top); r.height = Math.min(r.height, vh - r.top - 4);
+    r.left = Math.max(2, r.left); r.width = Math.min(r.width, vw - r.left - 2);
     Object.assign(spot.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
 
     const cw = Math.min(340, vw - 24);

@@ -286,6 +286,8 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; background: var
 .costbar .a { background: var(--ink); color: var(--paper); }
 .costbar .b { background: var(--gold); }
 .costbar .c { background: var(--paper-2); }
+.costbar > div { min-width: 0; }
+@media (max-width: 560px) { .costbar > div { font-size: 0; padding: 0; } } /* the legend below says the same */
 .costs .legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 14px; font-size: 14.5px; color: var(--ink-2); }
 .costs .legend b { display: block; color: var(--ink); font-weight: 500; }
 @media (max-width: 760px) { .costs { grid-template-columns: 1fr; gap: 16px; } .costs .legend { grid-template-columns: 1fr; } }

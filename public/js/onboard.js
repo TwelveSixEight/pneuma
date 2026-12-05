@@ -151,7 +151,7 @@ export function obSignIn(sb) {
       // One field for the whole code, drawn as slots. Codes are 6 to 10 digits (a project setting), so the slots
       // grow as you type; a pasted or autofilled code goes straight in, and once a sign-in has worked the length is
       // remembered, so a typed code is checked the moment its last digit goes in.
-      const LEN_KEY = 'pneuma-code-len';
+      const LEN_KEY = 'pneuma-code-len2'; // renamed when the codes went to 6, so old remembered lengths are dropped
       // Supabase's "Email OTP Length" (Authentication → Sign In / Providers → Email) is 6 on this project; a code of
       // another length (6 to 10) still works, and the length that last signed in on this computer wins
       const CODE_LEN = 6;
