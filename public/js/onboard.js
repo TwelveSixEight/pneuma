@@ -142,37 +142,30 @@ export function obSignIn(sb) {
         <form class="ob-form" novalidate>
           <label class="ob-code" id="obCode">
             <span class="ob-slots" aria-hidden="true"></span>
-            <input id="obCodeIn" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" spellcheck="false" aria-label="Code from the email">
+            <input id="obCodeIn" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" aria-label="Code from the email">
           </label>
           <button class="primary ob-go" type="submit"><span>Sign in</span><i class="ob-arrow">→</i></button>
           <p class="ob-msg" role="status"></p>
         </form>
         <p class="ob-fine"><button type="button" class="ob-link" id="obResend"></button> · Check spam if it isn’t there in a minute.</p>`);
-      // One field for the whole code, drawn as slots. Codes are 6 to 10 digits (a project setting), so the slots
-      // grow as you type; a pasted or autofilled code goes straight in, and once a sign-in has worked the length is
-      // remembered, so a typed code is checked the moment its last digit goes in.
-      const LEN_KEY = 'pneuma-code-len2'; // renamed when the codes went to 6, so old remembered lengths are dropped
-      // Supabase's "Email OTP Length" (Authentication → Sign In / Providers → Email) is 6 on this project; a code of
-      // another length (6 to 10) still works, and the length that last signed in on this computer wins
+      // One field for the whole code, drawn as six slots: Supabase's "Email OTP Length" (Authentication → Sign In /
+      // Providers → Email) is 6. A pasted or autofilled code goes straight in, and the sixth digit submits.
       const CODE_LEN = 6;
-      let known = CODE_LEN;
-      try { known = Number(localStorage.getItem(LEN_KEY)) || CODE_LEN; } catch {}
       const box = p.querySelector('#obCode'), field = p.querySelector('#obCodeIn'), slots = p.querySelector('.ob-slots');
       const code = () => field.value;
       const draw = () => {
-        const v = field.value, n = Math.min(10, Math.max(known, v.length));
-        const at = document.activeElement === field ? Math.min(v.length, n - 1) : -1;
-        slots.innerHTML = Array.from({ length: n }, (_, i) =>
-          `<i class="${i < v.length ? 'on' : ''}${i === at ? ' at' : ''}${i >= known ? ' more' : ''}">${v[i] || ''}</i>`).join('');
-        box.classList.toggle('full', v.length >= known);
+        const v = field.value;
+        const at = document.activeElement === field ? Math.min(v.length, CODE_LEN - 1) : -1;
+        slots.innerHTML = Array.from({ length: CODE_LEN }, (_, i) =>
+          `<i class="${i < v.length ? 'on' : ''}${i === at ? ' at' : ''}">${v[i] || ''}</i>`).join('');
+        box.classList.toggle('full', v.length === CODE_LEN);
       };
-      field.addEventListener('input', (e) => {
-        const before = field.value;
-        field.value = before.replace(/\D/g, '').slice(0, 10);
+      field.addEventListener('input', () => {
+        // no maxlength on the input: it would clip a pasted "123 456" before the space is taken out
+        field.value = field.value.replace(/\D/g, '').slice(0, CODE_LEN);
         msg('');
         draw();
-        const whole = e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText' || !e.inputType;
-        if (field.value.length === known || (whole && field.value.length >= 6)) submit();
+        if (field.value.length === CODE_LEN) submit();
       });
       field.addEventListener('focus', draw);
       field.addEventListener('blur', draw);
@@ -184,7 +177,7 @@ export function obSignIn(sb) {
       const submit = async () => {
         const token = code();
         if (checking) return;
-        if (token.length < 6) { msg('Type every digit of the code from the email.', true); field.focus(); return; }
+        if (token.length < CODE_LEN) { msg('Type all six digits of the code from the email.', true); field.focus(); return; }
         checking = true;
         busy(btn, true, 'Checking…'); msg('');
         const { data, error } = await sb.auth.verifyOtp({ email, token, type: 'email' });
@@ -198,7 +191,6 @@ export function obSignIn(sb) {
           field.value = ''; draw(); field.focus();
           return;
         }
-        try { localStorage.setItem(LEN_KEY, String(token.length)); } catch {}
         done(data.session);
       };
       p.querySelector('form').onsubmit = (e) => { e.preventDefault(); submit(); };
