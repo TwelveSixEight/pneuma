@@ -2,7 +2,7 @@
 <html lang="en" class="booting">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>Pneuma</title>
 <meta name="description" content="The Pneuma console: listens to the sermon and puts the verse on the screen on its own.">
@@ -201,9 +201,9 @@
 
     <div class="box" data-pane-box="screens" hidden>
       <div class="box-head"><span class="dot c-green"><i data-icon="screen" data-size="13"></i></span><div class="grow"><h2>Display</h2></div></div>
-      <div class="set-row"><div><b>Interface size</b><p>How big the console looks on this screen. The projector isn’t affected.</p></div>
+      <div class="set-row"><div><b>Interface size</b><p>How big the console looks on this screen. Auto shrinks it to fit the whole console on the screen. The projector isn’t affected.</p></div>
         <div class="ui-seg" id="uiScale" role="radiogroup" aria-label="Interface size">
-          <button type="button" data-v="0.8">80%</button><button type="button" data-v="0.9">90%</button><button type="button" data-v="1">100%</button></div></div>
+          <button type="button" data-v="auto">Auto</button><button type="button" data-v="0.7">70%</button><button type="button" data-v="0.8">80%</button><button type="button" data-v="0.9">90%</button><button type="button" data-v="1">100%</button></div></div>
       <div class="set-row"><div><b>Tour of the console</b><p>A quick walk through listening, the detected verses and the projector.</p></div>
         <button type="button" id="tourBtn">Take the tour</button></div>
     </div>

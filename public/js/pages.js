@@ -3,6 +3,7 @@
 // Auto, screens, blank, listening) stays on every page: the service doesn't stop while you look something up.
 
 import { icon, paintIcons } from './icons.js';
+import { uiPref, setUiPref } from './scale.js';
 import { notify } from './notify.js';
 import { refreshList, sessionsThisMonth } from './sessions.js';
 import { acct, billingStatus, checkout, verifyPayment, setAutoRenew } from './account.js';
@@ -293,17 +294,16 @@ export function initPages(opts) {
     document.querySelectorAll('#settingsPage [data-pane-box]').forEach((x) => { x.hidden = x.dataset.paneBox !== b.dataset.pane; });
   };
 
-  // interface size (80 / 90 / 100%)
-  const setScale = (v) => {
-    document.documentElement.style.setProperty('--ui', v);
-    $('uiScale').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(v)));
-    try { localStorage.setItem('pneuma-ui-scale', v); } catch {}
-    dispatchEvent(new Event('resize'));
+  // interface size: Auto (fits the screen) or 70–100% (js/scale.js)
+  const paintScale = (v) => $('uiScale').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(v)));
+  paintScale(uiPref());
+  $('uiScale').onclick = (e) => {
+    const b = e.target.closest('[data-v]');
+    if (!b) return;
+    setUiPref(b.dataset.v);
+    paintScale(b.dataset.v);
+    dispatchEvent(new Event('resize')); // panels and the projector preview measure themselves again
   };
-  let scale = '0.9';
-  try { scale = localStorage.getItem('pneuma-ui-scale') || '0.9'; } catch {}
-  setScale(scale);
-  $('uiScale').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) setScale(b.dataset.v); };
 
   // sharing sessions with the Pneuma team
   try { $('shareSessions').checked = localStorage.getItem('pneuma-share') !== 'off'; } catch {}
