@@ -190,7 +190,7 @@ export async function handleSermonPage(request, env, url) {
 
 const notFound = () => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sermon not found</title>
 <body style="margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.55 system-ui,sans-serif;background:#0f0f10;color:#f4f4f5;text-align:center;padding:24px">
-<div style="border:1.5px solid #e8c07a;background:#18181a;padding:22px 24px;max-width:380px"><h1 style="font-size:20px;margin:0 0 6px">This sermon isn’t here</h1><p style="margin:0;color:#8f8f97">The link may be incomplete. Scan the QR code again, or ask the church for the link.</p></div></body>`,
+<div style="max-width:380px"><h1 style="font-size:20px;margin:0 0 6px">This sermon isn’t here</h1><p style="margin:0;color:#8f8f97">The link may be incomplete. Scan the QR code again, or ask the church for the link.</p></div></body>`,
   { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 
 const longDate = (d) => {
@@ -222,9 +222,11 @@ function sermonText(s, link) {
 function sermonHtml(s, link) {
   const accent = s.accent || "#e8c07a";
   const verseOf = new Map(s.verses.map((v) => [v.ref, v]));
-  const refChip = (r) => {
-    const v = verseOf.get(r);
-    return v?.text ? `<details class="ref"><summary>${esc(r)}</summary><p>${esc(v.text)} <small>${esc(v.tr)}</small></p></details>` : `<span class="ref plain">${esc(r)}</span>`;
+  // a point's scriptures sit at the end of its line; tapping one opens the words under the point
+  const pointHTML = (k, i) => {
+    const words = k.refs.map((r, n) => ({ r, v: verseOf.get(r), id: `v${i}-${n}` }));
+    const links = words.map(({ r, v, id }) => (v?.text ? `<button type="button" class="ref" aria-expanded="false" aria-controls="${id}">${esc(r)}</button>` : `<span class="ref">${esc(r)}</span>`)).join(" ");
+    return `<li><div><p class="point"><span class="pt">${esc(k.point)}</span> ${links}</p>${words.filter((x) => x.v?.text).map(({ v, id }) => `<p class="rv" id="${id}" hidden>${esc(v.text)} <small>${esc(v.tr)}</small></p>`).join("")}${k.detail ? `<p class="detail">${esc(k.detail)}</p>` : ""}</div></li>`;
   };
   const meta = [s.church, s.preacher, longDate(s.date)].filter(Boolean).map(esc).join(" · ");
   const desc = clip(s.summary || s.keynotes.map((k) => k.point).join(" · "), 200);
@@ -239,82 +241,73 @@ function sermonHtml(s, link) {
 <meta property="og:description" content="${esc(desc)}">
 <meta name="theme-color" content="#0f0f10">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Inter:wght@400;500;600;700&display=swap">
 <style>
-/* the console's look: dark panels, square corners, thin lines, one block of colour */
-:root{color-scheme:dark;--bg:#0f0f10;--panel:#18181a;--raise:#202023;--line:#2c2c30;--line2:#3a3a40;--fg:#f4f4f5;--soft:#c8c8cd;--muted:#8f8f97;
---accent:${accent};--hi:color-mix(in srgb,var(--accent) 62%,#fff);--sans:Inter,system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace}
+/* quiet and square: one column of type, one accent colour */
+:root{color-scheme:dark;--bg:#0f0f10;--line:#29292d;--fg:#f4f4f5;--soft:#c8c8cd;--muted:#8f8f97;
+--accent:${accent};--hi:color-mix(in srgb,var(--accent) 62%,#fff);--sans:Inter,system-ui,sans-serif;--serif:Newsreader,Georgia,serif}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
-main{max-width:680px;margin:0 auto;padding:calc(22px + env(safe-area-inset-top)) 18px calc(36px + env(safe-area-inset-bottom))}
-.kicker{display:inline-block;margin:0;padding:7px 11px 6px;background:var(--hi);color:var(--bg);font:600 11px/1.2 var(--mono);letter-spacing:.14em;text-transform:uppercase}
-.frame{position:relative;border:1.5px solid var(--hi);background:var(--panel);padding:18px 18px 16px;margin:0 0 24px}
-.frame>i{position:absolute;width:9px;height:9px;background:#fff;border:1.5px solid var(--hi)}
-.frame>i:nth-of-type(1){left:-5px;top:-5px}.frame>i:nth-of-type(2){right:-5px;top:-5px}.frame>i:nth-of-type(3){left:-5px;bottom:-5px}.frame>i:nth-of-type(4){right:-5px;bottom:-5px}
-h1{font:600 clamp(28px,7.6vw,42px)/1.1 Newsreader,Georgia,serif;letter-spacing:-.015em;margin:0;text-wrap:balance}
-.meta{font:500 11.5px/1.7 var(--mono);color:var(--muted);margin:12px 0 0;padding-top:11px;border-top:1px solid var(--line)}
-.summary{font:400 19px/1.6 Newsreader,Georgia,serif;color:var(--soft);margin:0 0 22px;white-space:pre-line}
-.dl{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 34px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:0 16px;border-radius:2px;font:600 13.5px/1 var(--sans);text-decoration:none;border:1px solid var(--line2);color:var(--fg);background:var(--raise);cursor:pointer}
+main{max-width:620px;margin:0 auto;padding:calc(36px + env(safe-area-inset-top)) 22px calc(40px + env(safe-area-inset-bottom))}
+.kicker{display:flex;align-items:center;gap:9px;margin:0 0 16px;color:var(--hi);font:600 11px/1.2 var(--sans);letter-spacing:.16em;text-transform:uppercase}
+.kicker::before{content:'';width:9px;height:9px;background:var(--hi)}
+h1{font:600 clamp(30px,8vw,42px)/1.1 var(--serif);letter-spacing:-.015em;margin:0;text-wrap:balance}
+.meta{font-size:13px;color:var(--muted);margin:12px 0 0}
+.summary{font:400 19px/1.6 var(--serif);color:var(--soft);margin:24px 0 0;white-space:pre-line}
+h2{font:600 11px/1.3 var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:38px 0 18px;padding-top:20px;border-top:1px solid var(--line)}
+ol.points{list-style:none;margin:0;padding:0;display:grid;gap:26px;counter-reset:k}
+ol.points li{counter-increment:k;display:grid;grid-template-columns:28px minmax(0,1fr)}
+ol.points li::before{content:counter(k);font:700 13px/1.9 var(--sans);color:var(--hi)}
+.point{font:600 20px/1.45 var(--serif);margin:0}
+.pt{margin-right:4px}
+.ref{display:inline-block;margin:0 7px 0 0;padding:0;border:0;background:none;font:600 12.5px/1.6 var(--sans);color:var(--hi);white-space:nowrap;vertical-align:baseline}
+button.ref{cursor:pointer;border-bottom:1px solid color-mix(in srgb,var(--hi) 40%,transparent)}
+button.ref[aria-expanded="true"]{border-bottom:2px solid var(--hi)}
+.rv{font:400 17px/1.55 var(--serif);color:var(--fg);margin:8px 0 0;padding-left:12px;border-left:2px solid var(--hi)}
+.rv[hidden]{display:none}
+.detail{font:400 17px/1.6 var(--serif);margin:5px 0 0;color:var(--soft);white-space:pre-line}
+small{font:600 10px/1 var(--sans);letter-spacing:.1em;color:var(--muted)}
+.verse{margin:0 0 18px}
+.verse b{display:block;font:600 12.5px/1.3 var(--sans);color:var(--hi);margin-bottom:4px}
+.verse p{font:400 17px/1.55 var(--serif);margin:0;color:var(--soft)}
+details.tr summary{cursor:pointer;font-weight:600;font-size:14px}
+details.tr .tx{font:400 16.5px/1.65 var(--serif);color:var(--soft);white-space:pre-line;margin-top:12px}
+.note{font-size:12px;color:var(--muted);margin:12px 0 0}
+.dl{display:flex;flex-wrap:wrap;gap:10px;margin:40px 0 0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:0 16px;border-radius:2px;font:600 13.5px/1 var(--sans);text-decoration:none;border:1px solid #3a3a40;color:var(--fg);background:transparent;cursor:pointer}
 .btn:hover{border-color:var(--hi)}
-.btn.main{background:var(--hi);border-color:var(--hi);color:var(--bg);box-shadow:4px 4px 0 color-mix(in srgb,var(--accent) 40%,#000)}
+.btn.main{background:var(--hi);border-color:var(--hi);color:var(--bg)}
 .btn svg{width:16px;height:16px}
 .btn[hidden]{display:none}
-h2{display:flex;align-items:center;gap:10px;font:600 11.5px/1.3 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--soft);margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
-h2::before{content:'';width:12px;height:12px;background:var(--c,var(--hi))}
-ol.points{list-style:none;margin:0 0 34px;padding:0;display:grid;gap:10px;counter-reset:k}
-ol.points li{counter-increment:k;display:grid;grid-template-columns:38px minmax(0,1fr);border:1px solid var(--line);background:var(--panel)}
-ol.points li::before{content:counter(k);display:flex;justify-content:center;padding-top:15px;background:var(--hi);color:var(--bg);font:600 13px/1 var(--mono)}
-ol.points li>div{padding:12px 14px 14px;min-width:0}
-.point{font-weight:700;font-size:16.5px;line-height:1.35;letter-spacing:-.005em;margin:0}
-.detail{font:400 17px/1.55 Newsreader,Georgia,serif;margin:6px 0 0;color:var(--soft);white-space:pre-line}
-.refs{display:flex;flex-wrap:wrap;gap:6px;margin-top:11px}
-.ref{font:600 12px/1.3 var(--mono)}
-.ref summary,.ref.plain{display:inline-block;padding:6px 9px;border:1px solid color-mix(in srgb,var(--hi) 45%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--hi);cursor:pointer;list-style:none}
-.ref.plain{cursor:default}
-.ref summary::-webkit-details-marker{display:none}
-.ref summary::after{content:' +'}
-.ref[open] summary{background:var(--hi);border-color:var(--hi);color:var(--bg)}
-.ref[open] summary::after{content:' −'}
-.ref[open]{flex-basis:100%}
-.ref p{font:400 17px/1.55 Newsreader,Georgia,serif;color:var(--fg);margin:8px 0 4px;padding:2px 0 2px 12px;border-left:3px solid var(--hi)}
-.ref small,.verse small{font:600 10px/1 var(--mono);letter-spacing:.1em;color:var(--muted)}
-.scriptures{--c:#0d99ff}
-.verse{margin:0 0 10px;padding:12px 14px 13px;border:1px solid var(--line);border-left:3px solid #0d99ff;background:var(--panel)}
-.verse:last-of-type{margin-bottom:34px}
-.verse b{display:block;font:600 12.5px/1.3 var(--mono);color:#6cc4ff}
-.verse p{font:400 17.5px/1.55 Newsreader,Georgia,serif;margin:6px 0 0;color:var(--soft)}
-.transcript{--c:#9b6bff}
-details.tr{border:1px solid var(--line);background:var(--panel)}
-details.tr summary{cursor:pointer;font:600 13.5px/1.3 var(--sans);padding:13px 14px}
-details.tr .tx{font:400 16.5px/1.6 Newsreader,Georgia,serif;color:var(--soft);white-space:pre-line;padding:12px 14px;border-top:1px solid var(--line)}
-.note{font:500 11px/1.5 var(--mono);color:var(--muted);margin:0;padding:10px 14px 13px}
-footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);font:500 11px/1.6 var(--mono);color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-footer span{display:inline-flex;align-items:center;gap:5px}
-footer i{width:9px;height:9px;background:#0d99ff}footer i+i{background:#9b6bff}footer i+i+i{background:#14ae5c;margin-right:4px}
+footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 footer a{color:inherit}
-@media print{:root{color-scheme:light;--bg:#fff;--panel:#fff;--line:#ddd;--fg:#111;--soft:#333;--muted:#666;--hi:color-mix(in srgb,var(--accent) 55%,#000)}.dl,footer .share,details.tr,h2.transcript{display:none}.kicker,ol.points li::before{-webkit-print-color-adjust:exact;print-color-adjust:exact;color:#fff}}
+@media print{:root{color-scheme:light;--bg:#fff;--line:#ddd;--fg:#111;--soft:#333;--muted:#666;--hi:color-mix(in srgb,var(--accent) 55%,#000)}.dl,footer .share,details.tr{display:none}}
 </style>
 </head>
 <body>
 <main>
   <p class="kicker">Sermon notes</p>
-  <header class="frame"><h1>${esc(s.title)}</h1>
-  ${meta ? `<p class="meta">${meta}</p>` : ""}<i></i><i></i><i></i><i></i></header>
+  <h1>${esc(s.title)}</h1>
+  ${meta ? `<p class="meta">${meta}</p>` : ""}
   ${s.summary ? `<p class="summary">${esc(s.summary)}</p>` : ""}
+  ${s.keynotes.length ? `<h2>Key points</h2>
+  <ol class="points">${s.keynotes.map(pointHTML).join("")}</ol>` : ""}
+  ${s.verses.length ? `<h2>Scriptures</h2>${s.verses.map((v) => `<div class="verse"><b>${esc(v.ref)}</b>${v.text ? `<p>${esc(v.text)} <small>${esc(v.tr)}</small></p>` : ""}</div>`).join("")}` : ""}
+  ${s.transcript ? `<h2>Transcript</h2><details class="tr"><summary>Read the full transcript</summary><div class="tx">${esc(s.transcript)}</div><p class="note">Written down automatically while the sermon was preached, so some words may be wrong.</p></details>` : ""}
   <div class="dl">
     <a class="btn main" href="${esc(link)}.pdf" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>Download PDF</a>
     <a class="btn" href="${esc(link)}.txt" download>Text file</a>
     <button class="btn" type="button" id="share" hidden>Share</button>
   </div>
-  ${s.keynotes.length ? `<h2>Key points</h2>
-  <ol class="points">${s.keynotes.map((k) => `<li><div><p class="point">${esc(k.point)}</p>${k.detail ? `<p class="detail">${esc(k.detail)}</p>` : ""}${k.refs.length ? `<div class="refs">${k.refs.map(refChip).join("")}</div>` : ""}</div></li>`).join("")}</ol>` : ""}
-  ${s.verses.length ? `<h2 class="scriptures">Scriptures</h2>${s.verses.map((v) => `<div class="verse"><b>${esc(v.ref)}</b>${v.text ? `<p>${esc(v.text)} <small>${esc(v.tr)}</small></p>` : ""}</div>`).join("")}` : ""}
-  ${s.transcript ? `<h2 class="transcript">Transcript</h2><details class="tr"><summary>Read the full transcript</summary><div class="tx">${esc(s.transcript)}</div><p class="note">Written down automatically while the sermon was preached, so some words may be wrong.</p></details>` : ""}
-  <footer><span><i></i><i></i><i></i>Shared with ${SITE_NAME}</span><a class="share" href="${esc(link)}">${esc(link.replace(/^https?:\/\//, ""))}</a></footer>
+  <footer><span>Shared with ${SITE_NAME}</span><a class="share" href="${esc(link)}">${esc(link.replace(/^https?:\/\//, ""))}</a></footer>
 </main>
 <script>
+  for (const r of document.querySelectorAll('button.ref')) r.onclick = () => {
+    const v = document.getElementById(r.getAttribute('aria-controls'));
+    v.hidden = !v.hidden;
+    r.setAttribute('aria-expanded', !v.hidden);
+  };
   const b = document.getElementById('share');
   if (navigator.share) { b.hidden = false; b.onclick = () => navigator.share({ title: document.title, url: location.href }).catch(() => {}); }
 </script>

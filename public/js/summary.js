@@ -98,7 +98,7 @@ async function generate() {
   try {
     const src = sources(rec);
     const r = await withLease(() => post('/api/summary', { transcript: transcriptOf(rec), ...src, church: o.church() }));
-    data = { ...(data || {}), title: r.title, summary: r.summary, keynotes: r.keynotes, transcript: data?.transcript ?? true, changed: true };
+    data = { ...(data || {}), title: r.title, summary: r.summary, keynotes: r.keynotes, transcript: data?.transcript ?? false, changed: true };
     view = 'edit';
     keep(true);
   } catch (err) {
@@ -272,7 +272,7 @@ async function onClick(e) {
     if (data?.keynotes?.length && !(await ask(btn, { title: 'Write the summary again?', body: 'The AI reads the transcript again. Your edits to this summary are replaced.', ok: 'Rewrite', danger: false }))) return;
     return generate();
   }
-  if (a === 'blank') { data = { title: '', summary: '', keynotes: [{ point: '', detail: '', refs: [] }], transcript: true, changed: true }; view = 'edit'; keep(true); return render(); }
+  if (a === 'blank') { data = { title: '', summary: '', keynotes: [{ point: '', detail: '', refs: [] }], transcript: false, changed: true }; view = 'edit'; keep(true); return render(); }
   if (a === 'add') { data.keynotes.push({ point: '', detail: '', refs: [] }); data.changed = true; keep(); render(); $('sumDlg').querySelector('.sum-kps li:last-child input')?.focus(); return; }
   if (a === 'del' || a === 'up') {
     const i = +btn.closest('li').dataset.i;
