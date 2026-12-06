@@ -1,12 +1,14 @@
 // Console layout: an output column (the projector preview over the live transcript) and a workspace (the
 // Detected strip pinned over whichever library the dock has open: Bible, Songs, Service or Media).
-// Drag the gap between the two columns to resize them; collapse the transcript or Detected from the chevron in its
-// header. Remembered on this computer.
+// Drag the gap between the two columns to resize them, or the gap under Detected to make it taller or shorter;
+// collapse the transcript or Detected from the chevron in its header. Remembered on this computer.
 import { icon } from './icons.js';
 
 const KEY = 'pneuma-layout2';
-const DEFAULT = { w: [0.9, 1.4], c: { transcript: false, detected: false }, dock: 'bible' };
+const DEFAULT = { w: [0.9, 1.4], c: { transcript: false, detected: false }, dock: 'bible', h: 118 };
 const MIN = [320, 420];            // narrowest a column may be dragged (px)
+const MIN_H = 96;                  // shortest the Detected cards may be dragged (px)
+const LIBRARY_H = 240;             // what dragging Detected taller always leaves for the library (px)
 const WIDE = '(min-width: 1000px)'; // below this the columns stack (see console.css) and aren't draggable
 const DOCK = ['bible', 'songs', 'service', 'media'];
 
@@ -82,6 +84,53 @@ for (const id of ['transcript', 'detected']) {
   // a collapsed panel is a thin bar: click anywhere on it to open it again
   p.addEventListener('click', (e) => { if (state.c[id] && !e.target.closest('.collapse')) toggle(); });
 }
+
+/* ---------- how tall Detected is ---------- */
+const queue = document.getElementById('queue');
+const setHeight = (h) => { state.h = h; queue.style.setProperty('--det-h', `${h}px`); };
+setHeight(Number(state.h) || DEFAULT.h);
+
+const vgutter = document.createElement('div');
+vgutter.className = 'vgutter';
+vgutter.title = 'Drag to resize Detected · double-click to reset';
+vgutter.setAttribute('role', 'separator');
+vgutter.setAttribute('aria-orientation', 'horizontal');
+queue.closest('.panel').after(vgutter);
+vgutter.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  vgutter.setPointerCapture(e.pointerId);
+  const k = cols[1].getBoundingClientRect().width / cols[1].offsetWidth || 1;
+  const from = queue.offsetHeight, y0 = e.clientY;
+  const max = Math.max(MIN_H, from + document.querySelector('.deck').offsetHeight - LIBRARY_H);
+  document.body.classList.add('resizing-v');
+  const move = (ev) => setHeight(Math.round(Math.max(MIN_H, Math.min(max, from + (ev.clientY - y0) / k))));
+  const up = () => {
+    vgutter.removeEventListener('pointermove', move);
+    vgutter.removeEventListener('pointerup', up);
+    vgutter.removeEventListener('pointercancel', up);
+    document.body.classList.remove('resizing-v');
+    save();
+    resized();
+  };
+  vgutter.addEventListener('pointermove', move);
+  vgutter.addEventListener('pointerup', up);
+  vgutter.addEventListener('pointercancel', up);
+});
+vgutter.addEventListener('dblclick', () => { setHeight(DEFAULT.h); save(); resized(); });
+
+// a verse fills its card in whole lines: count what fits under the reference (and the "waited" note, if there is one)
+function fitLines() {
+  for (const body of queue.querySelectorAll(':scope > .card > .body')) {
+    const card = body.parentElement, css = getComputedStyle(card);
+    if (!card.clientHeight) continue;
+    const room = card.clientHeight - parseFloat(css.paddingBottom) - body.offsetTop;
+    const line = parseFloat(getComputedStyle(body).lineHeight);
+    body.style.setProperty('--lines', Math.max(1, Math.floor((room + 1) / line)));
+  }
+}
+new ResizeObserver(fitLines).observe(queue);
+new MutationObserver(fitLines).observe(queue, { childList: true, subtree: true });
+document.fonts?.ready.then(fitLines);
 
 /* ---------- the dock: one library at a time fills the workspace ---------- */
 const secs = Object.fromEntries([...document.querySelectorAll('.deck > .sec[data-sec]')].map((s) => [s.dataset.sec, s]));
