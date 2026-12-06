@@ -157,7 +157,7 @@
   .credit { position: absolute; right: 2cqw; bottom: 1.6cqh; font-family: Inter, sans-serif; font-size: .8cqw; color: var(--muted); opacity: .5; }
   .tag { font-family: Inter, sans-serif; font-size: calc(1.6 * var(--u)); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); margin-bottom: 2cqh; }
   /* ---------- sermon summary and the QR code to the sermon page (js/summary.js) ---------- */
-  /* the framed title on one side, the points resting beside it with air around them */
+  /* the framed title on one side, the sermon's short summary resting beside it */
   .shead { max-width: 100%; }
   .skick { display: block; width: max-content; background: var(--accent); color: var(--bg); font-family: 'Inter Tight', Inter, sans-serif; font-weight: 700;
     text-transform: uppercase; letter-spacing: .18em; font-size: calc(1.05 * var(--u)); padding: .75em 1em .65em; }
@@ -170,13 +170,7 @@
   .sumwrap { align-self: stretch; display: grid; grid-template-columns: minmax(0, 30fr) minmax(0, 56fr); gap: 5.5cqw; align-items: center; }
   .sumwrap .stitle.long { font-size: calc(3.1 * var(--u)); } .sumwrap .stitle.vlong { font-size: calc(2.5 * var(--u)); line-height: 1.22; }
   body.with-logo #logo[src]:not([src=""]) ~ #stage:has(> .sumwrap) { padding-top: 14cqh; padding-bottom: 10cqh; } /* clear of the logo */
-  .kps { list-style: none; margin: 0; padding: 0; font-size: calc(2.45 * var(--u)); line-height: 1.4; }
-  .kps li { display: grid; grid-template-columns: 2.1em minmax(0, 1fr); align-items: baseline; padding: .85em 0; }
-  .kps li + li { border-top: 1px solid var(--line); }
-  .kps .kn { font-family: 'Inter Tight', Inter, sans-serif; font-weight: 600; font-size: .62em; letter-spacing: .06em; color: var(--accent); }
-  .kps p { margin: 0; text-wrap: pretty; }
-  .kps .kp { margin-right: .3em; }
-  .kps .kr { display: inline-block; margin-left: .45em; font-family: 'Inter Tight', Inter, sans-serif; font-weight: 500; font-size: .6em; letter-spacing: .04em; color: var(--accent); white-space: nowrap; }
+  .ssum { font-size: calc(3 * var(--u)); line-height: 1.5; white-space: pre-line; text-wrap: pretty; }
   .qrwrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6cqw; align-items: center; }
   .qrcopy .shead { margin-bottom: 4.5cqh; }
   .qrwrap .stitle { font-size: calc(4.4 * var(--u)); }
@@ -430,11 +424,11 @@
           ${p.hideTitle ? '' : `<div class="song-title">${esc(p.title)}</div>`}`;
         fit(stage.querySelector('.lyrics'), Math.round(frameW() * 0.058 * (st.size || 100) / 100), 20);
       } else if (p.type === 'summary') {
-        // the sermon's key points, each with its scriptures
-        stage.innerHTML = `<div class="sumwrap"><div class="shead"><div class="skick">${esc(p.kicker || 'Key points')}</div>
+        // the sermon in a few sentences
+        stage.innerHTML = `<div class="sumwrap"><div class="shead"><div class="skick">${esc(p.kicker || 'Sermon summary')}</div>
             ${p.title ? `<div class="sframe"><div class="stitle${p.title.length > 60 ? ' vlong' : p.title.length > 34 ? ' long' : ''}">${esc(p.title)}</div><i></i><i></i><i></i><i></i></div>` : ''}</div>
-          <ol class="kps">${(p.keynotes || []).slice(0, 7).map((k, i) => `<li><span class="kn">${i + 1}</span><p><span class="kp">${esc(k.point)}</span>${(k.refs || []).map((r) => ` <span class="kr">${esc(r)}</span>`).join('')}</p></li>`).join('')}</ol></div>`;
-        fit(stage.querySelector('.kps'), Math.round(frameW() * 0.0245), 14);
+          <div class="ssum">${esc(p.summary)}</div></div>`;
+        fit(stage.querySelector('.ssum'), Math.round(frameW() * 0.03), 14);
       } else if (p.type === 'qr') {
         // the QR code people scan for the sermon page (summary, key points, downloads)
         const url = /^https?:\/\/[^\s"<>]+$/.test(p.url || '') ? p.url : '';

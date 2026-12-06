@@ -145,10 +145,9 @@ async function publish() {
 }
 
 /* ---------------- projector ---------------- */
-const keynotesForScreen = () => data.keynotes.filter((k) => k.point).map((k) => ({ point: k.point, refs: uniq(k.refs.map(canon)) }));
 function showSummary() {
-  if (!data.keynotes.some((k) => k.point)) { problem = 'Add at least one key point first.'; render(); return; }
-  o.show({ type: 'summary', label: 'Sermon summary', title: data.title, church: o.church(), keynotes: keynotesForScreen() });
+  if (!data.summary.trim()) { problem = 'Write a short summary first: it’s what goes on the screen.'; render(); return; }
+  o.show({ type: 'summary', label: 'Sermon summary', title: data.title, church: o.church(), summary: data.summary.trim() });
   notify('ok', 'On screen', 'Sermon summary');
 }
 async function showQR(btn) {
@@ -253,8 +252,8 @@ function render() {
   } else {
     body = `<input class="sum-title" data-f="title" value="${esc(data.title)}" maxlength="140" placeholder="Sermon title" aria-label="Title" spellcheck="true">
       ${whoHTML()}
-      <textarea class="sum-intro" data-f="summary" rows="2" maxlength="2000" placeholder="A short summary of the sermon" aria-label="Summary">${esc(data.summary)}</textarea>
-      <div class="sum-kh"><span>Key points</span><em>shown on the screen and on the sermon page</em></div>
+      <textarea class="sum-intro" data-f="summary" rows="2" maxlength="2000" placeholder="A short summary of the sermon (this goes on the screen)" aria-label="Summary">${esc(data.summary)}</textarea>
+      <div class="sum-kh"><span>Key points</span><em>shown on the sermon page</em></div>
       <ol class="sum-kps">${data.keynotes.map((k, i) => `<li data-i="${i}">
           <span class="sum-n">${i + 1}</span>
           <div class="sum-k">
