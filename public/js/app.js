@@ -671,6 +671,7 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
   // newest utterance on top, best match first; a word or verse heard again moves up instead of appearing twice
   state.items = [...fresh, ...state.items.filter((x) => !freshKeys.has(x.key))].slice(0, 60);
   renderQueue();
+  if (fresh.length) $('queue').scrollTo({ left: 0, top: 0, behavior: 'smooth' }); // back to the newest card
   return fresh;
 }
 

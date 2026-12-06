@@ -1572,7 +1572,7 @@ header.top { display: flex; align-items: center; gap: 14px; padding: 10px 10px 0
   overflow-x: auto; overflow-y: hidden; min-height: 124px; align-items: stretch; scroll-snap-type: x proximity; }
 .work .queue > .card { scroll-snap-align: start; min-width: 0; }
 /* compact cards in the strip: the reference, its badge, two lines of the verse; what he said is in the tooltip */
-.work .queue { grid-auto-columns: minmax(210px, calc((100% - 24px) / 4)); min-height: 0; padding: 8px; gap: 6px;
+.work .queue { grid-auto-columns: minmax(210px, calc((100% - 24px) / 4)); min-height: 0; padding: 8px; scroll-padding: 8px; gap: 6px;
   flex: none; height: min(var(--det-h, 118px), calc(var(--lay-h) * .6)); grid-template-rows: minmax(0, 1fr); }
 /* every card is the strip's height; the verse gets as many whole lines as fit (js/layout.js sets --lines) */
 .work .queue > .card { padding: 7px 9px 8px; display: flex; flex-direction: column; }
@@ -1589,6 +1589,8 @@ header.top { display: flex; align-items: center; gap: 14px; padding: 10px 10px 0
 .work .queue .word-card .wtxt { padding-left: 10px; }
 .work .queue .word-card .wtxt i { font-size: 13.5px; }
 .work .queue .word-card .wtxt b { font-size: 12px; }
+.work .queue.grid { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: 96px;
+  align-content: start; overflow: hidden auto; scroll-snap-type: none; } /* tall enough for two rows (js/layout.js) */
 .work .queue:not(:has(> .card)) { display: flex; }
 .work .queue:has(> .card) > .empty-state { display: none; }
 .work .queue .empty-state { display: flex; align-items: center; gap: 16px; max-width: none; margin: auto; padding: 8px 0; text-align: left; }
@@ -1597,7 +1599,8 @@ header.top { display: flex; align-items: center; gap: 14px; padding: 10px 10px 0
 /* the handle under Detected: drag it to make the strip taller or shorter (it sits in the gap above the library) */
 .vgutter { flex: none; height: 10px; margin: -10px 0; position: relative; z-index: 2; cursor: row-resize; touch-action: none; }
 .vgutter::after { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: transparent; transition: background .12s; }
-.vgutter::before { content: ''; position: absolute; left: 50%; top: 3px; width: 28px; height: 4px; margin-left: -14px; border-radius: 4px; background: var(--line-2); }
+.vgutter::before { content: ''; position: absolute; left: 50%; top: 3px; width: 28px; height: 4px; margin-left: -14px;
+  background-image: radial-gradient(var(--muted) 1px, transparent 1.2px); background-size: 5px 4px; opacity: .55; }
 .vgutter:hover::after, body.resizing-v .vgutter::after { background: var(--sel); }
 .work > [data-panel="detected"].collapsed + .vgutter { visibility: hidden; }
 body.resizing-v { cursor: row-resize; user-select: none; }

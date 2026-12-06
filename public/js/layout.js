@@ -9,6 +9,7 @@ const DEFAULT = { w: [0.9, 1.4], c: { transcript: false, detected: false }, dock
 const MIN = [320, 420];            // narrowest a column may be dragged (px)
 const MIN_H = 96;                  // shortest the Detected cards may be dragged (px)
 const LIBRARY_H = 240;             // what dragging Detected taller always leaves for the library (px)
+const GRID_H = 214;                // from this height there's room for two rows of cards: two per row, scrolling down
 const WIDE = '(min-width: 1000px)'; // below this the columns stack (see console.css) and aren't draggable
 const DOCK = ['bible', 'songs', 'service', 'media'];
 
@@ -128,7 +129,7 @@ function fitLines() {
     body.style.setProperty('--lines', Math.max(1, Math.floor((room + 1) / line)));
   }
 }
-new ResizeObserver(fitLines).observe(queue);
+new ResizeObserver(() => { queue.classList.toggle('grid', queue.offsetHeight >= GRID_H); fitLines(); }).observe(queue);
 new MutationObserver(fitLines).observe(queue, { childList: true, subtree: true });
 document.fonts?.ready.then(fitLines);
 
