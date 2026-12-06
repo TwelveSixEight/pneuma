@@ -2,15 +2,15 @@
 // speech-to-text model through the local server (OpenRouter), and hands back the text in order.
 
 export const LISTENERS = {
-  deepgram: { label: 'Listener: Deepgram live (~26¢/hr, instant)', kind: 'deepgram' },
+  deepgram: { label: 'Listener: Deepgram live (instant)', kind: 'deepgram' },
   // AssemblyAI, tried on a recorded sermon (Nov 2026): all three show a word ~0.9 s after it's said. 3.7 Agent's first
   // words come soonest and it reads about as well as 3.6 Pro; 3.7 Realtime misheard most ("goats and bulls" → "God and Bush").
-  assembly: { label: 'Listener: AssemblyAI 3.7 Agent (~45¢/hr, fastest)', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime-agent', mode: 'min_latency' },
-  assembly36: { label: 'Listener: AssemblyAI 3.6 Pro (~30¢/hr)', kind: 'assemblyai', model: 'universal-3-6-pro', mode: 'min_latency' },
-  assembly37: { label: 'Listener: AssemblyAI 3.7 Realtime (~30¢/hr)', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime' },
+  assembly: { label: 'Listener: AssemblyAI 3.7 Agent (fastest)', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime-agent', mode: 'min_latency' },
+  assembly36: { label: 'Listener: AssemblyAI 3.6 Pro', kind: 'assemblyai', model: 'universal-3-6-pro', mode: 'min_latency' },
+  assembly37: { label: 'Listener: AssemblyAI 3.7 Realtime', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime' },
   // Backup. Tried on the same sermon (Dec 2026) in 3 s pieces: ~22% of words differ from 3.7 Agent ("forgiving" for
   // "forgiven"), drops ~11% of words, text 2.7–5.7 s late.
-  whisper: { label: 'Listener: Whisper turbo on Groq (~4¢/hr)', model: 'openai/whisper-large-v3-turbo', provider: { order: ['groq'], allow_fallbacks: true } },
+  whisper: { label: 'Listener: Whisper turbo on Groq', model: 'openai/whisper-large-v3-turbo', provider: { order: ['groq'], allow_fallbacks: true } },
 };
 
 const RATE = 16000;          // what speech models want
