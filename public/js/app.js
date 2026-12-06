@@ -1123,6 +1123,24 @@ function sentenceHTML(text) {
   return html + esc(words.slice(w).join(' '));
 }
 
+// the Detected cards read in the projector's version (KJV until that version's words arrive, or if it can't be reached)
+const cardTexts = new Map(); // "NIV|John 3:16" → its words ('' while they're on the way)
+let cardTextsIn = 0;
+function cardWords(p) {
+  const kjv = p.verses.map((v) => v.t).join(' ');
+  if (version.key === 'KJV') return kjv;
+  const k = `${version.key}|${p.label}`;
+  if (!cardTexts.has(k)) {
+    cardTexts.set(k, '');
+    inVersion(p, version.key).then((v) => {
+      if (!v) { cardTexts.delete(k); return; }
+      cardTexts.set(k, v.verses.map((x) => x.t).join(' '));
+      cardTextsIn++;
+      renderQueue();
+    }).catch(() => setTimeout(() => cardTexts.delete(k), 30000)); // try again later
+  }
+  return cardTexts.get(k) || kjv;
+}
 function cardHTML(it, i) {
   const liveKey = state.live && (state.live.type === 'verse' ? refLabel(state.live.ref) : state.live.id);
   const live = !state.blank && liveKey && (it.kind === 'verse' ? refLabel(versePayload(it.ref).ref) === liveKey : it.id === liveKey);
@@ -1137,7 +1155,7 @@ function cardHTML(it, i) {
     return `<div class="card k-verse ${live ? 'live' : ''}" data-i="${i}" data-key="${key}"${tip ? ` title="${esc(tip)}"` : ''}>
       <div class="top"><span class="chip">${icon('book', 13)}</span>
         <span class="title">${esc(it.ref.v1 ? p.label : `${BOOKS[it.ref.book]} ${it.ref.ch}`)}${badge}${wait}${liveTag}</span><span class="meta">${esc(meta)}</span></div>
-      <div class="body">${esc(p.verses.map((v) => v.t).join(' '))}</div></div>`;
+      <div class="body">${esc(cardWords(p))}</div></div>`;
   }
   // Greek/Hebrew: the word, how it sounds and what it means in a few words; not the whole dictionary entry
   const e = strongsEntry(it.id), g = strongsPayload(it.id).g || e.d.split(/[;,]/)[0];
@@ -1157,7 +1175,7 @@ function queueSig() {
   if (!state.items.length) return 'empty';
   const liveKey = state.blank ? 'blank' : state.live
     ? (state.live.type === 'verse' ? refLabel(state.live.ref) : state.live.id || state.live.label || state.live.type) : '';
-  return `${state.items.map((it) => `${it.key}|${it.confidence}|${it.heard || it.why || ''}|${it.waited || ''}|${state.recent.get(it.key)?.shown ? 1 : 0}`).join('\n')}\n@${liveKey}`;
+  return `${state.items.map((it) => `${it.key}|${it.confidence}|${it.heard || it.why || ''}|${it.waited || ''}|${state.recent.get(it.key)?.shown ? 1 : 0}`).join('\n')}\n@${liveKey}\n${version.key}.${cardTextsIn}`;
 }
 function renderQueue() {
   const q = $('queue');
@@ -1440,6 +1458,7 @@ function setVersion(key, { temp = false, reshow = true } = {}) {
   if ($('version')) $('version').value = key;
   preload(key);
   if (reshow && state.live && !state.blank) show(state.live, false); // re-show what's up in the new version
+  renderQueue(); // so do the Detected cards
   biblePane?.refresh(); // the Bible's words follow the version
 }
 // Messages for the operator (js/notify.js). A message's first sentence (or the part before a colon) is its title.
@@ -2043,8 +2062,17 @@ function setTheme(t) {
   $('themeBtn').innerHTML = `${icon(THEMES[t][0], 14)}${THEMES[t][1]}`;
   broadcast();
 }
-// slide font on the TVs (Newsreader, Thasadith or Instrument Serif), remembered on this computer
+// verse font on the TVs (any typeface in js/fonts.js; '' is Newsreader), remembered on this computer
 try { service.font = localStorage.getItem('pneuma-font') || ''; } catch { service.font = ''; }
+// 'thasadith' and 'instrument' are the names saved by earlier versions
+const OLD_FONT_KEY = { Thasadith: 'thasadith', 'Instrument Serif': 'instrument' };
+const fontName = (key) => Object.keys(OLD_FONT_KEY).find((n) => OLD_FONT_KEY[n] === key) || key || 'Newsreader';
+for (const group of ['Serif', 'Sans', 'Display']) {
+  const g = document.createElement('optgroup');
+  g.label = group;
+  for (const [name, , of] of globalThis.PNEUMA_FONTS) if (of === group) g.append(new Option(name, name === 'Newsreader' ? '' : OLD_FONT_KEY[name] || name));
+  $('slideFont').append(g);
+}
 $('slideFont').value = service.font;
 $('slideFont').onchange = () => {
   service.font = $('slideFont').value;
@@ -2096,7 +2124,7 @@ const studio = initStudio({
     setVersion: (key) => setVersion(key),
     textOf: (book, ch, key) => bibleText(book, ch, key),
   },
-  verseFontName: () => ({ thasadith: 'Thasadith', instrument: 'Instrument Serif' })[service.font] || 'Newsreader',
+  verseFontName: () => fontName(service.font),
   lookColor: (k) => {
     if (service.theme === 'classic') return { text: '#f4f1ea', accent: '#e8c07a', bg: '#05070d' }[k];
     return service.profile.colors[service.theme][k];
@@ -2124,7 +2152,8 @@ async function bibleText(book, ch, key) {
 }
 $('biblePane').append(biblePane.el);
 addEventListener('pneuma-sec', (e) => { if (e.detail.id === 'bible' && e.detail.open) { biblePane.refresh(); biblePane.reveal(); biblePane.focus(); } });
-$('addSlideBtn').onclick = (e) => { e.stopPropagation(); studio.openSlides(state.live?.type === 'slide' ? state.live.slide?.id : null); };
+$('addSlideBtn').onclick = (e) => { e.stopPropagation(); studio.newSlide(); };
+$('editSlidesBtn').onclick = (e) => { e.stopPropagation(); studio.openSlides(state.live?.type === 'slide' ? state.live.slide?.id : null); };
 $('nudgeBtn').onclick = () => studio.openSetup(!service.profile.name ? 'church' : !service.profile.logo ? 'logo' : 'colours');
 initSessions({ church: () => service.profile.name || '', reshow: (p) => { noteOperator(`put ${p.label} back up from a past session`); show(p, false); },
   summarise: (s, save) => openSummary(s, save) });
@@ -2132,7 +2161,7 @@ initSessions({ church: () => service.profile.name || '', reshow: (p) => { noteOp
 initSummary({
   show: (p) => { noteOperator(`put the ${p.label.toLowerCase()} on screen`); show(p, false); },
   church: () => service.profile.name || acct.church?.name || '',
-  accent: () => service.profile.colors?.light?.accent || '',
+  accent: () => service.profile.colors?.dark?.accent || '',
   hasKey: () => ai.hasKey,
 });
 $('sumBtn').onclick = () => {

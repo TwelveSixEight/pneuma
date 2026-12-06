@@ -722,5 +722,8 @@ export function initStudio(d) {
     if (section === 'church') { u('uName').focus(); u('uName').select(); }
   }
 
-  return { openSlides, openSetup, openSong };
+  // the editor opened on a fresh slide, added after the last one
+  function newSlide() { openSlides(service.slides.at(-1)?.id); q('stNew').click(); }
+
+  return { openSlides, newSlide, openSetup, openSong };
 }

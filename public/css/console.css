@@ -1442,6 +1442,9 @@ html.booting .rail, html.booting .shell { display: none !important; }
 
 /* ---------- sermon summary (js/summary.js) ---------- */
 .chip-btn + .chip-btn { margin-left: 6px; }
+.ph-aside + .chip-btn { margin-left: 8px; }
+/* songs: with nothing to list, the invitation sits in the middle of the space */
+.deck [data-sec="songs"] .songs > .song-empty { margin: auto; }
 dialog.sum { width: min(620px, calc(var(--lay-w) - 32px)); max-height: calc(var(--lay-h) - 48px); padding: 0; overflow: hidden; }
 dialog.sum[open] { display: flex; flex-direction: column; animation: dlg-in .22s cubic-bezier(.2,.8,.2,1); }
 dialog.sum::backdrop { animation: bd-in .2s ease-out; }

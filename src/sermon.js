@@ -189,8 +189,8 @@ export async function handleSermonPage(request, env, url) {
 }
 
 const notFound = () => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sermon not found</title>
-<body style="margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:#f6f3ec;color:#1d1a15;text-align:center;padding:24px">
-<div><h1 style="font-size:22px;margin:0 0 6px">This sermon isn’t here</h1><p style="margin:0;color:#6b665c">The link may be incomplete. Scan the QR code again, or ask the church for the link.</p></div></body>`,
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.55 system-ui,sans-serif;background:#0f0f10;color:#f4f4f5;text-align:center;padding:24px">
+<div style="border:1.5px solid #e8c07a;background:#18181a;padding:22px 24px;max-width:380px"><h1 style="font-size:20px;margin:0 0 6px">This sermon isn’t here</h1><p style="margin:0;color:#8f8f97">The link may be incomplete. Scan the QR code again, or ask the church for the link.</p></div></body>`,
   { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 
 const longDate = (d) => {
@@ -220,7 +220,7 @@ function sermonText(s, link) {
 
 /* ---------------- the public page ---------------- */
 function sermonHtml(s, link) {
-  const accent = s.accent || "#9a6a1f";
+  const accent = s.accent || "#e8c07a";
   const verseOf = new Map(s.verses.map((v) => [v.ref, v]));
   const refChip = (r) => {
     const v = verseOf.get(r);
@@ -237,52 +237,71 @@ function sermonHtml(s, link) {
 <meta name="description" content="${esc(desc)}">
 <meta property="og:title" content="${esc(s.title)}">
 <meta property="og:description" content="${esc(desc)}">
-<meta name="theme-color" content="#f6f3ec">
+<meta name="theme-color" content="#0f0f10">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Inter:wght@500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
 <style>
-:root{--bg:#f6f3ec;--card:#fffdf8;--fg:#1d1a15;--soft:#3d3830;--muted:#6f695e;--line:#e3ddd0;--accent:${accent}}
+/* the console's look: dark panels, square corners, thin lines, one block of colour */
+:root{color-scheme:dark;--bg:#0f0f10;--panel:#18181a;--raise:#202023;--line:#2c2c30;--line2:#3a3a40;--fg:#f4f4f5;--soft:#c8c8cd;--muted:#8f8f97;
+--accent:${accent};--hi:color-mix(in srgb,var(--accent) 62%,#fff);--sans:Inter,system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:18px/1.6 Newsreader,Georgia,serif;font-optical-sizing:auto}
-main{max-width:680px;margin:0 auto;padding:calc(28px + env(safe-area-inset-top)) 20px calc(40px + env(safe-area-inset-bottom))}
-.kicker{font:600 11px/1.3 Inter,system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:0 0 14px}
-h1{font-weight:600;font-size:clamp(30px,8vw,44px);line-height:1.08;letter-spacing:-.015em;margin:0 0 14px;text-wrap:balance}
-.meta{font:500 13px/1.5 Inter,system-ui,sans-serif;color:var(--muted);margin:0 0 26px}
-.summary{font-size:20px;line-height:1.55;color:var(--soft);margin:0 0 30px;white-space:pre-line}
-.dl{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 36px}
-.btn{display:inline-flex;align-items:center;gap:8px;padding:12px 16px;border-radius:999px;font:600 14px/1 Inter,system-ui,sans-serif;text-decoration:none;border:1.5px solid var(--fg);color:var(--fg);background:transparent;cursor:pointer}
-.btn.main{background:var(--fg);color:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+main{max-width:680px;margin:0 auto;padding:calc(22px + env(safe-area-inset-top)) 18px calc(36px + env(safe-area-inset-bottom))}
+.kicker{display:inline-block;margin:0;padding:7px 11px 6px;background:var(--hi);color:var(--bg);font:600 11px/1.2 var(--mono);letter-spacing:.14em;text-transform:uppercase}
+.frame{position:relative;border:1.5px solid var(--hi);background:var(--panel);padding:18px 18px 16px;margin:0 0 24px}
+.frame>i{position:absolute;width:9px;height:9px;background:#fff;border:1.5px solid var(--hi)}
+.frame>i:nth-of-type(1){left:-5px;top:-5px}.frame>i:nth-of-type(2){right:-5px;top:-5px}.frame>i:nth-of-type(3){left:-5px;bottom:-5px}.frame>i:nth-of-type(4){right:-5px;bottom:-5px}
+h1{font:600 clamp(28px,7.6vw,42px)/1.1 Newsreader,Georgia,serif;letter-spacing:-.015em;margin:0;text-wrap:balance}
+.meta{font:500 11.5px/1.7 var(--mono);color:var(--muted);margin:12px 0 0;padding-top:11px;border-top:1px solid var(--line)}
+.summary{font:400 19px/1.6 Newsreader,Georgia,serif;color:var(--soft);margin:0 0 22px;white-space:pre-line}
+.dl{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 34px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:0 16px;border-radius:2px;font:600 13.5px/1 var(--sans);text-decoration:none;border:1px solid var(--line2);color:var(--fg);background:var(--raise);cursor:pointer}
+.btn:hover{border-color:var(--hi)}
+.btn.main{background:var(--hi);border-color:var(--hi);color:var(--bg);box-shadow:4px 4px 0 color-mix(in srgb,var(--accent) 40%,#000)}
 .btn svg{width:16px;height:16px}
-h2{font:600 12px/1.3 Inter,system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:0 0 14px;padding-top:22px;border-top:1px solid var(--line)}
-ol.points{list-style:none;margin:0 0 34px;padding:0;counter-reset:k}
-ol.points li{counter-increment:k;position:relative;padding:0 0 22px 46px}
-ol.points li::before{content:counter(k);position:absolute;left:0;top:2px;width:30px;height:30px;border-radius:50%;border:1.5px solid var(--accent);color:var(--accent);display:grid;place-items:center;font:600 13px/1 Inter,system-ui,sans-serif}
-.point{font-weight:600;font-size:21px;line-height:1.3;margin:0 0 6px}
-.detail{margin:0 0 10px;color:var(--soft);white-space:pre-line}
-.refs{display:flex;flex-wrap:wrap;gap:8px}
-.ref{font:600 13px/1.3 Inter,system-ui,sans-serif}
-.ref summary,.ref.plain{display:inline-block;padding:6px 11px;border-radius:999px;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);cursor:pointer;list-style:none}
+.btn[hidden]{display:none}
+h2{display:flex;align-items:center;gap:10px;font:600 11.5px/1.3 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--soft);margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+h2::before{content:'';width:12px;height:12px;background:var(--c,var(--hi))}
+ol.points{list-style:none;margin:0 0 34px;padding:0;display:grid;gap:10px;counter-reset:k}
+ol.points li{counter-increment:k;display:grid;grid-template-columns:38px minmax(0,1fr);border:1px solid var(--line);background:var(--panel)}
+ol.points li::before{content:counter(k);display:flex;justify-content:center;padding-top:15px;background:var(--hi);color:var(--bg);font:600 13px/1 var(--mono)}
+ol.points li>div{padding:12px 14px 14px;min-width:0}
+.point{font-weight:700;font-size:16.5px;line-height:1.35;letter-spacing:-.005em;margin:0}
+.detail{font:400 17px/1.55 Newsreader,Georgia,serif;margin:6px 0 0;color:var(--soft);white-space:pre-line}
+.refs{display:flex;flex-wrap:wrap;gap:6px;margin-top:11px}
+.ref{font:600 12px/1.3 var(--mono)}
+.ref summary,.ref.plain{display:inline-block;padding:6px 9px;border:1px solid color-mix(in srgb,var(--hi) 45%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--hi);cursor:pointer;list-style:none}
+.ref.plain{cursor:default}
 .ref summary::-webkit-details-marker{display:none}
+.ref summary::after{content:' +'}
+.ref[open] summary{background:var(--hi);border-color:var(--hi);color:var(--bg)}
+.ref[open] summary::after{content:' −'}
 .ref[open]{flex-basis:100%}
-.ref p{font:400 17px/1.55 Newsreader,Georgia,serif;color:var(--soft);margin:10px 0 4px;padding-left:12px;border-left:2px solid var(--accent)}
-.ref small,.verse small{font:600 10px/1 Inter,system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}
-.verse{margin:0 0 20px}
-.verse b{display:block;font:600 14px/1.3 Inter,system-ui,sans-serif;color:var(--accent);margin-bottom:4px}
-.verse p{margin:0;color:var(--soft)}
-details.tr summary{cursor:pointer;font:600 14px/1.3 Inter,system-ui,sans-serif;color:var(--fg);padding:10px 0}
-details.tr .tx{font-size:16px;color:var(--soft);white-space:pre-line;margin-top:8px}
-.note{font:500 12px/1.5 Inter,system-ui,sans-serif;color:var(--muted)}
-footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);font:500 12px/1.5 Inter,system-ui,sans-serif;color:var(--muted);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ref p{font:400 17px/1.55 Newsreader,Georgia,serif;color:var(--fg);margin:8px 0 4px;padding:2px 0 2px 12px;border-left:3px solid var(--hi)}
+.ref small,.verse small{font:600 10px/1 var(--mono);letter-spacing:.1em;color:var(--muted)}
+.scriptures{--c:#0d99ff}
+.verse{margin:0 0 10px;padding:12px 14px 13px;border:1px solid var(--line);border-left:3px solid #0d99ff;background:var(--panel)}
+.verse:last-of-type{margin-bottom:34px}
+.verse b{display:block;font:600 12.5px/1.3 var(--mono);color:#6cc4ff}
+.verse p{font:400 17.5px/1.55 Newsreader,Georgia,serif;margin:6px 0 0;color:var(--soft)}
+.transcript{--c:#9b6bff}
+details.tr{border:1px solid var(--line);background:var(--panel)}
+details.tr summary{cursor:pointer;font:600 13.5px/1.3 var(--sans);padding:13px 14px}
+details.tr .tx{font:400 16.5px/1.6 Newsreader,Georgia,serif;color:var(--soft);white-space:pre-line;padding:12px 14px;border-top:1px solid var(--line)}
+.note{font:500 11px/1.5 var(--mono);color:var(--muted);margin:0;padding:10px 14px 13px}
+footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);font:500 11px/1.6 var(--mono);color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+footer span{display:inline-flex;align-items:center;gap:5px}
+footer i{width:9px;height:9px;background:#0d99ff}footer i+i{background:#9b6bff}footer i+i+i{background:#14ae5c;margin-right:4px}
 footer a{color:inherit}
-@media print{.dl,footer .share{display:none}body{background:#fff}details.tr{display:none}}
+@media print{:root{color-scheme:light;--bg:#fff;--panel:#fff;--line:#ddd;--fg:#111;--soft:#333;--muted:#666;--hi:color-mix(in srgb,var(--accent) 55%,#000)}.dl,footer .share,details.tr,h2.transcript{display:none}.kicker,ol.points li::before{-webkit-print-color-adjust:exact;print-color-adjust:exact;color:#fff}}
 </style>
 </head>
 <body>
 <main>
   <p class="kicker">Sermon notes</p>
-  <h1>${esc(s.title)}</h1>
-  ${meta ? `<p class="meta">${meta}</p>` : ""}
+  <header class="frame"><h1>${esc(s.title)}</h1>
+  ${meta ? `<p class="meta">${meta}</p>` : ""}<i></i><i></i><i></i><i></i></header>
   ${s.summary ? `<p class="summary">${esc(s.summary)}</p>` : ""}
   <div class="dl">
     <a class="btn main" href="${esc(link)}.pdf" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>Download PDF</a>
@@ -290,10 +309,10 @@ footer a{color:inherit}
     <button class="btn" type="button" id="share" hidden>Share</button>
   </div>
   ${s.keynotes.length ? `<h2>Key points</h2>
-  <ol class="points">${s.keynotes.map((k) => `<li><p class="point">${esc(k.point)}</p>${k.detail ? `<p class="detail">${esc(k.detail)}</p>` : ""}${k.refs.length ? `<div class="refs">${k.refs.map(refChip).join("")}</div>` : ""}</li>`).join("")}</ol>` : ""}
-  ${s.verses.length ? `<h2>Scriptures</h2>${s.verses.map((v) => `<div class="verse"><b>${esc(v.ref)}</b>${v.text ? `<p>${esc(v.text)} <small>${esc(v.tr)}</small></p>` : ""}</div>`).join("")}` : ""}
-  ${s.transcript ? `<h2>Transcript</h2><details class="tr"><summary>Read the full transcript</summary><div class="tx">${esc(s.transcript)}</div><p class="note">Written down automatically while the sermon was preached, so some words may be wrong.</p></details>` : ""}
-  <footer><span>Shared with ${SITE_NAME}</span><a class="share" href="${esc(link)}">${esc(link.replace(/^https?:\/\//, ""))}</a></footer>
+  <ol class="points">${s.keynotes.map((k) => `<li><div><p class="point">${esc(k.point)}</p>${k.detail ? `<p class="detail">${esc(k.detail)}</p>` : ""}${k.refs.length ? `<div class="refs">${k.refs.map(refChip).join("")}</div>` : ""}</div></li>`).join("")}</ol>` : ""}
+  ${s.verses.length ? `<h2 class="scriptures">Scriptures</h2>${s.verses.map((v) => `<div class="verse"><b>${esc(v.ref)}</b>${v.text ? `<p>${esc(v.text)} <small>${esc(v.tr)}</small></p>` : ""}</div>`).join("")}` : ""}
+  ${s.transcript ? `<h2 class="transcript">Transcript</h2><details class="tr"><summary>Read the full transcript</summary><div class="tx">${esc(s.transcript)}</div><p class="note">Written down automatically while the sermon was preached, so some words may be wrong.</p></details>` : ""}
+  <footer><span><i></i><i></i><i></i>Shared with ${SITE_NAME}</span><a class="share" href="${esc(link)}">${esc(link.replace(/^https?:\/\//, ""))}</a></footer>
 </main>
 <script>
   const b = document.getElementById('share');

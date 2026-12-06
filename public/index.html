@@ -150,13 +150,13 @@
     </div>
 
     <div class="sec" data-sec="service">
-      <div class="ph sub"><span class="dot c-orange"><i data-icon="church" data-size="14"></i></span><h2>Service</h2><button id="addSlideBtn" class="add-btn" title="Make and edit your slides">Edit slides</button></div>
+      <div class="ph sub"><span class="dot c-orange"><i data-icon="church" data-size="14"></i></span><h2>Service</h2><button id="addSlideBtn" class="chip-btn" title="Make a new slide"><i data-icon="plus" data-size="13"></i>Add slide</button><button id="editSlidesBtn" class="chip-btn" title="Edit your slides"><i data-icon="edit" data-size="13"></i>Edit slides</button></div>
       <div id="setupNudge" class="nudge" hidden><span>Add your church’s name, logo and colours so slides look like yours.</span><button type="button" id="nudgeBtn">Set up</button></div>
       <div id="svcBtns" class="svc"></div>
     </div>
 
     <div class="sec" data-sec="songs">
-      <div class="ph sub"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span id="songCount" class="ph-aside"></span><button id="addSongBtn" class="add-btn" title="Add a song">+ Song</button></div>
+      <div class="ph sub"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span id="songCount" class="ph-aside"></span><button id="addSongBtn" class="chip-btn" title="Add a song"><i data-icon="plus" data-size="13"></i>Add song</button></div>
       <label class="filter"><i data-icon="search" data-size="15"></i><input id="songSearch" placeholder="Filter songs or lyrics" autocomplete="off" spellcheck="false"></label>
       <div id="songParts" class="parts"></div>
       <div id="songList" class="songs"></div>
@@ -231,9 +231,7 @@
     <div class="box" data-pane-box="screens" hidden>
       <div class="box-head"><span class="dot c-red"><i data-icon="tv" data-size="13"></i></span><div class="grow"><h2>Projector</h2></div></div>
       <div class="set-row"><div><b>Verse font</b><p>For verses and word studies on the TVs. Each service slide can have its own font.</p></div>
-        <div class="field"><select id="slideFont" aria-label="Verse font">
-          <option value="">Newsreader</option><option value="thasadith">Thasadith</option><option value="instrument">Instrument Serif</option>
-        </select></div></div>
+        <div class="field"><select id="slideFont" aria-label="Verse font"></select></div></div>
     </div>
 
     <div class="box" data-pane-box="screens" hidden>
