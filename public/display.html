@@ -156,6 +156,22 @@
   .wordbar .wn { font-size: calc(2 * var(--u)); color: var(--soft); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .credit { position: absolute; right: 2cqw; bottom: 1.6cqh; font-family: Inter, sans-serif; font-size: .8cqw; color: var(--muted); opacity: .5; }
   .tag { font-family: Inter, sans-serif; font-size: calc(1.6 * var(--u)); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); margin-bottom: 2cqh; }
+  /* ---------- sermon summary and the QR code to the sermon page (js/summary.js) ---------- */
+  .stitle { font-weight: 600; font-size: calc(4.6 * var(--u)); line-height: 1.08; letter-spacing: -.015em; margin: 3.2cqh 0 4.4cqh; text-wrap: balance; }
+  .kps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2.6cqh; counter-reset: k; font-size: calc(3 * var(--u)); line-height: 1.22; }
+  .kps li { counter-increment: k; display: grid; grid-template-columns: 1.7em 1fr; align-items: baseline; column-gap: .55em; }
+  .kps li::before { content: counter(k); font-family: 'Inter Tight', Inter, sans-serif; font-weight: 700; font-size: .5em; color: var(--accent);
+    width: 2.6em; height: 2.6em; display: grid; place-items: center; border: 2px solid var(--accent); border-radius: 50%; transform: translateY(-.2em); }
+  .kps .kp { font-weight: 500; text-wrap: pretty; }
+  .kps .kr { grid-column: 2; display: block; margin-top: .35em; font-family: 'Inter Tight', Inter, sans-serif; font-weight: 600; font-size: .5em;
+    letter-spacing: .08em; color: var(--accent); }
+  .qrwrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6cqw; align-items: center; }
+  .qrwrap .stitle { font-size: calc(5.2 * var(--u)); margin-bottom: 3.5cqh; }
+  .qrwrap .lead { margin-top: 0; font-style: normal; text-align: left; font-size: calc(2.4 * var(--u)); line-height: 1.35; }
+  .qurl { margin-top: 4.5cqh; font-family: 'Inter Tight', Inter, sans-serif; font-weight: 600; font-size: calc(1.6 * var(--u)); letter-spacing: .04em; color: var(--accent); word-break: break-all; }
+  .qrbox { background: #fff; padding: 0; width: 62cqh; height: 62cqh; box-sizing: border-box; box-shadow: 0 0 0 2px var(--accent); }
+  .qrbox svg { display: block; width: 100%; height: 100%; }
+  @media (max-aspect-ratio: 1/1) { .qrwrap { grid-template-columns: 1fr; justify-items: center; text-align: center; } .qrwrap .lead { text-align: center; } .qrbox { width: 40cqh; height: 40cqh; } }
   #hint { position: fixed; bottom: 2vh; left: 0; right: 0; text-align: center; font-family: Inter, sans-serif;
     color: #555; font-size: 14px; cursor: default; }
 </style>
@@ -168,6 +184,7 @@
 </div>
 <div id="hint">Projector window — drag to the projector screen and press F11 (or double-click) for full screen.</div>
 <script src="js/fonts.js"></script>
+<script src="js/qr.js"></script>
 <script>
   const stage = document.getElementById('stage');
   const hint = document.getElementById('hint');
@@ -322,7 +339,7 @@
     if (!p || p.blank) { current = null; stage.classList.add('hidden'); slideLook(null); return; }
     const sl = p.type === 'slide' ? p.slide || {} : null;
     const look = sl ? sl.style : p.type === 'song' ? p.style : null; // slides and songs can each have their own look
-    document.body.classList.toggle('with-logo', p.type === 'offering' || (p.type === 'song' && p.style?.logo !== false) || (p.type === 'service' && p.quote)
+    document.body.classList.toggle('with-logo', p.type === 'offering' || p.type === 'summary' || p.type === 'qr' || (p.type === 'song' && p.style?.logo !== false) || (p.type === 'service' && p.quote)
       || !!(sl && sl.style?.logo && !['title', 'logo'].includes(sl.layout || 'title')));
     // same verse and word, new meaning: swap the word in place instead of redrawing the slide
     if (sameWordSlide(current, p) && !stage.classList.contains('hidden')) {
@@ -339,7 +356,7 @@
     setTimeout(() => {
       slideLook(look);
       stage.classList.toggle('center', ['service', 'logo'].includes(p.type) || (p.type === 'song' && look?.align !== 'left') || (sl && sl.style?.align !== 'left' && (sl.layout !== 'giving' || !(p.giving || []).some((x) => x.number || x.name))));
-      stage.classList.toggle('left', !!(look?.align === 'left'));
+      stage.classList.toggle('left', !!(look?.align === 'left') || p.type === 'summary' || p.type === 'qr');
       if (sl) {
         const [html, fitSel, size, oneLine] = slideHTML(p);
         stage.innerHTML = html;
@@ -378,6 +395,23 @@
           <div class="lyrics"${w}>${p.lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
           ${p.hideTitle ? '' : `<div class="song-title">${esc(p.title)}</div>`}`;
         fit(stage.querySelector('.lyrics'), Math.round(frameW() * 0.058 * (st.size || 100) / 100), 20);
+      } else if (p.type === 'summary') {
+        // the sermon's key points, each with its scriptures
+        stage.innerHTML = `<div><div class="pill">${esc(p.kicker || 'Key points')}</div></div>
+          ${p.title ? `<div class="stitle">${esc(p.title)}</div>` : ''}
+          <ol class="kps">${(p.keynotes || []).slice(0, 7).map((k) => `<li><span class="kp">${esc(k.point)}</span>${(k.refs || []).length ? `<span class="kr">${k.refs.map(esc).join(' · ')}</span>` : ''}</li>`).join('')}</ol>`;
+        fit(stage.querySelector('.kps'), Math.round(frameW() * 0.03), 14);
+      } else if (p.type === 'qr') {
+        // the QR code people scan for the sermon page (summary, key points, downloads)
+        const url = /^https?:\/\/[^\s"<>]+$/.test(p.url || '') ? p.url : '';
+        let code = '';
+        try { code = url && globalThis.pneumaQR ? globalThis.pneumaQR.svg(url, { margin: 3 }) : ''; } catch {}
+        stage.innerHTML = `<div class="qrwrap"><div class="qrcopy"><div class="pill">${esc(p.kicker || 'Take the sermon home')}</div>
+            ${p.title ? `<div class="stitle">${esc(p.title)}</div>` : ''}
+            <div class="lead">Scan with your phone camera to read the key points and download the sermon.</div>
+            ${url ? `<div class="qurl">${esc(url.replace(/^https?:\/\//, ''))}</div>` : ''}</div>
+          ${code ? `<div class="qrbox">${code}</div>` : ''}</div>`;
+        fit(stage.querySelector('.stitle') || stage.querySelector('.lead'), Math.round(frameW() * 0.052), 18);
       } else if (p.type === 'logo') {
         stage.innerHTML = `<div class="logo-screen">${LOGO ? `<img class="slogo" src="${esc(LOGO)}" alt="${esc(p.name)}">` : `<div class="title">${esc(p.name || '')}</div>`}</div>`;
       } else if (p.type === 'verse') {

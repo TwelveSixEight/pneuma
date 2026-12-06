@@ -11,7 +11,7 @@ export const acct = { on: false, sb: null, session: null, church: null, role: ''
 // While listening live, the console holds a lease: the server counts its minutes against the church's hours and only
 // gives speech tokens and AI answers to a live lease (see src/billing.js).
 export const lease = { id: '', left: 0, plan: '', timer: 0, onEnd: null };
-const LEASED = /^\/api\/(deepgram-token|assembly-token|ai|jev|stt)$/;
+const LEASED = /^\/api\/(deepgram-token|assembly-token|ai|jev|stt|summary)$/;
 
 let statusP = null;
 export const serverStatus = () => (statusP ||= fetch('/api/status').then((r) => (r.ok ? r.json() : {})).catch(() => ({})));

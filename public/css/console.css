@@ -1445,3 +1445,58 @@ html.booting .rail, html.booting .shell { display: none !important; }
 .legal-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; }
 .legal-links a { color: var(--muted); text-decoration: none; }
 .legal-links a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- sermon summary (js/summary.js) ---------- */
+.chip-btn + .chip-btn { margin-left: 6px; }
+dialog.sum { width: min(780px, calc(var(--lay-w) - 32px)); max-height: calc(var(--lay-h) - 32px); overflow: auto; }
+dialog.sum[open] { animation: dlg-in .22s cubic-bezier(.2,.8,.2,1); }
+dialog.sum::backdrop { animation: bd-in .2s ease-out; }
+.sum-wrap { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px 18px; }
+.sum-head { display: flex; align-items: flex-start; gap: 12px; }
+.sum-head > div { flex: 1; min-width: 0; }
+.sum-head h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; }
+.sum-head h3 .hi { color: var(--purple); }
+.sum-head p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+.sum-head .icon-btn { width: 30px; height: 30px; }
+.sum-err { margin: 0; padding: 9px 11px; border: 1px solid rgba(242, 72, 34, .45); background: rgba(242, 72, 34, .08); color: #ff9a85; font-size: 12.5px; }
+.sum-empty p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.55; color: var(--fg-2); max-width: 62ch; }
+.sum-empty .muted { color: var(--muted); font-size: 12px; }
+.sum-busy { display: grid; justify-items: center; gap: 8px; padding: 46px 20px; text-align: center; color: var(--muted); }
+.sum-busy b { color: var(--fg); font-size: 14px; }
+.sum-spin { width: 22px; height: 22px; border: 2px solid var(--line-2); border-top-color: var(--purple); border-radius: 50%; animation: sum-spin .8s linear infinite; }
+@keyframes sum-spin { to { transform: rotate(360deg); } }
+.sum-form { display: flex; flex-direction: column; gap: 12px; }
+.sum-form .lib-field input[data-f="title"] { font-size: 17px; font-weight: 600; }
+.sum-kh { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--fg-2); margin-top: 2px; }
+.sum-kh em { font-style: normal; color: var(--muted); }
+.sum-kps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sum-kps li { display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--line); background: var(--bg); }
+.sum-n { width: 24px; height: 24px; display: grid; place-items: center; border: 1.5px solid var(--purple); color: var(--purple); font: 600 11px/1 var(--mono); margin-top: 5px; }
+.sum-k { display: grid; gap: 6px; min-width: 0; }
+.sum-k input, .sum-k textarea { width: 100%; background: var(--raise); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 9px; font-family: inherit; font-size: 13px; line-height: 1.45; resize: vertical; }
+.sum-form .lib-field textarea { font-family: inherit; font-size: 13.5px; line-height: 1.5; }
+.sum-k input[data-k="point"] { font-weight: 600; font-size: 13.5px; }
+.sum-k input:focus, .sum-k textarea:focus { outline: none; border-color: var(--sel); }
+.sum-refs { display: flex; align-items: center; gap: 7px; color: var(--muted); }
+.sum-refs input { font-size: 12.5px; color: #c9b3ff; }
+.sum-kbtns { display: grid; gap: 4px; }
+.sum-kbtns .icon-btn { width: 26px; height: 26px; }
+.sum-add { align-self: flex-start; font-size: 12px; padding: 5px 10px; border-style: dashed; color: var(--fg-2); }
+.sum-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--fg-2); cursor: pointer; }
+.sum-check input { accent-color: var(--blue); }
+.sum-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.sum-empty .sum-acts { border: 0; padding-top: 4px; }
+.sum-acts .sp { flex: 1; }
+.sum-acts button { height: var(--ctl); }
+.sum-share { display: flex; align-items: center; gap: 14px; padding: 12px; border: 1px solid var(--line); background: var(--bg); }
+.sum-share.off { justify-content: space-between; font-size: 12px; }
+.sum-share.off .muted { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.sum-share.off button { font-size: 12px; flex: none; }
+.sum-qr { width: 92px; height: 92px; flex: none; background: #fff; }
+.sum-qr svg { display: block; width: 100%; height: 100%; }
+.sum-link { flex: 1; min-width: 0; display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.sum-link b { color: var(--fg); font-size: 12.5px; }
+.sum-link a { color: var(--blue); font: 500 12.5px/1.3 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sum-sbtns { display: grid; gap: 6px; }
+.sum-sbtns button { font-size: 12px; }
+@media (max-width: 640px) { .sum-kps li { grid-template-columns: 1fr auto; } .sum-n { display: none; } .sum-share { flex-wrap: wrap; } }

@@ -148,6 +148,13 @@ One search box finds everything; ↑ ↓ pick a result, Enter puts it on screen,
   Preview images come from `tools/og/card.html` and land in `public/og/`.
 - **Legal pages** (Privacy Policy, Terms of Service, Credits) are written in `legal/privacy.html`, `legal/terms.html` and `legal/credits.html`, with a `title / updated / description` header. The same build turns them into `/privacy/`, `/terms/` and `/credits/`, with a contents list made from each `<h2 id="…">`. Change the `updated:` date when you change what a page says.
 
+## Sermon summary and QR code
+
+- At the end of the sermon press **Sermon summary** (above the transcript). The AI reads everything Pneuma heard and writes a title, a short summary and 3–5 key points, each with the scriptures behind it. It may only use verses that went on screen or that the preacher clearly named; any other reference is dropped by the server.
+- Edit anything, then **Show summary on screen** (the key points slide) or **Show QR code**. The QR code opens a page for the congregation (`/s/<id>`) to read the summary, key points and verses (KJV), with the transcript if you tick it, and download it all as a PDF or a text file.
+- Past services can be summarised from **Sessions**. The summary is kept with its session, along with the key that lets the church change its published page later (nobody else can).
+- Hosted version only (the AI spends live hours like listening does; pages are kept by the Worker in the `SermonStore` Durable Object, `src/sermon.js`).
+
 ## Project layout
 
 ```
@@ -157,6 +164,7 @@ public/            the app, served as-is
   js/  css/  data/ console code, styles, Bible, Strong's and lexicon data
   blog/  og/       built blog pages and link-preview images
 src/worker.js      Cloudflare Worker: API, PIN/accounts, projector relay
+src/sermon.js      sermon summaries (AI) and the congregation's sermon pages (/s/<id>, PDF, text)
 server.py          the same API for running on a laptop
 blog/posts/        blog post sources
 tools/             data builders, FreeShow import, blog builder

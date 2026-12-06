@@ -13,6 +13,8 @@
  *   /api/nlt/passage       New Living Translation (Tyndale)
  *   /api/display           POST the current slide
  *   /api/display/stream    SSE stream of slides (Durable Object relay)
+ *   /api/summary           AI sermon summary (title, key points, references)
+ *   /api/sermon            publish the sermon page the QR code opens (/s/<id>, src/sermon.js)
  *
  * Keys live in Worker secrets and never reach the browser.
  *
@@ -24,6 +26,9 @@
  */
 
 import { billingRoute, requireLease, dailyBilling } from "./billing.js";
+import { handleSummary, handleSermonSave, handleSermonPage, SermonStore } from "./sermon.js";
+
+export { SermonStore };
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const SYSTEMONE_URL = "https://openrouter.ai/api/v1/systemone";
@@ -52,7 +57,8 @@ const escapeHtml = (s) =>
 // landing's demo console loads (static pages only; nothing here can reach the API or a church's projector).
 const PUBLIC_FILES = new Set(["/", "/robots.txt", "/sitemap.xml", "/app/demo.html", "/app/display.html", "/app/css/console.css", "/app/js/icons.js", "/app/js/fonts.js"]);
 const LEGAL = /^\/(privacy|terms|credits)\/?$/;  // privacy policy, terms of service, credits
-const isPublicPage = (path) => PUBLIC_FILES.has(path) || path === "/blog" || path.startsWith("/blog/") || path.startsWith("/og/") || LEGAL.test(path);
+const SERMON_PAGE = /^\/s\/[a-z0-9]{10}(\.pdf|\.txt)?\/?$/; // a sermon page the congregation opens from the QR code
+const isPublicPage = (path) => PUBLIC_FILES.has(path) || SERMON_PAGE.test(path) || path === "/blog" || path.startsWith("/blog/") || path.startsWith("/og/") || LEGAL.test(path);
 
 async function pinToken(pin) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -484,7 +490,7 @@ export default {
         return (await billingRoute(request, env, url, user, ctx)) || json({ error: "not found" }, 404);
       }
       // speech and AI cost money: only while listening live, within the church's hours
-      if (/^\/api\/(deepgram-token|assembly-token|ai|jev|stt)$/.test(path)) {
+      if (/^\/api\/(deepgram-token|assembly-token|ai|jev|stt|summary)$/.test(path)) {
         const refused = await requireLease(request, env, user);
         if (refused) return refused;
       }
@@ -522,8 +528,13 @@ export default {
       if (path === "/api/jev") return handleJev(request, env);
       if (path === "/api/stt") return handleSTT(request, env);
       if (path === "/api/display") return handleDisplay(request, env, channelOf(url, accounts));
+      if (path === "/api/summary") return handleSummary(request, env);
+      if (path === "/api/sermon") return handleSermonSave(request, env, url, user);
       return json({ error: "not found" }, 404);
     }
+
+    // the sermon page the congregation opens from the QR code (and its PDF / text downloads)
+    if (path.startsWith("/s/")) return handleSermonPage(request, env, url);
 
     // landing page at the root, console under /app (same as server.py)
     if (path === "/") {

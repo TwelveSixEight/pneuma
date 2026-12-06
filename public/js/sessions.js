@@ -79,6 +79,13 @@ export const record = {
     if (on && !micAt) { micAt = Date.now(); touch(); }
     if (!on && micAt) { touch().listenedMs += Date.now() - micAt; micAt = 0; keepLocal(); }
   },
+  // the sermon summary (js/summary.js) is kept with the service it belongs to
+  setSummary(sum) {
+    if (!cur) return;
+    cur.summary = sum;
+    dirty = true;
+    keepLocal();
+  },
   // "New session": save this one and start clean
   async end() {
     const had = cur && (cur.lines.length || cur.shown.length);
@@ -91,6 +98,9 @@ export const record = {
     return title;
   },
 };
+
+/** the service being recorded right now (null before anything was heard or shown) */
+export const currentRecord = () => cur;
 
 /* ---------------- the Sessions page ---------------- */
 let list = [], open = null;
@@ -150,6 +160,7 @@ async function openSession(id) {
       <div class="sd-title"><span class="ses-date">${esc(fmtDate(t0))} · ${esc(fmtTime(t0))}${live ? '<em class="live-tag">RECORDING</em>' : ''}</span>
         <input id="sdTitle" value="${esc(s.title || titleOf(s))}" aria-label="Session name" spellcheck="false" ${live ? 'disabled title="Name it after it ends"' : ''}></div>
       <div class="sd-acts">
+        ${(s.lines || []).length ? `<button type="button" data-a="summary" title="${s.summary ? 'Open the sermon summary, its slide and QR code' : 'Let the AI write a title and key points, with a slide and a QR code for the congregation'}">${icon('sparkles', 15)}${s.summary ? 'Summary' : 'Summarise'}</button>` : ''}
         <button type="button" data-a="export" title="Download the transcript as a text file">${icon('download', 15)}Export</button>
         ${live ? '' : `<button type="button" data-a="delete" class="danger-ghost" title="Delete this session">${icon('trash', 15)}</button>`}
       </div>
@@ -176,6 +187,13 @@ async function openSession(id) {
     if (show) { opts.reshow?.(s.shown[+show.dataset.show].payload); notify('ok', 'On screen', s.shown[+show.dataset.show].label); return; }
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'export') exportText(s);
+    if (a === 'summary') {
+      opts.summarise?.(s, async (sum) => {
+        if (cur && cur.id === s.id) { record.setSummary(sum); return; }
+        s.summary = sum;
+        try { await store.putSession(s); } catch (err) { showProblem(err, 'Couldn’t save the summary', { key: 'summary-save' }); }
+      });
+    }
     if (a === 'delete') {
       if (!(await ask(e.target.closest('[data-a]'), { title: `Delete “${s.title || titleOf(s)}”?`, body: 'Its transcript can’t be brought back.' }))) return;
       try { await store.deleteSession(id); } catch (err) { return showProblem(err, 'Couldn’t delete it'); }
@@ -199,7 +217,7 @@ function exportText(s) {
 }
 
 /* ---------------- start ---------------- */
-// opts: { church: () => name, reshow: (payload) => void }
+// opts: { church: () => name, reshow: (payload) => void, summarise: (session, save) => void }
 export function initSessions(o) {
   opts = o;
   try { const saved = JSON.parse(localStorage.getItem(CUR) || 'null'); if (saved?.id) { cur = saved; dirty = true; } } catch {}

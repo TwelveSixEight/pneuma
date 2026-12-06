@@ -43,6 +43,15 @@ class_name = "DisplayHub"
 tag = "v1"
 new_sqlite_classes = ["DisplayHub"]
 
+# Sermon pages (summary, key points, downloads) that the QR code on the projector opens: one object per sermon.
+[[durable_objects.bindings]]
+name = "SERMONS"
+class_name = "SermonStore"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["SermonStore"]
+
 [observability]
 enabled = true
 

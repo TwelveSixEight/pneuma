@@ -16,7 +16,8 @@ import { icon, paintIcons } from './icons.js';
 import { enhanceSelects } from './dropdown.js';
 import { focusVoice } from './voice.js';
 import { initScreens } from './screens.js';
-import { record, initSessions, sessionsReady } from './sessions.js';
+import { record, initSessions, sessionsReady, currentRecord } from './sessions.js';
+import { initSummary, openSummary } from './summary.js';
 import { initPages, renderChurch, go, paymentReturn } from './pages.js';
 import { initQuick } from './quick.js';
 import { penLogo } from './logo.js';
@@ -2009,7 +2010,23 @@ $('biblePane').append(biblePane.el);
 addEventListener('pneuma-sec', (e) => { if (e.detail.id === 'bible' && e.detail.open) { biblePane.refresh(); biblePane.focus(); } });
 $('addSlideBtn').onclick = (e) => { e.stopPropagation(); studio.openSlides(state.live?.type === 'slide' ? state.live.slide?.id : null); };
 $('nudgeBtn').onclick = () => studio.openSetup(!service.profile.name ? 'church' : !service.profile.logo ? 'logo' : 'colours');
-initSessions({ church: () => service.profile.name || '', reshow: (p) => { noteOperator(`put ${p.label} back up from a past session`); show(p, false); } });
+initSessions({ church: () => service.profile.name || '', reshow: (p) => { noteOperator(`put ${p.label} back up from a past session`); show(p, false); },
+  summarise: (s, save) => openSummary(s, save) });
+// the sermon summary: title, key points and references by the AI, a slide, and a QR code to the sermon page
+initSummary({
+  show: (p) => { noteOperator(`put the ${p.label.toLowerCase()} on screen`); show(p, false); },
+  church: () => service.profile.name || acct.church?.name || '',
+  accent: () => service.profile.colors?.light?.accent || '',
+  hasKey: () => ai.hasKey,
+});
+$('sumBtn').onclick = () => {
+  const r = currentRecord();
+  if (!r?.lines?.length) {
+    notify('warn', 'Nothing to summarise yet', 'Pneuma writes the summary from what it hears. Start listening during the sermon, then press this at the end.', { key: 'summary' });
+    return;
+  }
+  openSummary(r, (sum) => record.setSummary(sum), { auto: true });
+};
 initPages({ service, where: store.where, plan: () => acct.church?.plan || 'free', openSetup: (section) => studio.openSetup(section), openSlides: () => studio.openSlides(), addSong: () => $('addSongBtn').click() });
 initQuick({ go });
 

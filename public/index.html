@@ -89,7 +89,7 @@
 
 <main>
   <section class="panel" data-panel="transcript">
-    <div class="ph"><span class="dot c-blue"><i data-icon="transcript" data-size="14"></i></span><h2>Live transcript</h2><button id="clearBtn" class="chip-btn" title="Save this service to Sessions and start a clean one: transcript, detected list and screen"><i data-icon="plus" data-size="13"></i>New session</button></div>
+    <div class="ph"><span class="dot c-blue"><i data-icon="transcript" data-size="14"></i></span><h2>Live transcript</h2><button id="sumBtn" class="chip-btn" title="End of the sermon: the AI writes a title and the key points with their scriptures. Check them, put them on the screen, and show a QR code so everyone can take the sermon home"><i data-icon="sparkles" data-size="13"></i>Sermon summary</button><button id="clearBtn" class="chip-btn" title="Save this service to Sessions and start a clean one: transcript, detected list and screen"><i data-icon="plus" data-size="13"></i>New session</button></div>
     <p id="aheadPoint" class="ahead-point" title="What the AI understands his point to be right now. It keeps the verses that fit this point ready, so they go up the moment he says them."></p>
     <div id="transcript" class="transcript"><p class="muted empty">Press <b>Start listening</b>.</p></div>
     <form id="simForm" class="sim">
@@ -238,7 +238,9 @@
 </div>
 
 
+<dialog id="sumDlg" class="lib sum" aria-label="Sermon summary"></dialog>
 <script src="js/fonts.js"></script>
+<script src="js/qr.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
