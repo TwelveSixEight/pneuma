@@ -67,7 +67,7 @@ export async function handleSummary(request, env) {
 
   const system = `You summarise church sermons for the congregation to take home. You are given the live transcript (speech-to-text, so expect misheard words, no punctuation and some off-topic moments such as announcements or prayers) and the Bible references that were on screen or clearly named.
 Write in plain, warm English, faithful to what the preacher actually said. Do not add teaching that is not in the sermon.
-${preacher ? `The sermon was preached by ${preacher}. Where you mention who spoke, write "${preacher}", never "the preacher", "the pastor" or "the speaker". Don't guess their gender: repeat the name or rephrase instead of using he or she. Naming them once or twice is enough.` : `Never write "the preacher", "the pastor" or "the speaker": state the teaching itself, or say what "we" were reminded of.`}
+${preacher ? `The sermon was preached by ${preacher}. Where you mention who spoke, call them exactly "${preacher}", as the church does (e.g. "${preacher} said"), never "the preacher", "the pastor" or "the speaker". Don't guess their gender: repeat the name or rephrase instead of using he or she. Naming them once or twice is enough.` : `Never write "the preacher", "the pastor" or "the speaker": state the teaching itself, or say what "we" were reminded of.`}
 Return JSON only, in exactly this shape:
 {"title": "a short sermon title (at most 8 words)", "summary": "2 or 3 sentences: the message of the sermon", "keynotes": [{"point": "one key point, at most 14 words", "detail": "1 or 2 sentences explaining it as it was preached", "refs": ["Book C:V"]}]}
 Give 3 to 5 keynotes, in the order they came in the sermon.
@@ -262,8 +262,10 @@ function sermonHtml(s, link) {
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
 main{max-width:620px;margin:0 auto;padding:calc(36px + env(safe-area-inset-top)) 22px calc(40px + env(safe-area-inset-bottom))}
-.kicker{display:flex;align-items:center;gap:9px;margin:0 0 16px;color:var(--hi);font:600 11px/1.2 var(--sans);letter-spacing:.16em;text-transform:uppercase}
-.kicker::before{content:'';width:9px;height:9px;background:var(--hi)}
+.kicker{display:inline-block;margin:0;padding:7px 11px 6px;background:var(--hi);color:#fff;font:600 11px/1.2 var(--sans);letter-spacing:.16em;text-transform:uppercase}
+.frame{position:relative;border:1.5px solid var(--hi);padding:18px 18px 16px}
+.frame>i{position:absolute;width:9px;height:9px;background:#fff;border:1.5px solid var(--hi)}
+.frame>i:nth-of-type(1){left:-5px;top:-5px}.frame>i:nth-of-type(2){right:-5px;top:-5px}.frame>i:nth-of-type(3){left:-5px;bottom:-5px}.frame>i:nth-of-type(4){right:-5px;bottom:-5px}
 h1{font:600 clamp(30px,8vw,42px)/1.1 var(--serif);letter-spacing:-.015em;margin:0;text-wrap:balance}
 .meta{font-size:13px;color:var(--muted);margin:12px 0 0}
 .summary{font:400 19px/1.6 var(--serif);color:var(--soft);margin:24px 0 0;white-space:pre-line}
@@ -295,14 +297,14 @@ details.tr .tx{font:400 16.5px/1.65 var(--serif);color:var(--soft);white-space:p
 .btn[hidden]{display:none}
 footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 footer a{color:inherit}
-@media print{:root{--bg:#fff;--line:#ddd}.dl,footer .share,details.tr{display:none}}
+@media print{.kicker{-webkit-print-color-adjust:exact;print-color-adjust:exact}:root{--bg:#fff;--line:#ddd}.dl,footer .share,details.tr{display:none}}
 </style>
 </head>
 <body>
 <main>
   <p class="kicker">Sermon notes</p>
-  <h1>${esc(s.title)}</h1>
-  ${meta ? `<p class="meta">${meta}</p>` : ""}
+  <header class="frame"><h1>${esc(s.title)}</h1>
+  ${meta ? `<p class="meta">${meta}</p>` : ""}<i></i><i></i><i></i><i></i></header>
   ${s.summary ? `<p class="summary">${esc(s.summary)}</p>` : ""}
   ${s.keynotes.length ? `<h2>Key points</h2>
   <ol class="points">${s.keynotes.map(pointHTML).join("")}</ol>` : ""}

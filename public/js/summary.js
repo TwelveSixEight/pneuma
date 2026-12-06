@@ -27,6 +27,18 @@ const WHO_KEY = 'pneuma-preacher';
 const savedWho = () => { try { return localStorage.getItem(WHO_KEY); } catch { return null; } };
 const keepWho = () => { try { localStorage.setItem(WHO_KEY, who); } catch {} };
 
+// "Prophet Elijah Mensah" → called "Prophet Elijah"; a bare "John Mensah" is Pastor John Mensah, called "Pastor John"
+const TITLE = /^(pastor|pst|ps|prophet|prophetess|apostle|bishop|archbishop|reverend|rev|evangelist|elder|deacon|deaconess|minister|overseer|chaplain|father|fr|dr|doctor|prof|brother|bro|sister|sis|lady|mama|papa|daddy|mummy|senior|snr|lead|associate|assistant|resident|youth|very|most|right|rt)\.?$/i;
+function speaker(name) {
+  const words = String(name || '').trim().split(/\s+/).filter((w) => w && !/^(mr|mrs|ms|miss)\.?$/i.test(w));
+  if (!words.length) return { full: '', call: '' };
+  let n = 0;
+  while (n < words.length && TITLE.test(words[n])) n++;
+  const title = words.slice(0, n).map((w) => (/^(pst|ps)\.?$/i.test(w) ? 'Pastor' : w[0].toUpperCase() + w.slice(1))).join(' ') || 'Pastor';
+  const rest = words.slice(n);
+  return { full: [title, ...rest].join(' '), call: [title, ...rest.slice(0, 1)].join(' ') };
+}
+
 /* ---------------- what the sermon gives us ---------------- */
 function sources(r) {
   const shown = [], words = [];
@@ -101,7 +113,7 @@ async function generate() {
   view = 'busy'; problem = ''; render();
   try {
     const src = sources(rec);
-    const r = await withLease(() => post('/api/summary', { transcript: transcriptOf(rec), ...src, church: o.church(), preacher: who }));
+    const r = await withLease(() => post('/api/summary', { transcript: transcriptOf(rec), ...src, church: o.church(), preacher: speaker(who).call }));
     data = { ...(data || {}), title: r.title, summary: r.summary, keynotes: r.keynotes, preacher: who, transcript: data?.transcript ?? false, changed: true };
     view = 'edit';
     keep(true);
@@ -119,7 +131,7 @@ function sermonForPage() {
     title: data.title, summary: data.summary,
     keynotes: data.keynotes.filter((k) => k.point || k.detail).map((k) => ({ ...k, refs: uniq(k.refs.map(canon)) })),
     verses: refs.map(verseFor),
-    church: o.church(), preacher: who, accent: o.accent(),
+    church: o.church(), preacher: speaker(who).full, accent: o.accent(),
     date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
     transcript: data.transcript ? transcriptOf(rec) : '',
   };
@@ -190,20 +202,21 @@ function touched() {
   keep();
 }
 
-const whoHTML = () => `<label class="sum-who"><span>Pastor’s name</span><input data-f="preacher" value="${esc(who)}" placeholder="e.g. Pastor John Mensah" maxlength="80" autocomplete="off" spellcheck="false"></label>`;
+const whoHTML = () => `<label class="sum-who"><span>Preacher’s name</span><input data-f="preacher" value="${esc(who)}" placeholder="e.g. John Mensah, or Prophet John Mensah" maxlength="80" autocomplete="off" spellcheck="false"></label>`;
 // a new name: use it on the page, and in place of "the preacher" (or the old name) in what's already written
 function rename(name) {
-  const old = who;
+  const old = speaker(who);
   who = name.replace(/\s+/g, ' ').trim();
   keepWho();
   if (!data) return;
   data.preacher = who;
-  if (who) {
-    const swap = (t) => {
-      let s = String(t || '');
-      if (old) s = s.split(old).join(who);
-      return s.replace(/\b[Tt]he (preacher|pastor|speaker)\b/g, () => who);
-    };
+  const now = speaker(who);
+  if (now.call) {
+    const literal = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // every way they could already be named, longest first, swapped in one pass so a new name is never swapped again
+    const known = uniq([now.full, now.call, old.full, old.call]).sort((a, b) => b.length - a.length).map(literal);
+    const re = new RegExp(`\\b[Tt]he (?:preacher|pastor|speaker)\\b|(?<!\\w)(?:${known.join('|')})(?!\\w)`, 'g');
+    const swap = (t) => String(t || '').replace(re, (m) => (m === now.full ? m : now.call));
     data.summary = swap(data.summary);
     for (const k of data.keynotes) { k.point = swap(k.point); k.detail = swap(k.detail); }
   }
