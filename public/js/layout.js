@@ -118,7 +118,7 @@ vgutter.addEventListener('pointerdown', (e) => {
 });
 vgutter.addEventListener('dblclick', () => { setHeight(DEFAULT.h); save(); resized(); });
 
-// a verse fills its card in whole lines: count what fits under the reference (and the "waited" note, if there is one)
+// a verse fills its card in whole lines: count what fits under the reference
 function fitLines() {
   for (const body of queue.querySelectorAll(':scope > .card > .body')) {
     const card = body.parentElement, css = getComputedStyle(card);

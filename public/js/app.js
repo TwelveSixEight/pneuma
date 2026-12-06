@@ -1109,12 +1109,12 @@ function cardHTML(it, i) {
   if (it.kind === 'verse') {
     const p = versePayload(it.ref);
     const meta = it.heard ? `heard “${it.heard}”` : '';
-    const wait = it.waited && !live && !state.recent.get(it.key ?? itemKey(it))?.shown ? `<span class="waited" title="Why this didn’t go on screen by itself">waited: ${esc(it.waited)}</span>` : '';
+    const wait = it.waited && !live && !state.recent.get(it.key ?? itemKey(it))?.shown ? `<span class="waited" title="Waited, didn’t go on screen by itself: ${esc(it.waited)}">⏸</span>` : '';
     const tip = [meta, it.waited && wait ? `waited: ${it.waited}` : ''].filter(Boolean).join(' · ');
     return `<div class="card k-verse ${live ? 'live' : ''}" data-i="${i}" data-key="${key}"${tip ? ` title="${esc(tip)}"` : ''}>
       <div class="top"><span class="chip">${icon('book', 13)}</span>
-        <span class="title">${esc(it.ref.v1 ? p.label : `${BOOKS[it.ref.book]} ${it.ref.ch}`)}${badge}${liveTag}</span><span class="meta">${esc(meta)}</span></div>
-      ${wait}<div class="body">${esc(p.verses.map((v) => v.t).join(' '))}</div></div>`;
+        <span class="title">${esc(it.ref.v1 ? p.label : `${BOOKS[it.ref.book]} ${it.ref.ch}`)}${badge}${wait}${liveTag}</span><span class="meta">${esc(meta)}</span></div>
+      <div class="body">${esc(p.verses.map((v) => v.t).join(' '))}</div></div>`;
   }
   // Greek/Hebrew: the word, how it sounds and what it means in a few words; not the whole dictionary entry
   const e = strongsEntry(it.id), g = strongsPayload(it.id).g || e.d.split(/[;,]/)[0];
@@ -1300,11 +1300,11 @@ function setTranscribing(on) {
     interimEl?.classList.remove('transcribing');
   }
 }
-// Follow the newest words unless the operator scrolled up to read back. Scrolling up stops following at once (the
-// wheel used to be checked a frame later, while a smooth scroll had barely moved, so the next word yanked the view
-// back down mid-scroll); scrolling back to the bottom, or the "Latest" pill, follows again. Our own scrolls are
-// told apart from theirs by the position we set, so landing text never looks like "reading back".
-let scrollQueued = false, followTranscript = true, ourTop = -1;
+// Follow the newest words unless the operator scrolled up to read back. Only their own scrolling counts (wheel,
+// finger, scrollbar, keys): the view also moves by itself when text lands, off-screen paragraphs are measured or the
+// panel changes size, and none of that may stop it following. Scrolling back to the bottom, or the "Latest" pill,
+// follows again.
+let scrollQueued = false, followTranscript = true, userUntil = 0, held = false;
 const latestBtn = document.createElement('button');
 latestBtn.type = 'button';
 latestBtn.className = 'latest-pill';
@@ -1316,14 +1316,24 @@ function setFollow(on) {
   latestBtn.hidden = on;
 }
 const atBottom = () => transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 24;
-transcript.addEventListener('wheel', (e) => { if (e.deltaY < 0) setFollow(false); }, { passive: true });
-transcript.addEventListener('keydown', (e) => { if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) setFollow(false); });
+const touched = () => { userUntil = performance.now() + 500; };
+// scrolling up stops following at once, before the next word can pull the view back down
+const readBack = () => { if (transcript.scrollHeight > transcript.clientHeight) setFollow(false); };
+transcript.addEventListener('wheel', (e) => { touched(); if (e.deltaY < 0) readBack(); }, { passive: true });
+transcript.addEventListener('touchmove', touched, { passive: true });
+transcript.addEventListener('keydown', (e) => {
+  if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) return;
+  touched();
+  if (['ArrowUp', 'PageUp', 'Home'].includes(e.key)) readBack();
+});
+transcript.addEventListener('pointerdown', () => { held = true; });
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => { if (held) { held = false; touched(); } });
 transcript.addEventListener('scroll', () => {
-  if (Math.abs(transcript.scrollTop - ourTop) < 2) return; // the scroll we just made
-  ourTop = -1;
+  if (!held && performance.now() > userUntil) { scrollTranscript(); return; } // not them: stay on the latest
+  touched(); // a flick keeps gliding after the finger lifts
   setFollow(atBottom());
 }, { passive: true });
-latestBtn.addEventListener('click', () => { setFollow(true); scrollTranscript(); });
+latestBtn.addEventListener('click', () => { userUntil = 0; setFollow(true); scrollTranscript(); });
 function scrollTranscript() {
   if (!followTranscript || scrollQueued) return;
   scrollQueued = true;
@@ -1331,9 +1341,12 @@ function scrollTranscript() {
     scrollQueued = false;
     if (!followTranscript) return;
     transcript.scrollTop = transcript.scrollHeight;
-    ourTop = transcript.scrollTop;
+    // paragraphs just drawn can turn out taller than estimated: go again until it really is the bottom
+    if (transcript.clientHeight && !atBottom()) scrollTranscript();
   });
 }
+new ResizeObserver(scrollTranscript).observe(transcript);
+new MutationObserver(scrollTranscript).observe(transcript, { childList: true, subtree: true, characterData: true });
 
 /* ---------------- speech input (mic) ---------------- */
 let listening = false;
@@ -1735,7 +1748,7 @@ function renderMic(mode = mic.mode) {
   b.className = `listen ${mode}`;
   const label = { idle: 'Start', wait: 'Connecting…', paused: 'Paused', live: '', free: 'Browser' }[mode];
   const bars = '<span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';
-  b.innerHTML = mode === 'idle' ? `${icon('mic', 16)}<span>${label}</span>`
+  b.innerHTML = mode === 'idle' ? `${icon('mic', 14)}<span>${label}</span>`
     : mode === 'wait' ? `<span class="spin" aria-hidden="true"></span><span>${label}</span>`
     : mode === 'paused' ? `<span class="mm-ic pause" aria-hidden="true"></span><span>${label}</span><span class="tm">${fmtTime(micElapsed())}</span><span class="resume">Resume</span>`
     : `${bars}${label ? `<span class="lbl">${label}</span>` : ''}<span class="tm">${fmtTime(micElapsed())}</span>`;
