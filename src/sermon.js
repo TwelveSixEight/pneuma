@@ -63,10 +63,13 @@ export async function handleSummary(request, env) {
   const shown = list(req.shown, 60), cited = list(req.cited, 60), words = list(req.words, 20);
   const allowed = [...new Set([...shown, ...cited])];
 
+  const preacher = clip(req.preacher, 80).replace(/["`]/g, "");
+
   const system = `You summarise church sermons for the congregation to take home. You are given the live transcript (speech-to-text, so expect misheard words, no punctuation and some off-topic moments such as announcements or prayers) and the Bible references that were on screen or clearly named.
 Write in plain, warm English, faithful to what the preacher actually said. Do not add teaching that is not in the sermon.
+${preacher ? `The sermon was preached by ${preacher}. Where you mention who spoke, write "${preacher}", never "the preacher", "the pastor" or "the speaker". Don't guess their gender: repeat the name or rephrase instead of using he or she. Naming them once or twice is enough.` : `Never write "the preacher", "the pastor" or "the speaker": state the teaching itself, or say what "we" were reminded of.`}
 Return JSON only, in exactly this shape:
-{"title": "a short sermon title (at most 8 words)", "summary": "2 or 3 sentences: the message of the sermon", "keynotes": [{"point": "one key point, at most 14 words", "detail": "1 or 2 sentences explaining it as the preacher did", "refs": ["Book C:V"]}]}
+{"title": "a short sermon title (at most 8 words)", "summary": "2 or 3 sentences: the message of the sermon", "keynotes": [{"point": "one key point, at most 14 words", "detail": "1 or 2 sentences explaining it as it was preached", "refs": ["Book C:V"]}]}
 Give 3 to 5 keynotes, in the order they came in the sermon.
 For refs use ONLY references from the ALLOWED list (you may narrow a range to the verse that fits). Use [] when no allowed reference supports the point. Never invent or guess a reference.`;
   const user = `ALLOWED references: ${allowed.length ? allowed.join("; ") : "(none)"}
@@ -189,8 +192,8 @@ export async function handleSermonPage(request, env, url) {
 }
 
 const notFound = () => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sermon not found</title>
-<body style="margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.55 system-ui,sans-serif;background:#0f0f10;color:#f4f4f5;text-align:center;padding:24px">
-<div style="max-width:380px"><h1 style="font-size:20px;margin:0 0 6px">This sermon isn’t here</h1><p style="margin:0;color:#8f8f97">The link may be incomplete. Scan the QR code again, or ask the church for the link.</p></div></body>`,
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.55 system-ui,sans-serif;background:#f6f3ec;color:#1d1a15;text-align:center;padding:24px">
+<div style="max-width:380px"><h1 style="font-size:20px;margin:0 0 6px">This sermon isn’t here</h1><p style="margin:0;color:#6f695e">The link may be incomplete. Scan the QR code again, or ask the church for the link.</p></div></body>`,
   { status: 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 
 const longDate = (d) => {
@@ -219,8 +222,17 @@ function sermonText(s, link) {
 }
 
 /* ---------------- the public page ---------------- */
+// the church's accent colour, deepened until it reads as ink on the light page (same hue)
+function inkOf(hex, max = 0.36) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const hi = Math.max(r, g, b), lo = Math.min(r, g, b), l = (hi + lo) / 2, d = hi - lo;
+  if (l <= max) return hex;
+  const sat = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+  const h = !d ? 0 : hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return `hsl(${Math.round(h * 60)} ${Math.round(Math.min(1, sat) * 100)}% ${Math.round(max * 100)}%)`;
+}
 function sermonHtml(s, link) {
-  const accent = s.accent || "#e8c07a";
+  const accent = inkOf(s.accent || "#9a6a1f");
   const verseOf = new Map(s.verses.map((v) => [v.ref, v]));
   // a point's scriptures sit at the end of its line; tapping one opens the words under the point
   const pointHTML = (k, i) => {
@@ -239,13 +251,13 @@ function sermonHtml(s, link) {
 <meta name="description" content="${esc(desc)}">
 <meta property="og:title" content="${esc(s.title)}">
 <meta property="og:description" content="${esc(desc)}">
-<meta name="theme-color" content="#0f0f10">
+<meta name="theme-color" content="#f6f3ec">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Inter:wght@400;500;600;700&display=swap">
 <style>
-/* quiet and square: one column of type, one accent colour */
-:root{color-scheme:dark;--bg:#0f0f10;--line:#29292d;--fg:#f4f4f5;--soft:#c8c8cd;--muted:#8f8f97;
---accent:${accent};--hi:color-mix(in srgb,var(--accent) 62%,#fff);--sans:Inter,system-ui,sans-serif;--serif:Newsreader,Georgia,serif}
+/* warm paper, quiet and square: one column of type, one accent colour */
+:root{color-scheme:light;--bg:#f6f3ec;--line:#e3ddd0;--fg:#1d1a15;--soft:#3d3830;--muted:#6f695e;
+--hi:${accent};--sans:Inter,system-ui,sans-serif;--serif:Newsreader,Georgia,serif}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
@@ -264,7 +276,8 @@ ol.points li::before{content:counter(k);font:700 13px/1.9 var(--sans);color:var(
 .ref{display:inline-block;margin:0 7px 0 0;padding:0;border:0;background:none;font:600 12.5px/1.6 var(--sans);color:var(--hi);white-space:nowrap;vertical-align:baseline}
 button.ref{cursor:pointer;border-bottom:1px solid color-mix(in srgb,var(--hi) 40%,transparent)}
 button.ref[aria-expanded="true"]{border-bottom:2px solid var(--hi)}
-.rv{font:400 17px/1.55 var(--serif);color:var(--fg);margin:8px 0 0;padding-left:12px;border-left:2px solid var(--hi)}
+.rv{font:italic 400 17px/1.55 var(--serif);color:var(--fg);margin:6px 0 2px}
+.rv small{font-style:normal}
 .rv[hidden]{display:none}
 .detail{font:400 17px/1.6 var(--serif);margin:5px 0 0;color:var(--soft);white-space:pre-line}
 small{font:600 10px/1 var(--sans);letter-spacing:.1em;color:var(--muted)}
@@ -275,14 +288,14 @@ details.tr summary{cursor:pointer;font-weight:600;font-size:14px}
 details.tr .tx{font:400 16.5px/1.65 var(--serif);color:var(--soft);white-space:pre-line;margin-top:12px}
 .note{font-size:12px;color:var(--muted);margin:12px 0 0}
 .dl{display:flex;flex-wrap:wrap;gap:10px;margin:40px 0 0}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:0 16px;border-radius:2px;font:600 13.5px/1 var(--sans);text-decoration:none;border:1px solid #3a3a40;color:var(--fg);background:transparent;cursor:pointer}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:0 16px;border-radius:2px;font:600 13.5px/1 var(--sans);text-decoration:none;border:1px solid #cfc8b8;color:var(--fg);background:transparent;cursor:pointer}
 .btn:hover{border-color:var(--hi)}
-.btn.main{background:var(--hi);border-color:var(--hi);color:var(--bg)}
+.btn.main{background:var(--fg);border-color:var(--fg);color:var(--bg)}
 .btn svg{width:16px;height:16px}
 .btn[hidden]{display:none}
 footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 footer a{color:inherit}
-@media print{:root{color-scheme:light;--bg:#fff;--line:#ddd;--fg:#111;--soft:#333;--muted:#666;--hi:color-mix(in srgb,var(--accent) 55%,#000)}.dl,footer .share,details.tr{display:none}}
+@media print{:root{--bg:#fff;--line:#ddd}.dl,footer .share,details.tr{display:none}}
 </style>
 </head>
 <body>

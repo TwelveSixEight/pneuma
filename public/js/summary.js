@@ -22,6 +22,10 @@ let data = null;     // { title, summary, keynotes: [{ point, detail, refs }], t
 let view = 'empty';  // empty | busy | edit
 let problem = '';
 let saveT = 0;
+let who = '';       // the pastor's name; remembered on this computer for the next sermon
+const WHO_KEY = 'pneuma-preacher';
+const savedWho = () => { try { return localStorage.getItem(WHO_KEY); } catch { return null; } };
+const keepWho = () => { try { localStorage.setItem(WHO_KEY, who); } catch {} };
 
 /* ---------------- what the sermon gives us ---------------- */
 function sources(r) {
@@ -97,8 +101,8 @@ async function generate() {
   view = 'busy'; problem = ''; render();
   try {
     const src = sources(rec);
-    const r = await withLease(() => post('/api/summary', { transcript: transcriptOf(rec), ...src, church: o.church() }));
-    data = { ...(data || {}), title: r.title, summary: r.summary, keynotes: r.keynotes, transcript: data?.transcript ?? false, changed: true };
+    const r = await withLease(() => post('/api/summary', { transcript: transcriptOf(rec), ...src, church: o.church(), preacher: who }));
+    data = { ...(data || {}), title: r.title, summary: r.summary, keynotes: r.keynotes, preacher: who, transcript: data?.transcript ?? false, changed: true };
     view = 'edit';
     keep(true);
   } catch (err) {
@@ -115,7 +119,7 @@ function sermonForPage() {
     title: data.title, summary: data.summary,
     keynotes: data.keynotes.filter((k) => k.point || k.detail).map((k) => ({ ...k, refs: uniq(k.refs.map(canon)) })),
     verses: refs.map(verseFor),
-    church: o.church(), accent: o.accent(),
+    church: o.church(), preacher: who, accent: o.accent(),
     date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
     transcript: data.transcript ? transcriptOf(rec) : '',
   };
@@ -186,6 +190,32 @@ function touched() {
   keep();
 }
 
+const whoHTML = () => `<label class="sum-who"><span>Pastor’s name</span><input data-f="preacher" value="${esc(who)}" placeholder="e.g. Pastor John Mensah" maxlength="80" autocomplete="off" spellcheck="false"></label>`;
+// a new name: use it on the page, and in place of "the preacher" (or the old name) in what's already written
+function rename(name) {
+  const old = who;
+  who = name.replace(/\s+/g, ' ').trim();
+  keepWho();
+  if (!data) return;
+  data.preacher = who;
+  if (who) {
+    const swap = (t) => {
+      let s = String(t || '');
+      if (old) s = s.split(old).join(who);
+      return s.replace(/\b[Tt]he (preacher|pastor|speaker)\b/g, () => who);
+    };
+    data.summary = swap(data.summary);
+    for (const k of data.keynotes) { k.point = swap(k.point); k.detail = swap(k.detail); }
+  }
+  // update the fields in place: redrawing would swallow the click that took the cursor out of the name box
+  const dlg = $('sumDlg');
+  dlg.querySelector('[data-f="summary"]').value = data.summary;
+  for (const li of dlg.querySelectorAll('.sum-kps li')) for (const k of ['point', 'detail']) li.querySelector(`[data-k="${k}"]`).value = data.keynotes[+li.dataset.i][k];
+  data.changed = false; // so touched() redraws the "published" line
+  touched();
+  keep(true);
+}
+
 function render() {
   const dlg = $('sumDlg');
   const src = sources(rec), words = wordCount(rec);
@@ -203,18 +233,20 @@ function render() {
     body = `<div class="sum-empty">
         <p>The AI reads everything Pneuma heard and writes a <b>title</b>, a short <b>summary</b> and the <b>key points</b>, each with the scriptures behind it. You check it, put it on the screen, and show a <b>QR code</b> so everyone can take the sermon home on their phone.</p>
         <p class="muted">Only verses that went on screen or that the preacher clearly named are used as references.</p>
+        ${whoHTML()}
         <div class="sum-acts"><button type="button" class="primary" data-a="ai">${icon('sparkles', 15)}Write the summary</button>
         <button type="button" data-a="blank">Write it myself</button></div>
       </div>`;
   } else {
     body = `<input class="sum-title" data-f="title" value="${esc(data.title)}" maxlength="140" placeholder="Sermon title" aria-label="Title" spellcheck="true">
+      ${whoHTML()}
       <textarea class="sum-intro" data-f="summary" rows="2" maxlength="2000" placeholder="A short summary of the sermon" aria-label="Summary">${esc(data.summary)}</textarea>
       <div class="sum-kh"><span>Key points</span><em>shown on the screen and on the sermon page</em></div>
       <ol class="sum-kps">${data.keynotes.map((k, i) => `<li data-i="${i}">
           <span class="sum-n">${i + 1}</span>
           <div class="sum-k">
             <input data-k="point" value="${esc(k.point)}" placeholder="The key point, in a short sentence" aria-label="Key point ${i + 1}" maxlength="240">
-            <textarea data-k="detail" rows="1" placeholder="A sentence or two on what he said about it" aria-label="Detail" maxlength="1200">${esc(k.detail)}</textarea>
+            <textarea data-k="detail" rows="1" placeholder="A sentence or two on what was said about it" aria-label="Detail" maxlength="1200">${esc(k.detail)}</textarea>
             <div class="sum-refs">${refsHTML(k)}</div>
           </div>
           <div class="sum-kbtns">
@@ -239,9 +271,10 @@ function render() {
 }
 
 function onInput(e) {
-  if (!data) return;
   const f = e.target.dataset.f, k = e.target.dataset.k;
+  if (!data && f !== 'preacher') return;
   if (k === 'addref') { if (e.type === 'change') addRefs(e.target); return; }
+  if (f === 'preacher') { if (e.type === 'change') rename(e.target.value); return; }
   if (f === 'transcript') data.transcript = e.target.checked;
   else if (f) data[f] = e.target.value;
   else if (k) data.keynotes[+e.target.closest('li').dataset.i][k] = e.target.value;
@@ -272,7 +305,7 @@ async function onClick(e) {
     if (data?.keynotes?.length && !(await ask(btn, { title: 'Write the summary again?', body: 'The AI reads the transcript again. Your edits to this summary are replaced.', ok: 'Rewrite', danger: false }))) return;
     return generate();
   }
-  if (a === 'blank') { data = { title: '', summary: '', keynotes: [{ point: '', detail: '', refs: [] }], transcript: false, changed: true }; view = 'edit'; keep(true); return render(); }
+  if (a === 'blank') { data = { title: '', summary: '', preacher: who, keynotes: [{ point: '', detail: '', refs: [] }], transcript: false, changed: true }; view = 'edit'; keep(true); return render(); }
   if (a === 'add') { data.keynotes.push({ point: '', detail: '', refs: [] }); data.changed = true; keep(); render(); $('sumDlg').querySelector('.sum-kps li:last-child input')?.focus(); return; }
   if (a === 'del' || a === 'up') {
     const i = +btn.closest('li').dataset.i;
@@ -308,11 +341,15 @@ export function openSummary(record, onSave, { auto = false } = {}) {
   rec = record;
   save = onSave;
   data = record.summary ? JSON.parse(JSON.stringify(record.summary)) : null;
+  who = data?.preacher ?? savedWho() ?? '';
   problem = '';
   view = data?.keynotes ? 'edit' : 'empty';
   render();
   const dlg = $('sumDlg');
   if (!dlg.open) dlg.showModal();
-  // "Sermon summary" at the end of the sermon: start writing straight away
-  if (auto && view === 'empty' && o.hasKey() && wordCount(record) >= 40) generate();
+  // "Sermon summary" at the end of the sermon: start writing straight away (the first time, ask for the name first)
+  if (auto && view === 'empty' && o.hasKey() && wordCount(record) >= 40) {
+    if (savedWho() === null) { keepWho(); dlg.querySelector('[data-f="preacher"]')?.focus(); }
+    else generate();
+  }
 }

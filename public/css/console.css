@@ -1494,6 +1494,11 @@ dialog.sum::backdrop { animation: bd-in .2s ease-out; }
 .sum-kbtns button:hover { background: var(--hover); }
 .sum-kbtns button:disabled { visibility: hidden; }
 .sum-add { align-self: flex-start; margin-top: 10px; font-size: 12px; padding: 5px 10px; background: transparent; border-style: dashed; border-color: var(--line-2); color: var(--fg-2); }
+.sum-who { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; font-size: 12px; color: var(--muted); }
+.sum-who span { flex: none; }
+.sum-who input { flex: 0 1 300px; min-width: 0; height: 30px; margin: 0; padding: 0 9px; border: 1px solid var(--line); border-radius: 2px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; }
+.sum-who input:focus { outline: none; border-color: var(--sel); }
+.sum-empty .sum-who { margin: 14px 0 12px; }
 .sum-check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--muted); cursor: pointer; }
 .sum-check input { accent-color: var(--blue); margin: 0; }
 .sum-foot { flex: none; border-top: 1px solid var(--line); background: var(--panel); }
