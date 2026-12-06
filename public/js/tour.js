@@ -6,7 +6,7 @@ const SEEN_KEY = 'pneuma-tour1';
 const STEPS = [
   {
     el: '#micBtn', title: 'Start listening',
-    text: 'When the service begins, press this. Pneuma listens to the pastor through this computer’s microphone. Press it again to stop.',
+    text: 'When the service begins, press this. Pneuma listens to the pastor through this computer’s microphone. While it listens it shows his voice level and the time; click it to pause or stop.',
   },
   {
     el: '[data-panel="transcript"]', title: 'Every word, live',

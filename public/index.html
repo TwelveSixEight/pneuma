@@ -40,13 +40,25 @@
 
 <div class="shell">
 <header class="top">
-  <div class="where">
-    <b id="churchName" class="where-name">Pneuma</b>
-    <span class="where-line"><span id="status" class="status">Loading…</span>
-    <span id="meter" class="meter" hidden title="Microphone level"><span id="meterBar"></span></span></span>
+  <!-- islands: what Pneuma is doing and the listen button · finding things · the screens -->
+  <div class="island isl-listen">
+    <div class="where">
+      <b id="churchName" class="where-name">Pneuma</b>
+      <span id="status" class="status">Loading…</span>
+    </div>
+    <div class="listen-wrap">
+      <button id="micBtn" class="listen" disabled aria-haspopup="menu" aria-expanded="false"><i data-icon="mic" data-size="16"></i><span>Start listening</span></button>
+      <div id="micMenu" class="mic-menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-m="pause"><span class="mm-ic pause"></span><span><b>Pause</b><em>Stops listening and saves live hours. The transcript stays.</em></span></button>
+        <button type="button" role="menuitem" data-m="stop"><span class="mm-ic stop"></span><span><b>Stop listening</b><em>Ends listening. Nothing is cleared.</em></span></button>
+        <button type="button" role="menuitem" data-m="end"><span class="mm-ic end"></span><span><b>End service and save</b><em>Stops, saves to Sessions and starts clean.</em></span></button>
+        <button type="button" role="menuitem" data-m="input"><span class="mm-ic in"></span><span><b>Microphone and listener</b><em>Audio input, listener and AI model.</em></span></button>
+      </div>
+    </div>
   </div>
 
-  <div class="omni" id="omni">
+  <div class="island isl-find">
+    <div class="omni" id="omni">
     <form id="searchForm" class="omni-box" autocomplete="off">
       <i data-icon="search"></i>
       <input id="searchInput" placeholder="Search verses, words, Hebrew & Greek, songs…" spellcheck="false" aria-label="Search">
@@ -66,21 +78,19 @@
       </div>
     </div>
   </div>
-
-  <div class="controls">
     <label class="select" title="Bible version on the projector. Verse detection always works from the KJV underneath.">
       <i data-icon="book" data-size="16"></i><select id="version" data-short aria-label="Bible version"></select>
     </label>
     <label class="toggle" title="Auto: put confident matches on screen by themselves. Off: you click each one.">
       <input type="checkbox" id="auto" checked><span class="track"></span><span>Auto</span>
     </label>
-    <span class="sep"></span>
-    <button id="openDisplay" class="icon-btn" title="Show on TVs: pick which screens show the slides" aria-expanded="false"><i data-icon="tv"></i></button>
-    <button id="blankBtn" class="icon-btn" title="Blank the screen (B)"><i data-icon="blank"></i></button>
-    <button id="clearLiveBtn" class="icon-btn" title="Clear everything — transcript, detected list and screen — without saving to Sessions"><i data-icon="trash"></i></button>
-    <button id="quickBtn" class="icon-btn" title="Quick settings: listener, AI model, audio input" aria-expanded="false"><i data-icon="settings"></i></button>
-    <span class="sep"></span>
-    <button id="micBtn" class="primary" disabled><i data-icon="mic"></i><span>Start listening</span></button>
+  </div>
+
+  <div class="island isl-out controls">
+    <button id="openDisplay" class="icon-btn" title="Show on TVs: pick which screens show the slides" aria-expanded="false"><i data-icon="tv" data-size="17"></i></button>
+    <button id="blankBtn" class="icon-btn" title="Blank the screen (B)"><i data-icon="blank" data-size="17"></i></button>
+    <button id="clearLiveBtn" class="icon-btn" title="Clear everything — transcript, detected list and screen — without saving to Sessions"><i data-icon="trash" data-size="17"></i></button>
+    <button id="quickBtn" class="icon-btn" title="Quick settings: listener, AI model, audio input" aria-expanded="false"><i data-icon="settings" data-size="17"></i></button>
   </div>
 
   <div id="screensPop" class="pop" hidden></div>
@@ -88,27 +98,9 @@
 </header>
 
 <main>
-  <section class="panel" data-panel="transcript">
-    <div class="ph"><span class="dot c-blue"><i data-icon="transcript" data-size="14"></i></span><h2>Live transcript</h2><button id="sumBtn" class="chip-btn" title="End of the sermon: the AI writes a title and the key points with their scriptures. Check them, put them on the screen, and show a QR code so everyone can take the sermon home"><i data-icon="sparkles" data-size="13"></i>Sermon summary</button><button id="clearBtn" class="chip-btn" title="Save this service to Sessions and start a clean one: transcript, detected list and screen"><i data-icon="plus" data-size="13"></i>New session</button></div>
-    <p id="aheadPoint" class="ahead-point" title="What the AI understands his point to be right now. It keeps the verses that fit this point ready, so they go up the moment he says them."></p>
-    <div id="transcript" class="transcript"><p class="muted empty">Press <b>Start listening</b>.</p></div>
-    <form id="simForm" class="sim">
-      <i data-icon="keyboard" data-size="16"></i>
-      <input id="simInput" placeholder="Test without a mic: type what the pastor says, press Enter" autocomplete="off">
-    </form>
-  </section>
-
-  <section class="panel" data-panel="detected">
-    <div class="ph"><span class="dot c-purple"><i data-icon="radar" data-size="14"></i></span><h2>Detected</h2><span class="ph-aside">click to project</span></div>
-    <div id="queue" class="queue">
-      <div class="empty-state">
-        <div class="shapes" aria-hidden="true"><i class="s1"></i><i class="s2"></i><i class="s3"></i></div>
-        <p>Scriptures and Hebrew/Greek words the pastor mentions show up here.</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="panel side" data-panel="screen">
+  <!-- left: what the congregation sees, and what the pastor is saying -->
+  <div class="outcol">
+  <section class="panel" data-panel="screen">
     <div class="ph"><span class="dot c-red"><i data-icon="live" data-size="14"></i></span><h2>On screen now</h2>
       <button id="themeBtn" class="chip-btn" title="T · Classic, Church dark or Church light slides on the TVs"></button></div>
     <div class="frame">
@@ -122,8 +114,33 @@
       <button id="clearScreenBtn" class="clear-nav" title="Clear the projector (take everything off the screen)"><i data-icon="trash" data-size="16"></i></button>
       <button id="wordViewBtn" class="wide" title="W · switch a Hebrew/Greek word between the full card and the verse with the word highlighted" hidden>Word: in verse</button>
     </div>
+  </section>
 
-    <div class="sec grow bible-sec" data-sec="bible" title="">
+  <section class="panel" data-panel="transcript">
+    <div class="ph"><span class="dot c-blue"><i data-icon="transcript" data-size="14"></i></span><h2>Live transcript</h2><button id="sumBtn" class="chip-btn" title="End of the sermon: the AI writes a title and the key points with their scriptures. Check them, put them on the screen, and show a QR code so everyone can take the sermon home"><i data-icon="sparkles" data-size="13"></i>Sermon summary</button><button id="clearBtn" class="chip-btn" title="Save this service to Sessions and start a clean one: transcript, detected list and screen"><i data-icon="plus" data-size="13"></i>New session</button></div>
+    <p id="aheadPoint" class="ahead-point" title="What the AI understands his point to be right now. It keeps the verses that fit this point ready, so they go up the moment he says them."></p>
+    <div id="transcript" class="transcript"><p class="muted empty">Press <b>Start listening</b>.</p></div>
+    <form id="simForm" class="sim">
+      <i data-icon="keyboard" data-size="16"></i>
+      <input id="simInput" placeholder="Test without a mic: type what the pastor says, press Enter" autocomplete="off">
+    </form>
+  </section>
+  </div>
+
+  <!-- right: the detected verses stay pinned; below them, whichever library the dock has open -->
+  <div class="work">
+  <section class="panel" data-panel="detected">
+    <div class="ph"><span class="dot c-purple"><i data-icon="radar" data-size="14"></i></span><h2>Detected</h2><span class="ph-aside">click to project</span></div>
+    <div id="queue" class="queue">
+      <div class="empty-state">
+        <div class="shapes" aria-hidden="true"><i class="s1"></i><i class="s2"></i><i class="s3"></i></div>
+        <p>Scriptures and Hebrew/Greek words the pastor mentions show up here.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="deck" aria-label="Library">
+    <div class="sec bible-sec" data-sec="bible" title="">
       <div class="ph sub"><span class="dot c-blue"><i data-icon="book" data-size="14"></i></span><h2>Bible</h2><span class="ph-aside" id="bibleAside">V</span></div>
       <div id="biblePane" class="bb-host"></div>
     </div>
@@ -134,13 +151,29 @@
       <div id="svcBtns" class="svc"></div>
     </div>
 
-    <div class="sec grow" data-sec="songs">
+    <div class="sec" data-sec="songs">
       <div class="ph sub"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span id="songCount" class="ph-aside"></span><button id="addSongBtn" class="add-btn" title="Add a song">+ Song</button></div>
       <label class="filter"><i data-icon="search" data-size="15"></i><input id="songSearch" placeholder="Filter songs or lyrics" autocomplete="off" spellcheck="false"></label>
       <div id="songParts" class="parts"></div>
       <div id="songList" class="songs"></div>
     </div>
+
+    <div class="sec" data-sec="media">
+      <div class="ph sub"><span class="dot c-pink"><i data-icon="image" data-size="13"></i></span><h2>Media</h2><span class="ph-aside">coming soon</span></div>
+      <div class="media-soon">
+        <div class="shapes" aria-hidden="true"><i class="s1"></i><i class="s2"></i><i class="s3"></i></div>
+        <p><b>Videos, pictures and streams are coming.</b> Put up your announcements, backgrounds and sermon illustrations from here, next to the scripture.</p>
+      </div>
+    </div>
+
+    <nav class="dock" aria-label="Library" role="tablist">
+      <button type="button" role="tab" data-dock="bible" title="Bible (1 or V)"><i data-icon="book" data-size="16"></i><span>Bible</span></button>
+      <button type="button" role="tab" data-dock="songs" title="Songs (2)"><i data-icon="music" data-size="16"></i><span>Songs</span></button>
+      <button type="button" role="tab" data-dock="service" title="Service slides (3)"><i data-icon="church" data-size="16"></i><span>Service</span></button>
+      <button type="button" role="tab" data-dock="media" title="Media (4)"><i data-icon="image" data-size="16"></i><span>Media</span></button>
+    </nav>
   </section>
+  </div>
 </main>
 
 <section class="page" data-view="sessions" hidden>

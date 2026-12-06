@@ -214,14 +214,8 @@ select option { background: #1c1c20; color: var(--fg); padding: 8px; }
 .alert[hidden] { display: none; }
 
 /* ---------- layout ---------- */
-main { flex: 1; display: grid; min-width: 0; grid-template-columns: 1fr 1fr minmax(360px, 1.1fr); gap: 10px; padding: 10px; min-height: 0; }
+main { flex: 1; display: grid; min-width: 0; grid-template-columns: minmax(320px, .9fr) minmax(420px, 1.4fr); gap: 10px; padding: 10px; min-height: 0; }
 .panel { background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.panel.side { overflow-y: auto; padding-bottom: 12px; scrollbar-width: none; -ms-overflow-style: none; }
-.panel.side::-webkit-scrollbar { display: none; }
-.panel.side > .sec.grow:not(.collapsed) { flex: 1; display: flex; flex-direction: column; min-height: 240px; }
-.sec.grow:not(.collapsed) .songs { flex: 1; max-height: none; min-height: 140px; }
-.sec.collapsed > :not(.ph) { display: none; }
-.sec.collapsed > .ph { border-bottom: 0; }
 
 /* ---------- resizing & collapsing ---------- */
 main.resizable { column-gap: 0; }
@@ -241,7 +235,6 @@ body.resizing iframe { pointer-events: none; }
 .collapse .hi { transition: transform .18s ease; }
 .ph.clickable { cursor: pointer; user-select: none; }
 .ph.clickable:hover h2 { color: var(--fg); }
-.sec.collapsed .collapse .hi { transform: rotate(-90deg); }
 /* a collapsed column: a thin strip with its title running down it */
 .panel.collapsed { cursor: pointer; overflow: hidden; }
 .panel.collapsed > :not(.ph) { display: none !important; }
@@ -367,30 +360,6 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: v
 .songs .n { font: 500 10px var(--mono); color: var(--muted); align-self: center; }
 .songs .none { padding: 14px 10px; color: var(--muted); font-size: 12px; }
 
-/* ---------- smaller screens ---------- */
-@media (max-width: 1300px) {
-  .panel.collapsed > .ph { flex-direction: row; height: auto; padding: 11px 12px; }
-  .panel.collapsed > .ph h2 { writing-mode: horizontal-tb; }
-  .panel.collapsed > .ph .collapse { margin-left: auto; order: 0; }
-  .panel.collapsed { min-height: 0 !important; }
-}
-@media (max-width: 1300px) and (min-width: 1001px) {
-  main:has(> .panel[data-panel="transcript"].collapsed) { grid-template-rows: auto minmax(0, 1fr); }
-  main:has(> .panel[data-panel="detected"].collapsed) { grid-template-rows: minmax(0, 1fr) auto; }
-  main:has(> .panel[data-panel="transcript"].collapsed):has(> .panel[data-panel="detected"].collapsed) { grid-template-rows: auto auto; align-content: start; }
-  main { grid-template-columns: 1fr minmax(340px, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
-  main > section.side { grid-column: 2; grid-row: 1 / span 2; }
-}
-@media (max-width: 1100px) {
-  header.top { grid-template-columns: minmax(0, 1fr) auto; }
-  .omni { grid-column: 1 / -1; grid-row: 2; }
-}
-@media (max-width: 1000px) {
-  main { grid-template-columns: 1fr; overflow-y: auto; }
-  .panel { min-height: 360px; }
-  .controls { flex-wrap: wrap; }
-  .pop { left: 14px; right: 14px; width: auto; }
-}
 @media (pointer: coarse) { :root { --ctl: 40px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .transcript .tw { opacity: 1; } }
 
@@ -768,14 +737,11 @@ span.bb-crumb { color: var(--muted); padding: 0; }
 .bb-vs button:active { transform: none; }
 
 /* the console's Bible: under the preview, taking turns with Service and Songs */
-.panel.side > .bible-sec:not(.collapsed) { min-height: 440px; overflow: hidden; }
 .bb-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .bb-host .bb { flex: 1; }
 .bible-sec .bb-go { margin: 10px 12px; }
 .bible-sec .bb-bar, .bible-sec .bb-view { padding-left: 12px; padding-right: 12px; }
 #bibleAside { font: 500 10px/1 var(--mono); border: 1px solid var(--line-2); padding: 2px 5px; margin-left: auto; }
-.bible-sec:not(.collapsed) #bibleAside { display: none; }
-.bible-sec:not(.collapsed) .ph .collapse { margin-left: auto; }
 .bb-ver { flex: none; height: 24px; margin-right: -6px; padding: 0 7px; gap: 5px; font: 600 11px/1 var(--mono); color: var(--fg); background: var(--bg); border-color: var(--line-2); }
 .bb-ver svg { color: var(--muted); }
 .bb-go:focus-within .bb-ver { border-color: var(--line-2); }
@@ -914,13 +880,6 @@ button.ghost-danger:hover { background: rgba(242, 72, 34, .1); border-color: rgb
 .controls .select { min-width: 0; flex: none; }
 .controls { min-width: max-content; }
 .controls .select .dd-label { max-width: 120px; }
-/* phones: the live controls get their own row so Start listening never runs off the edge */
-@media (max-width: 700px) {
-  header.top { grid-template-columns: minmax(0, 1fr); }
-  .controls { grid-row: 2; min-width: 0; flex-wrap: wrap; justify-content: flex-start; }
-  .controls #micBtn { margin-left: auto; }
-  .omni { grid-row: 3; }
-}
 .sep { height: 20px; }
 
 /* pages */
@@ -1188,9 +1147,9 @@ time { font: 500 11px/1.9 var(--mono); color: var(--muted); }
 
 /* ================= micro-interactions (subtle) ================= */
 /* gentle entrance: panels fade once on load */
-main > .panel { animation: panel-in .3s ease-out both; }
-main > .panel[data-panel="detected"] { animation-delay: .04s; }
-main > .panel.side { animation-delay: .08s; }
+main .panel, main .deck { animation: panel-in .3s ease-out both; }
+main .panel[data-panel="detected"] { animation-delay: .04s; }
+main .deck { animation-delay: .08s; }
 @keyframes panel-in { from { opacity: 0; transform: translateY(6px); } }
 
 /* detected cards: fade in, border highlights on hover, soft glow when live */
@@ -1500,3 +1459,161 @@ dialog.sum::backdrop { animation: bd-in .2s ease-out; }
 .sum-sbtns { display: grid; gap: 6px; }
 .sum-sbtns button { font-size: 12px; }
 @media (max-width: 640px) { .sum-kps li { grid-template-columns: 1fr auto; } .sum-n { display: none; } .sum-share { flex-wrap: wrap; } }
+
+
+/* ================= console layout: rail, islands, output column, workspace and dock ================= */
+/* The rail is a thin column of icons floating at the left; hover (or tab into it) and the labels slide out over
+   the console. Sessions, Church and Settings are rarely touched during a service, so it stays out of the way. */
+@media (min-width: 701px) {
+  .rail { width: 52px; margin: 10px 0 10px 10px; padding: 8px 5px; border: 1px solid var(--line); position: relative;
+    transition: width .18s ease, margin-right .18s ease, box-shadow .18s ease; overflow: hidden; }
+  .rail:hover, .rail:focus-within { width: 172px; margin-right: -120px; box-shadow: 6px 6px 0 rgba(0, 0, 0, .45); border-color: var(--line-2); }
+  .rail-logo { display: flex; align-items: center; height: 32px; margin-bottom: 10px; padding-left: 1px; }
+  .rail-btn { flex-direction: row; justify-content: flex-start; gap: 12px; height: 40px; padding: 0 0 0 10px; font-size: 12.5px; white-space: nowrap; flex: none; }
+  .rail-btn:has(.avatar) { padding-left: 8px; }
+  .rail-btn > span:last-child { opacity: 0; transition: opacity .12s ease; }
+  .rail:hover .rail-btn > span:last-child, .rail:focus-within .rail-btn > span:last-child { opacity: 1; transition-delay: .06s; }
+  .rail-btn.on::before { left: -5px; top: 10px; bottom: 10px; }
+}
+
+/* top bar: three islands. What Pneuma is doing and the listen button · finding things · the screens */
+header.top { display: flex; align-items: center; gap: 8px; padding: 10px 10px 0; border: 0; background: transparent; }
+.island { display: flex; align-items: center; gap: 6px; padding: 5px; background: var(--panel); border: 1px solid var(--line); min-width: 0; }
+.isl-listen { flex: none; gap: 12px; padding-left: 12px; }
+.isl-listen .where { max-width: 190px; }
+.isl-find { flex: 1; }
+.isl-find .omni { flex: 1; min-width: 160px; }
+.isl-find .select, .isl-find .toggle { flex: none; }
+.isl-out { flex: none; min-width: 0; }
+
+/* the listen button: it IS the listening state (js/app.js renderMic) */
+.listen-wrap { position: relative; }
+.listen { height: var(--ctl); min-width: 156px; padding: 0 14px; gap: 9px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
+  background: var(--blue); border-color: var(--blue); color: #fff; transition: background .18s, border-color .18s, color .18s, min-width .2s; }
+.listen:hover { background: #2aa6ff; border-color: #2aa6ff; }
+.listen.wait { background: var(--raise); border-color: var(--line-2); color: var(--fg-2); cursor: progress; }
+.listen.live { background: var(--red); border-color: var(--red); box-shadow: 2px 2px 0 #8f2410; }
+.listen.live:hover { background: #ff5a36; border-color: #ff5a36; }
+.listen.free, .listen.paused { background: rgba(255, 205, 41, .13); border-color: rgba(255, 205, 41, .55); color: var(--yellow); }
+.listen.free:hover, .listen.paused:hover { background: rgba(255, 205, 41, .2); border-color: var(--yellow); }
+.listen .bars { display: inline-flex; align-items: center; gap: 2px; height: 16px; }
+.listen .bars i { display: block; width: 3px; height: 16px; background: currentColor; transform: scaleY(.12); transform-origin: center; transition: transform .07s linear; }
+.listen.clip .bars i { background: var(--yellow); }
+.listen.free.clip .bars i { background: var(--red); }
+.listen .tm { font: 500 12.5px/1 var(--mono); letter-spacing: -.02em; }
+.listen .lbl { font-size: 12px; }
+.listen .resume { font-size: 11px; font-weight: 600; padding: 3px 6px; background: var(--yellow); color: #1f1800; }
+.spin { width: 13px; height: 13px; border: 2px solid var(--line-2); border-top-color: var(--fg); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(1turn); } }
+.mm-ic { display: inline-block; width: 11px; height: 11px; flex: none; }
+.mm-ic.pause { border-left: 3.5px solid currentColor; border-right: 3.5px solid currentColor; }
+.mm-ic.stop { background: currentColor; }
+.mm-ic.end { border: 2px solid currentColor; box-shadow: inset 0 0 0 2px var(--panel), inset 0 0 0 6px currentColor; }
+.mm-ic.in { border: 2px solid currentColor; border-radius: 50%; }
+.mic-menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 40; width: 300px; padding: 4px; display: grid; gap: 1px;
+  background: var(--panel); border: 1px solid var(--line-2); box-shadow: 6px 6px 0 rgba(0, 0, 0, .45); animation: drop .14s ease-out; }
+.mic-menu[hidden] { display: none; }
+.mic-menu button { justify-content: flex-start; align-items: flex-start; gap: 12px; border: 0; background: transparent; padding: 9px 10px; text-align: left; }
+.mic-menu button:hover, .mic-menu button:focus-visible { background: var(--hover); outline: none; }
+.mic-menu button:active { transform: none; }
+.mic-menu .mm-ic { margin-top: 3px; color: var(--muted); }
+.mic-menu [data-m="pause"] .mm-ic { color: var(--yellow); }
+.mic-menu [data-m="stop"] .mm-ic { color: var(--red); }
+.mic-menu button > span:last-child { display: grid; gap: 2px; min-width: 0; }
+.mic-menu b { font-weight: 600; font-size: 13px; color: var(--fg); }
+.mic-menu em { font-style: normal; font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+
+/* two columns: the output (projector preview over the transcript) and the workspace (Detected over the library) */
+.outcol, .work { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+.outcol > [data-panel="screen"] { flex: none; padding-bottom: 12px; }
+/* the preview never takes more than about 42% of the height, so the transcript always has room */
+.outcol .frame { width: min(calc(100% - 28px), calc(var(--lay-h) * .74)); margin: 26px auto 10px; }
+.outcol .nav { width: min(100%, calc(var(--lay-h) * .74 + 28px)); margin: 0 auto; }
+.outcol > [data-panel="transcript"] { flex: 1; min-height: 150px; }
+.outcol > [data-panel="transcript"].collapsed, .work > [data-panel="detected"].collapsed { flex: none; min-height: 0; }
+/* a collapsed panel is a slim bar with its title */
+.panel.collapsed > .ph { flex-direction: row; height: auto; padding: 11px 12px; gap: 9px; }
+.panel.collapsed > .ph h2 { writing-mode: horizontal-tb; }
+.panel.collapsed > .ph .collapse { margin: 0 0 0 auto; order: 0; }
+
+/* Detected: pinned across the top of the workspace, newest first, scrolling sideways when there are many */
+.work > [data-panel="detected"] { flex: none; }
+.work .queue { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(250px, calc((100% - 16px) / 3)); gap: 8px; padding: 10px;
+  overflow-x: auto; overflow-y: hidden; min-height: 124px; align-items: stretch; scroll-snap-type: x proximity; }
+.work .queue > .card { scroll-snap-align: start; min-width: 0; }
+.work .queue:not(:has(> .card)) { display: flex; }
+.work .queue:has(> .card) > .empty-state { display: none; }
+.work .queue .empty-state { display: flex; align-items: center; gap: 16px; max-width: none; margin: auto; padding: 8px 0; text-align: left; }
+.work .queue .empty-state p { margin: 0; max-width: 300px; }
+
+/* the library: whichever the dock has open fills the space */
+.deck { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
+.deck > .sec { display: none; flex: 1; min-height: 0; flex-direction: column; overflow-y: auto; padding-bottom: 62px; scrollbar-width: thin; }
+.deck > .sec.on { display: flex; animation: page-in .2s cubic-bezier(.2, .8, .2, 1); }
+.deck .ph.sub { border-top: 0; margin-top: 0; }
+.deck .bible-sec { overflow: hidden; padding-bottom: 56px; }
+.deck [data-sec="songs"] .songs { flex: 1; max-height: none; min-height: 140px; }
+.deck .svc { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.dot.c-pink { background: #ff5fa2; border-radius: 10px 0; }
+.media-soon { margin: auto; max-width: 360px; padding: 30px 16px; text-align: center; color: var(--muted); }
+.media-soon p { margin: 16px 0 0; line-height: 1.5; }
+.media-soon b { display: block; margin-bottom: 4px; font-weight: 600; color: var(--fg); }
+/* the dock: floating at the bottom of the library, one colour per kind of thing (as everywhere else) */
+.dock { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 5; display: flex; gap: 2px; padding: 4px;
+  background: var(--raise); border: 1px solid var(--line-2); box-shadow: 4px 4px 0 rgba(0, 0, 0, .45); }
+.dock button { border: 0; background: transparent; gap: 7px; height: 34px; padding: 0 13px; color: var(--muted); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.dock button:hover { background: var(--hover); color: var(--fg); }
+.dock button:active { transform: none; }
+.dock button.on { background: var(--hover); color: var(--fg); box-shadow: inset 0 -2px 0 var(--c); }
+.dock [data-dock="bible"] { --c: var(--blue); } .dock [data-dock="songs"] { --c: var(--green); }
+.dock [data-dock="service"] { --c: var(--orange); } .dock [data-dock="media"] { --c: #ff5fa2; }
+.dock button .hi { color: var(--c); }
+
+/* ---------- tablets and narrow windows: the output becomes a strip across the top, the library below ---------- */
+@media (max-width: 999px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .outcol { flex-direction: row; align-items: stretch; }
+  .outcol > [data-panel="screen"] { flex: 1 1 0; min-width: 0; }
+  .outcol .frame { width: calc(100% - 28px); }
+  .outcol .nav { width: 100%; }
+  /* the transcript sits beside the preview at the preview's height, never stretching the row */
+  .outcol > [data-panel="transcript"] { flex: 1 1 0; min-width: 0; min-height: 0; contain: size; }
+  .outcol > [data-panel="transcript"].collapsed { flex: 0 0 44px; }
+  .outcol > [data-panel="transcript"].collapsed > .ph { flex-direction: column; height: 100%; padding: 10px 0; }
+  .outcol > [data-panel="transcript"].collapsed > .ph h2 { writing-mode: vertical-rl; }
+  .outcol > [data-panel="transcript"].collapsed > .ph .collapse { margin: 0; order: -1; }
+  .outcol > [data-panel="transcript"].collapsed .chip-btn { display: none; }
+  .work .queue { grid-auto-columns: minmax(230px, calc((100% - 8px) / 2)); }
+  header.top { flex-wrap: wrap; }
+  .isl-find { order: 3; flex: 1 1 100%; }
+  .isl-listen { flex: 1; }
+  .isl-listen .where { flex: 1; max-width: none; }
+  /* beside the preview the transcript is narrow: its buttons keep their icon and say the rest on hover */
+  .outcol > [data-panel="transcript"] .chip-btn { font-size: 0; gap: 0; padding: 0 7px; }
+  .ph h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+}
+
+/* ---------- phones: one column that scrolls: the screen, Detected, the library, then the transcript ---------- */
+@media (max-width: 700px) {
+  header.top { padding: 8px 8px 0; gap: 6px; }
+  .isl-listen { padding-left: 5px; }
+  .listen-wrap, .listen { flex: 1; }
+  .listen-wrap { display: flex; }
+  .isl-find { flex-wrap: wrap; }
+  .isl-find .omni { flex: 1 1 100%; }
+  .isl-find .select { flex: 1; }
+  .pop { left: 8px; right: 8px; width: auto; }
+  .mic-menu { width: min(300px, calc(var(--lay-w) - 24px)); }
+  main { display: flex; flex-direction: column; overflow-y: auto; padding: 8px; gap: 8px; }
+  .outcol, .work { display: contents; }
+  main .gutter { display: none !important; }
+  .outcol > [data-panel="screen"] { order: 1; flex: none; }
+  .work > [data-panel="detected"] { order: 2; }
+  .deck { order: 3; flex: none; height: calc(var(--lay-h) * .72); }
+  .outcol > [data-panel="transcript"] { order: 4; flex: none; height: calc(var(--lay-h) * .6); contain: none; }
+  .outcol > [data-panel="transcript"].collapsed { height: auto; }
+  .work .queue { grid-auto-columns: minmax(240px, 82%); }
+  .dock button { padding: 0 10px; }
+  .dock button span { display: none; }
+  .dock button.on span { display: inline; }
+}

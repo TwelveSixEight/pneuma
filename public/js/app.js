@@ -1566,7 +1566,7 @@ async function leaseEnded(reason) {
   pro?.stop();
   pro = null;
   freeMode = true;
-  if (await startBrowserListener()) { if (reason === 'no_hours') outOfHours(was); } else stopListening();
+  if (await startBrowserListener()) { if (mic.mode === 'live') renderMic('free'); if (reason === 'no_hours') outOfHours(was); } else stopListening();
 }
 
 /* ---------------- connection watch: say so when the internet drops or crawls ---------------- */
@@ -1676,19 +1676,21 @@ function startMeter(stream) {
   an.fftSize = 512;
   ctx.createMediaStreamSource(stream).connect(an);
   const buf = new Uint8Array(an.fftSize);
-  meter = { stream, ctx, raf: 0, clips: [], warnedAt: -Infinity };
-  $('meter').hidden = false;
+  meter = { stream, ctx, raf: 0, clips: [], warnedAt: -Infinity, lv: [0, 0, 0, 0, 0] };
   const tick = () => {
     an.getByteTimeDomainData(buf);
     let peak = 0;
     for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
-    $('meterBar').style.width = Math.min(100, (peak / 128) * 160) + '%';
+    // five bars in the listen button: they rise and fall with his voice (flat while he talks = the feed is gone)
+    const lvl = Math.min(1, (peak / 128) * 1.6);
+    meter.lv = meter.lv.map((v, i) => Math.max(lvl * [0.55, 0.85, 1, 0.8, 0.6][i] * (0.75 + Math.random() * 0.25), v * 0.82));
+    $('micBtn').querySelectorAll('.bars i').forEach((b, i) => { b.style.transform = `scaleY(${Math.max(0.12, meter.lv[i]).toFixed(3)})`; });
     // a mixer into the laptop's mic jack is easily too hot: distorted audio is misheard, so warn when it keeps clipping
     const now = performance.now();
     if (peak >= 126) meter.clips.push(now);
     meter.clips = meter.clips.filter((t) => now - t < 3000);
     const hot = meter.clips.length > 20;
-    $('meter').classList.toggle('clip', hot);
+    $('micBtn').classList.toggle('clip', hot);
     if (hot && now - meter.warnedAt > 60000) {
       meter.warnedAt = now;
       notice('The audio is too loud and distorting. Turn down the mixer’s output to the laptop (or the input level in Sound settings).');
@@ -1703,17 +1705,80 @@ function stopMeter() {
   meter.stream.getTracks().forEach((t) => t.stop());
   meter.ctx.close();
   meter = null;
-  $('meter').hidden = true;
+}
+
+/* ---------------- the listen button ----------------
+   One button that is the listening state: Start listening → Connecting… → live (level bars and a timer) or
+   Browser listening (out of live hours) → Paused. While it listens a click opens a menu (Pause, Stop, End service),
+   so one stray click mid-sermon can't make Pneuma deaf. */
+const mic = { mode: 'idle', ms: 0, since: 0, timer: 0 };
+const fmtTime = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return `${h ? h + ':' : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`; };
+const micElapsed = () => mic.ms + (mic.since ? Date.now() - mic.since : 0);
+function renderMic(mode = mic.mode) {
+  mic.mode = mode;
+  const b = $('micBtn');
+  b.className = `listen ${mode}`;
+  const label = { idle: 'Start listening', wait: 'Connecting…', paused: 'Paused', live: '', free: 'Browser' }[mode];
+  const bars = '<span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';
+  b.innerHTML = mode === 'idle' ? `${icon('mic', 16)}<span>${label}</span>`
+    : mode === 'wait' ? `<span class="spin" aria-hidden="true"></span><span>${label}</span>`
+    : mode === 'paused' ? `<span class="mm-ic pause" aria-hidden="true"></span><span>${label}</span><span class="tm">${fmtTime(micElapsed())}</span><span class="resume">Resume</span>`
+    : `${bars}${label ? `<span class="lbl">${label}</span>` : ''}<span class="tm">${fmtTime(micElapsed())}</span>`;
+  b.title = { idle: 'Start listening to the sermon', wait: 'Connecting to the listener…', paused: 'Paused: click to listen again',
+    live: 'Listening. Click for Pause, Stop and End service', free: 'Out of live hours: listening with the browser’s own speech recognition. Click for Pause and Stop' }[mode];
+  b.setAttribute('aria-label', mode === 'live' || mode === 'free' ? `Listening, ${fmtTime(micElapsed())}. Open listening menu` : b.title);
+  const pm = $('micMenu').querySelector('[data-m="pause"]');
+  if (pm) pm.hidden = !(mode === 'live' || mode === 'free');
+}
+function micTimer(on) {
+  clearInterval(mic.timer);
+  if (on) mic.timer = setInterval(() => { const t = $('micBtn').querySelector('.tm'); if (t) t.textContent = fmtTime(micElapsed()); }, 1000);
 }
 function setMic(on) {
   record.mic(on);
-  $('micBtn').innerHTML = `${icon(on ? 'micOff' : 'mic')}<span>${on ? 'Stop listening' : 'Start listening'}</span>`;
-  $('micBtn').classList.toggle('live', on);
+  if (on) { mic.since = Date.now(); renderMic(freeMode ? 'free' : 'live'); micTimer(true); return; }
+  if (mic.since) { mic.ms += Date.now() - mic.since; mic.since = 0; }
+  micTimer(false);
+  if (mic.pausing) { mic.pausing = false; renderMic('paused'); return; }
+  renderMic('idle'); // the time is kept: switching listener or input stops and starts again mid-service
 }
+function micMenu(open) {
+  const m = $('micMenu');
+  m.hidden = !open;
+  $('micBtn').setAttribute('aria-expanded', open);
+  if (open) m.querySelector('button:not([hidden])')?.focus();
+}
+async function micStart() {
+  micMenu(false);
+  if (mic.mode === 'idle') mic.ms = 0; // a fresh start (Resume carries on the time)
+  renderMic('wait');
+  await startListening();
+  if (!listening && mic.mode === 'wait') renderMic(mic.ms ? 'paused' : 'idle'); // it couldn't start
+}
+$('micMenu').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-m]')?.dataset.m;
+  if (!a) return;
+  micMenu(false);
+  if (a === 'pause') { mic.pausing = true; stopListening(); setStatus('Paused · the transcript is kept'); noteOperator('paused listening'); }
+  else if (a === 'stop') { stopListening(); mic.ms = 0; renderMic('idle'); }
+  else if (a === 'end') { if (listening) stopListening(); mic.ms = 0; renderMic('idle'); $('clearBtn').click(); }
+  else if (a === 'input') $('quickBtn').click();
+});
+document.addEventListener('pointerdown', (e) => { if (!$('micMenu').hidden && !e.target.closest('.listen-wrap')) micMenu(false); });
+$('micMenu').addEventListener('keydown', (e) => {
+  const items = [...$('micMenu').querySelectorAll('button:not([hidden])')], i = items.indexOf(document.activeElement);
+  if (e.key === 'Escape') { micMenu(false); $('micBtn').focus(); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus(); }
+});
 function setStatus(t, live = false) { if (live && !listening) return; // late callbacks from a stopped session never resurrect the indicator
   $('status').textContent = t; $('status').classList.toggle('listening', live); }
 
-$('micBtn').onclick = () => (listening ? stopListening() : startListening());
+$('micBtn').onclick = () => {
+  if (mic.mode === 'wait') return;
+  if (listening) micMenu($('micMenu').hidden);
+  else micStart();
+};
 for (const [k, l] of Object.entries(LISTENERS)) $('listener').add(new Option(l.label, k));
 $('listener').onchange = () => {
   try { localStorage.setItem('pneuma-listener4', $('listener').value); } catch {}
@@ -2334,7 +2399,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key.toLowerCase() === 'w') toggleWordView();
   else if (e.key.toLowerCase() === 'l') showLogo();
   else if (e.key.toLowerCase() === 't') setTheme(nextTheme());
-  else if (e.key.toLowerCase() === 'v') { e.preventDefault(); openSec('bible', $('biblePane').closest('.sec').classList.contains('collapsed')); }
+  else if (e.key.toLowerCase() === 'v') { e.preventDefault(); openSec('bible'); }
   else if (e.key === '/') { e.preventDefault(); $('searchInput').focus(); }
 });
 document.addEventListener('keydown', (e) => {
