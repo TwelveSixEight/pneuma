@@ -47,7 +47,7 @@
       <span id="status" class="status">Loading…</span>
     </div>
     <div class="listen-wrap">
-      <button id="micBtn" class="listen" disabled aria-haspopup="menu" aria-expanded="false"><i data-icon="mic" data-size="16"></i><span>Start listening</span></button>
+      <button id="micBtn" class="listen" disabled aria-haspopup="menu" aria-expanded="false"><i data-icon="mic" data-size="16"></i><span>Start</span></button>
       <div id="micMenu" class="mic-menu" role="menu" hidden>
         <button type="button" role="menuitem" data-m="pause"><span class="mm-ic pause"></span><span><b>Pause</b><em>Stops listening and saves live hours. The transcript stays.</em></span></button>
         <button type="button" role="menuitem" data-m="stop"><span class="mm-ic stop"></span><span><b>Stop listening</b><em>Ends listening. Nothing is cleared.</em></span></button>
@@ -78,6 +78,10 @@
       </div>
     </div>
   </div>
+    
+  </div>
+
+  <div class="island isl-proj">
     <label class="select" title="Bible version on the projector. Verse detection always works from the KJV underneath.">
       <i data-icon="book" data-size="16"></i><select id="version" data-short aria-label="Bible version"></select>
     </label>
@@ -119,7 +123,7 @@
   <section class="panel" data-panel="transcript">
     <div class="ph"><span class="dot c-blue"><i data-icon="transcript" data-size="14"></i></span><h2>Live transcript</h2><button id="sumBtn" class="chip-btn" title="End of the sermon: the AI writes a title and the key points with their scriptures. Check them, put them on the screen, and show a QR code so everyone can take the sermon home"><i data-icon="sparkles" data-size="13"></i>Sermon summary</button><button id="clearBtn" class="chip-btn" title="Save this service to Sessions and start a clean one: transcript, detected list and screen"><i data-icon="plus" data-size="13"></i>New session</button></div>
     <p id="aheadPoint" class="ahead-point" title="What the AI understands his point to be right now. It keeps the verses that fit this point ready, so they go up the moment he says them."></p>
-    <div id="transcript" class="transcript"><p class="muted empty">Press <b>Start listening</b>.</p></div>
+    <div id="transcript" class="transcript"><p class="muted empty">Press <b>Start</b> when the sermon begins.</p></div>
     <form id="simForm" class="sim">
       <i data-icon="keyboard" data-size="16"></i>
       <input id="simInput" placeholder="Test without a mic: type what the pastor says, press Enter" autocomplete="off">

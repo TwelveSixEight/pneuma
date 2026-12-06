@@ -329,6 +329,19 @@
         return [`${logoImg('welcome-logo')}${kicker}<div class="title"${w}>${nl2br(s.title)}</div>${s.sub ? `<div class="lead">${nl2br(s.sub)}</div>` : ''}`, '.title', 0.072 * m];
     }
   }
+  // the parts of a custom slide that can be dragged around in the slide editor, and where they were dragged to:
+  // offsets in % of the screen (cqw / cqh), so a slide made on a laptop lands in the same place on any projector
+  const PARTS = [['kicker', '.pill'], ['title', '.title, .quote, .ltitle, .caption'], ['sub', '.lead, .qref'], ['items', '.items'],
+    ['logo', '.welcome-logo, .logo-screen .slogo'], ['giving', '.gives, .offer > .momo']];
+  function placeParts(pos) {
+    for (const [k, sel] of PARTS) {
+      const el = stage.querySelector(sel);
+      if (!el) continue;
+      el.dataset.mv = k;
+      const o = pos?.[k];
+      el.style.translate = o && (o.x || o.y) ? `${+o.x || 0}cqw ${+o.y || 0}cqh` : '';
+    }
+  }
   function setFont(f) { for (const x of FONTS) document.body.classList.toggle('font-' + x, f === x); }
   setFont(new URLSearchParams(location.search).get('font'));
   function render(p) {
@@ -362,6 +375,7 @@
         stage.innerHTML = html;
         if (fitSel) fit(stage.querySelector(fitSel), Math.round(frameW() * size), 16);
         if (oneLine) stage.querySelectorAll('.momo-num').forEach((el) => fitLine(el, Math.round(frameW() * (stage.querySelectorAll('.momo').length > 1 ? 0.04 : 0.06))));
+        placeParts(sl.style?.pos);
       } else if (p.type === 'service' && !p.quote) {
         // welcome-style slide: the logo carries the church's name, so a kicker that repeats it is left out
         const kicker = p.kicker && p.kicker !== p.church ? `<div class="pill">${esc(p.kicker)}</div>` : '';

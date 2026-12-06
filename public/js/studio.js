@@ -97,9 +97,11 @@ export function initStudio(d) {
         <p class="st-note" data-w="giving">Numbers and account names come from Church setup.<button type="button" data-setup="giving">Edit giving details</button></p>
       </div>
       <div class="st-sec"><h4>Background</h4>
-        <div class="se-bg"><button type="button" class="se-bg-img" id="bgThumb" title="Upload a picture"></button>
-          <div class="se-bg-btns"><button type="button" id="bgUp">${icon('image', 14)}Upload picture</button><button type="button" id="bgDel">Remove</button></div></div>
-        <div class="st-f" id="fDim">Darken the picture<div class="range"><input type="range" id="sDim" min="0" max="85" step="5"><output id="oDim"></output></div></div>
+        <div class="se-bg" id="seBg"><button type="button" class="se-bg-img" id="bgThumb" title="Choose a picture"></button>
+          <div class="se-bg-side">
+            <div class="se-bg-btns"><button type="button" id="bgUp">${icon('image', 14)}Replace</button><button type="button" class="icon-btn" id="bgDel" title="Remove the picture">${icon('trash', 14)}</button></div>
+            <label class="se-dim" id="fDim" title="Darken the picture so the words stand out"><span>Darken</span><input type="range" id="sDim" min="0" max="85" step="5"><output id="oDim"></output></label>
+          </div></div>
         <input type="file" id="bgFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
       </div>
       <div class="st-sec"><h4>Logo</h4>
@@ -132,6 +134,84 @@ export function initStudio(d) {
   const send = (f, i, st) => { try { if (items()[i]) f.contentWindow?.receive?.(payload(i, st)); } catch {} };
   const paint = () => send(prev, cur);
   prev.addEventListener('load', paint);
+
+  // ---- move the words and the logo on a slide: drag them on the canvas; double-click one to put it back.
+  // The projector page marks each movable part (data-mv) and places it from slide.style.pos, in % of the screen.
+  const pv = prev.parentElement; // .preview: the iframe itself takes no pointer events, so this does
+  const mvBox = document.createElement('div');
+  mvBox.className = 'se-mv';
+  mvBox.hidden = true;
+  pv.append(mvBox);
+  const PART_NAME = { kicker: 'Small heading', title: 'Main text', sub: 'Bottom line', items: 'Items', logo: 'Logo', giving: 'Giving' };
+  const frameDoc = () => { try { return prev.contentDocument; } catch { return null; } };
+  function partAt(e) {
+    const doc = frameDoc();
+    if (!doc || mode !== 'slides' || !slide()) return null;
+    const r = prev.getBoundingClientRect(), k = r.width / 1600;
+    const x = (e.clientX - r.left) / k, y = (e.clientY - r.top) / k;
+    let best = null;
+    for (const el of doc.querySelectorAll('#stage [data-mv]')) {
+      const b = el.getBoundingClientRect(), area = b.width * b.height;
+      if (x >= b.left - 6 && x <= b.right + 6 && y >= b.top - 6 && y <= b.bottom + 6 && (!best || area < best.area)) best = { el, area };
+    }
+    return best?.el || null;
+  }
+  function outline(el, cls = '') {
+    if (!el) { mvBox.hidden = true; return; }
+    const b = el.getBoundingClientRect(), k = pv.clientWidth / 1600;
+    Object.assign(mvBox.style, { left: `${b.left * k}px`, top: `${b.top * k}px`, width: `${b.width * k}px`, height: `${b.height * k}px` });
+    mvBox.dataset.name = PART_NAME[el.dataset.mv] || '';
+    mvBox.className = `se-mv ${cls}`;
+    mvBox.hidden = false;
+  }
+  let drag = null;
+  pv.addEventListener('pointermove', (e) => {
+    if (drag) { dragTo(e); return; }
+    const el = partAt(e);
+    pv.classList.toggle('can-move', !!el);
+    outline(el);
+  });
+  pv.addEventListener('pointerleave', () => { if (!drag) { outline(null); pv.classList.remove('can-move'); } });
+  pv.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const el = partAt(e);
+    if (!el) return;
+    e.preventDefault();
+    pv.setPointerCapture(e.pointerId);
+    const o = slide().style?.pos?.[el.dataset.mv] || {};
+    const r = prev.getBoundingClientRect();
+    drag = { el, key: el.dataset.mv, x0: e.clientX, y0: e.clientY, ox: +o.x || 0, oy: +o.y || 0, x: +o.x || 0, y: +o.y || 0, w: r.width, h: r.height, moved: false };
+  });
+  function dragTo(e) {
+    if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 3) return; // a click, not a drag
+    drag.moved = true;
+    let x = drag.ox + ((e.clientX - drag.x0) / drag.w) * 100, y = drag.oy + ((e.clientY - drag.y0) / drag.h) * 100;
+    if (Math.abs(x) < 1.2) x = 0; // snaps back onto the layout's own lines
+    if (Math.abs(y) < 1.8) y = 0;
+    drag.x = Math.max(-60, Math.min(60, x)); drag.y = Math.max(-60, Math.min(60, y));
+    drag.el.style.translate = drag.x || drag.y ? `${drag.x}cqw ${drag.y}cqh` : '';
+    outline(drag.el, `drag${drag.x === 0 ? ' snap-x' : ''}${drag.y === 0 ? ' snap-y' : ''}`);
+  }
+  function endDrag() {
+    if (!drag) return;
+    const d0 = drag;
+    drag = null;
+    if (d0.moved) setPos(d0.key, d0.x, d0.y);
+  }
+  pv.addEventListener('pointerup', endDrag);
+  pv.addEventListener('pointercancel', endDrag);
+  pv.addEventListener('dblclick', (e) => { const el = partAt(e); if (el) setPos(el.dataset.mv, 0, 0); });
+  function setPos(key, x, y) {
+    const s = slide();
+    if (!s) return;
+    const st = { ...(s.style || {}) };
+    const pos = { ...(st.pos || {}) };
+    if (x || y) pos[key] = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }; else delete pos[key];
+    if (Object.keys(pos).length) st.pos = pos; else delete st.pos;
+    s.style = st;
+    changed();
+    setTimeout(() => outline(frameDoc()?.querySelector(`#stage [data-mv="${key}"]`)), 80);
+  }
 
   // saving: a moment after the last change
   let saveT = 0;
@@ -183,7 +263,7 @@ export function initStudio(d) {
     q('stEmpty').hidden = !!items()[cur];
     q('stLook').textContent = d.lookName();
     q('stTip').textContent = mode === 'song' ? `Changes save automatically ${store.where()}. The look applies to every slide of this song.`
-      : `Changes save automatically ${store.where()}. Drag the slides on the left to reorder the Service buttons.`;
+      : `Drag the words or the logo on the slide to move them; double-click one to put it back. Drag the slides on the left to reorder the Service buttons. Changes save automatically ${store.where()}.`;
     if (!t) return;
     const st = t.style || (t.style = {});
     if (mode === 'song') {
@@ -222,7 +302,8 @@ export function initStudio(d) {
     }
     const bg = q('bgThumb');
     bg.style.backgroundImage = st.bgImage ? `url("${String(st.bgImage).replace(/"/g, '')}")` : '';
-    bg.innerHTML = st.bgImage ? '' : `${icon('image', 18)}<span>No picture</span>`;
+    bg.innerHTML = st.bgImage ? '' : `${icon('plus', 14)}<span>Add a background picture</span>`;
+    q('seBg').classList.toggle('empty', !st.bgImage);
     q('bgDel').hidden = !st.bgImage;
     q('fDim').hidden = !st.bgImage;
     q('sDim').value = st.dim ?? 40; q('oDim').textContent = `${st.dim ?? 40}%`;

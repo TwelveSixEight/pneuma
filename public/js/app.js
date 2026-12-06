@@ -71,7 +71,13 @@ function loadSession() {
   state.recent = new Map(saved.recent || []);
   ai.finals = saved.finals || [];
   if (typeof saved.auto === 'boolean') $('auto').checked = saved.auto;
-  if (saved.transcript) transcript.innerHTML = saved.transcript;
+  if (saved.transcript) {
+    transcript.innerHTML = saved.transcript;
+    // saved before the words settled (or by an older version): plain text again, and no half-finished grey line
+    transcript.querySelectorAll('.tw').forEach((w) => w.replaceWith(w.textContent));
+    transcript.querySelectorAll(':scope > .interim').forEach((p) => p.remove());
+    transcript.normalize();
+  }
   transcript.querySelectorAll('.interim').forEach((el) => el.remove()); // grey is transient: never restore it stale
   if (saved.live) {
     if (saved.live.type === 'wordverse' && saved.word) state.word = saved.word; // show() leaves state.word alone for this type
@@ -1104,7 +1110,8 @@ function cardHTML(it, i) {
     const p = versePayload(it.ref);
     const meta = it.heard ? `heard “${it.heard}”` : '';
     const wait = it.waited && !live && !state.recent.get(it.key ?? itemKey(it))?.shown ? `<span class="waited" title="Why this didn’t go on screen by itself">waited: ${esc(it.waited)}</span>` : '';
-    return `<div class="card k-verse ${live ? 'live' : ''}" data-i="${i}" data-key="${key}">
+    const tip = [meta, it.waited && wait ? `waited: ${it.waited}` : ''].filter(Boolean).join(' · ');
+    return `<div class="card k-verse ${live ? 'live' : ''}" data-i="${i}" data-key="${key}"${tip ? ` title="${esc(tip)}"` : ''}>
       <div class="top"><span class="chip">${icon('book', 13)}</span>
         <span class="title">${esc(it.ref.v1 ? p.label : `${BOOKS[it.ref.book]} ${it.ref.ch}`)}${badge}${liveTag}</span><span class="meta">${esc(meta)}</span></div>
       ${wait}<div class="body">${esc(p.verses.map((v) => v.t).join(' '))}</div></div>`;
@@ -1112,7 +1119,7 @@ function cardHTML(it, i) {
   // Greek/Hebrew: the word, how it sounds and what it means in a few words; not the whole dictionary entry
   const e = strongsEntry(it.id), g = strongsPayload(it.id).g || e.d.split(/[;,]/)[0];
   const he = it.id[0] === 'H';
-  return `<div class="card k-strongs word-card ${live ? 'live' : ''}" data-i="${i}" data-key="${key}">
+  return `<div class="card k-strongs word-card ${live ? 'live' : ''}" data-i="${i}" data-key="${key}"${it.why ? ` title="${esc(it.why)}"` : ''}>
     <div class="top"><span class="chip">${icon('translate', 13)}</span>
       <span class="title">${he ? 'Hebrew' : 'Greek'} · ${esc(it.id)}${badge}${liveTag}</span><span class="meta">${esc(it.why || '')}</span></div>
     <div class="wrow"><span class="lemma ${he ? 'he' : 'gr'}" dir="${he ? 'rtl' : 'ltr'}">${esc(e.l)}</span>
@@ -1215,6 +1222,13 @@ function streamWords(root) {
     });
     n.replaceWith(frag);
   }
+  // once they've landed, the words go back to being plain text: a sermon is thousands of words, and thousands of
+  // animated boxes made scrolling the transcript crawl (and froze the page while it did)
+  setTimeout(() => {
+    if (!root.isConnected) return;
+    root.querySelectorAll('.tw').forEach((w) => w.replaceWith(w.textContent));
+    root.normalize();
+  }, 32 * 12 + 600);
 }
 function addFinal(text, items, { soft = false } = {}) {
   transcript.querySelector('.muted')?.remove();
@@ -1719,7 +1733,7 @@ function renderMic(mode = mic.mode) {
   mic.mode = mode;
   const b = $('micBtn');
   b.className = `listen ${mode}`;
-  const label = { idle: 'Start listening', wait: 'Connecting…', paused: 'Paused', live: '', free: 'Browser' }[mode];
+  const label = { idle: 'Start', wait: 'Connecting…', paused: 'Paused', live: '', free: 'Browser' }[mode];
   const bars = '<span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';
   b.innerHTML = mode === 'idle' ? `${icon('mic', 16)}<span>${label}</span>`
     : mode === 'wait' ? `<span class="spin" aria-hidden="true"></span><span>${label}</span>`
@@ -2169,10 +2183,20 @@ function renderSongs() {
   $('songList').innerHTML = list.length ? list.map((x) => `<div class="song ${x.si === live ? 'live' : ''}" data-si="${x.si}" data-pi="${x.pi || 0}">
     <span class="name">${highlight(x.name, x.marks)}</span><span class="n">${service.songs[x.si].parts.length} parts</span>
     <span class="snippet">${highlight(x.snippet, x.marks)}</span><button class="song-edit" data-edit="${x.si}" title="Edit the words">Edit</button></div>`).join('')
-    : `<p class="none">${service.songs.length ? 'No songs match.' : 'No songs yet. Add one with + Song.'}</p>`;
+    : all.length ? `<div class="song-empty small">
+        <p><b>No songs match “${esc(q)}”</b>Try part of a line from the chorus, or add it.</p>
+        <div class="se-acts"><button type="button" data-clear>Clear filter</button><button type="button" class="primary" data-addsong>${icon('plus', 14)}Add “${esc(q.slice(0, 24))}”</button></div></div>`
+    : `<div class="song-empty">
+        <span class="song-empty-art" aria-hidden="true"><i></i><i></i><i></i>${icon('music', 22)}</span>
+        <p><b>Your songs live here</b>Paste the words once. During worship, click a song and step through it with ← and →.</p>
+        <div class="se-acts"><button type="button" class="primary" data-addsong>${icon('plus', 14)}Add your first song</button></div>
+        <small>Already using FreeShow? Your songs can be brought across.</small></div>`;
+  $('songSearch').closest('.filter').hidden = !all.length;
 }
 $('songSearch').oninput = renderSongs;
 $('songList').onclick = (e) => {
+  if (e.target.closest('[data-clear]')) { $('songSearch').value = ''; renderSongs(); $('songSearch').focus(); return; }
+  if (e.target.closest('[data-addsong]')) { const name = $('songSearch').value.trim(); studio.openSong(name ? { category: 'song', name, lyrics: '', linesPer: 2, parts: [], style: {} } : undefined); return; }
   const ed = e.target.closest('[data-edit]');
   if (ed) { studio.openSong(service.songs[+ed.dataset.edit]); return; }
   const c = e.target.closest('[data-si]');

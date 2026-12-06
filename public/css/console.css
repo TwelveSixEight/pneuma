@@ -42,9 +42,14 @@ button, select, input { font: inherit; color: inherit; }
 kbd { font: 500 10.5px/1 var(--mono); color: var(--muted); border: 1px solid var(--line-2); border-bottom-width: 2px;
   padding: 2px 5px; border-radius: var(--r); background: var(--raise); }
 ::selection { background: rgba(13, 153, 255, .35); }
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--line-2); border: 3px solid transparent; background-clip: padding-box; }
-::-webkit-scrollbar-track { background: transparent; }
+/* scrollbars: a slim rounded thumb that darkens on hover, no track, no arrows */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .13); border: 2px solid transparent; border-radius: 8px; background-clip: padding-box; min-height: 32px; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(255, 255, 255, .26); }
+::-webkit-scrollbar-thumb:active { background-color: rgba(255, 255, 255, .34); }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-button { display: none; }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .16) transparent; } }
 
 /* ---------- buttons ---------- */
 button { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 11px; cursor: pointer;
@@ -508,6 +513,9 @@ dialog.setup { width: min(680px, calc(var(--lay-w) - 32px)); height: fit-content
 /* ---------- slide editor (js/studio.js): filmstrip | Bible | format bar + canvas | content ---------- */
 dialog.se { width: min(1480px, calc(var(--lay-w) - 24px)); height: min(920px, calc(var(--lay-h) - 24px)); }
 .se .st-head { gap: 8px; padding: 10px 12px 10px 16px; }
+/* every button in a dialog header is the same height, and the close button is a square of that height */
+.st-head button, .sum-head button { height: 30px; padding-top: 0; padding-bottom: 0; font-size: 12.5px; }
+.st-head .icon-btn, .sum-head .icon-btn { width: 30px; padding: 0; flex: none; }
 .se-count { font: 500 10.5px/1 var(--mono); color: var(--muted); border: 1px solid var(--line-2); padding: 3px 5px; }
 .se-count:empty { display: none; }
 .se-toggle.on { background: var(--fg); border-color: var(--fg); color: var(--bg); }
@@ -629,11 +637,24 @@ dialog.se { width: min(1480px, calc(var(--lay-w) - 24px)); height: min(920px, ca
 .se-insp textarea#sTitle { font-family: var(--serif); font-size: 15px; line-height: 1.4; min-height: 96px; }
 .se-from-bible { justify-content: flex-start; font-size: 12px; color: var(--fg-2); border-style: dashed; }
 .se-from-bible:hover { color: var(--fg); }
-.se-bg { display: grid; grid-template-columns: 112px 1fr; gap: 10px; align-items: center; }
-.se-bg-img { width: 112px; aspect-ratio: 16 / 9; padding: 0; background: #05070d center / cover no-repeat; border: 1px solid var(--line); flex-direction: column; gap: 3px; font-size: 10.5px; color: var(--muted); }
-.se-bg-img:hover { border-color: var(--line-2); color: var(--fg-2); }
-.se-bg-btns { display: grid; gap: 6px; justify-items: start; }
-.se-bg-btns button { font-size: 12px; padding: 5px 9px; }
+/* background: one slim row to add a picture; with one, a small preview beside Replace, Remove and Darken */
+.se-bg { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 10px; align-items: stretch; }
+.se-bg-img { width: 104px; aspect-ratio: 16 / 9; padding: 0; background: #05070d center / cover no-repeat; border: 1px solid var(--line); }
+.se-bg-img:hover { border-color: var(--line-2); }
+.se-bg-side { display: grid; align-content: space-between; gap: 6px; min-width: 0; }
+.se-bg-btns { display: flex; gap: 6px; }
+.se-bg-btns button { height: 28px; font-size: 12px; padding: 0 10px; }
+.se-bg-btns #bgUp { flex: 1; }
+.se-bg-btns .icon-btn { width: 28px; padding: 0; }
+.se-bg-btns .icon-btn:hover { color: #ff9a85; border-color: rgba(242, 72, 34, .5); }
+.se-dim { display: grid; grid-template-columns: auto minmax(0, 1fr) 30px; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); }
+.se-dim input { width: 100%; accent-color: var(--blue); margin: 0; }
+.se-dim output { font: 500 10.5px var(--mono); color: var(--fg-2); text-align: right; }
+.se-bg.empty { grid-template-columns: 1fr; }
+.se-bg.empty .se-bg-side { display: none; }
+.se-bg.empty .se-bg-img { width: 100%; aspect-ratio: auto; height: 34px; flex-direction: row; gap: 7px; border-style: dashed; border-color: var(--line-2);
+  background: transparent; color: var(--fg-2); font-size: 12px; }
+.se-bg.empty .se-bg-img:hover { border-color: var(--sel); color: var(--fg); background: rgba(13, 153, 255, .06); }
 
 /* pop-overs: font list and colour picker (top layer, above the dialog) */
 .se-pop { position: fixed; inset: auto; margin: 0; padding: 4px; color: var(--fg); background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r);
@@ -1361,6 +1382,8 @@ html.booting .rail, html.booting .shell { display: none !important; }
 /* transcript: "↓ Latest" pill while the operator reads back */
 .panel[data-panel="transcript"] { position: relative; }
 .transcript { overflow-anchor: auto; overscroll-behavior: contain; }
+/* paragraphs scrolled out of view aren't drawn at all (the browser remembers their height) */
+.transcript > p:not(.interim) { content-visibility: auto; contain-intrinsic-size: auto 46px; }
 .latest-pill {
   position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); z-index: 3;
   font: inherit; font-size: 12px; font-weight: 600; line-height: 1; color: #fff; background: var(--blue);
@@ -1471,24 +1494,30 @@ dialog.sum::backdrop { animation: bd-in .2s ease-out; }
   .rail-logo { display: flex; align-items: center; height: 32px; margin-bottom: 10px; padding-left: 1px; }
   .rail-btn { flex-direction: row; justify-content: flex-start; gap: 12px; height: 40px; padding: 0 0 0 10px; font-size: 12.5px; white-space: nowrap; flex: none; }
   .rail-btn:has(.avatar) { padding-left: 8px; }
+  .rail-btn .avatar, .rail-btn .hi { flex: none; }
   .rail-btn > span:last-child { opacity: 0; transition: opacity .12s ease; }
   .rail:hover .rail-btn > span:last-child, .rail:focus-within .rail-btn > span:last-child { opacity: 1; transition-delay: .06s; }
   .rail-btn.on::before { left: -5px; top: 10px; bottom: 10px; }
 }
 
 /* top bar: three islands. What Pneuma is doing and the listen button · finding things · the screens */
-header.top { display: flex; align-items: center; gap: 8px; padding: 10px 10px 0; border: 0; background: transparent; }
-.island { display: flex; align-items: center; gap: 6px; padding: 5px; background: var(--panel); border: 1px solid var(--line); min-width: 0; }
-.isl-listen { flex: none; gap: 12px; padding-left: 12px; }
-.isl-listen .where { max-width: 190px; }
-.isl-find { flex: 1; }
-.isl-find .omni { flex: 1; min-width: 160px; }
-.isl-find .select, .isl-find .toggle { flex: none; }
+/* groups with air between them: the church and Start on the left, search in the middle, the screen on the right */
+header.top { display: flex; align-items: center; gap: 14px; padding: 10px 10px 0; border: 0; background: transparent; }
+.island { display: flex; align-items: center; gap: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--line); min-width: 0; }
+.isl-listen { flex: none; gap: 14px; padding-left: 12px; }
+.isl-listen .where { max-width: 170px; }
+.isl-find { flex: 0 1 420px; margin: 0 auto; padding: 0; border: 0; background: transparent; }
+.isl-find .omni { flex: 1; min-width: 180px; }
+.isl-proj { flex: none; }
+.isl-proj .select, .isl-proj .toggle { flex: none; border-color: transparent; background: transparent; }
+.isl-proj .select:hover, .isl-proj .toggle:hover { background: var(--raise); }
 .isl-out { flex: none; min-width: 0; }
+.isl-out .icon-btn { border-color: transparent; background: transparent; }
+.isl-out .icon-btn:hover { background: var(--raise); border-color: var(--line); }
 
 /* the listen button: it IS the listening state (js/app.js renderMic) */
 .listen-wrap { position: relative; }
-.listen { height: var(--ctl); min-width: 156px; padding: 0 14px; gap: 9px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
+.listen { height: var(--ctl); min-width: 104px; padding: 0 16px; gap: 9px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
   background: var(--blue); border-color: var(--blue); color: #fff; transition: background .18s, border-color .18s, color .18s, min-width .2s; }
 .listen:hover { background: #2aa6ff; border-color: #2aa6ff; }
 .listen.wait { background: var(--raise); border-color: var(--line-2); color: var(--fg-2); cursor: progress; }
@@ -1541,6 +1570,22 @@ header.top { display: flex; align-items: center; gap: 8px; padding: 10px 10px 0;
 .work .queue { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(250px, calc((100% - 16px) / 3)); gap: 8px; padding: 10px;
   overflow-x: auto; overflow-y: hidden; min-height: 124px; align-items: stretch; scroll-snap-type: x proximity; }
 .work .queue > .card { scroll-snap-align: start; min-width: 0; }
+/* compact cards in the strip: the reference, its badge, two lines of the verse; what he said is in the tooltip */
+.work .queue { grid-auto-columns: minmax(210px, calc((100% - 24px) / 4)); min-height: 0; align-items: start; padding: 8px; gap: 6px; }
+.work .queue > .card { padding: 7px 9px 8px; }
+.work .queue .card .top { gap: 7px; min-width: 0; }
+.work .queue .card .chip { width: 18px; height: 18px; }
+.work .queue .card .title { font-size: 12.5px; gap: 5px; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+.work .queue .card .meta { display: none; }
+.work .queue .card .badge { font-size: 8.5px; padding: 2px 4px; }
+.work .queue .card .live-tag { font-size: 8.5px; padding: 2px 4px; }
+.work .queue .card .waited { margin: 4px 0 0; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.work .queue .card .body { margin-top: 5px; font-size: 13.5px; line-height: 1.38; -webkit-line-clamp: 2; }
+.work .queue .word-card .wrow { margin-top: 5px; gap: 10px; }
+.work .queue .word-card .lemma { font-size: 22px; }
+.work .queue .word-card .wtxt { padding-left: 10px; }
+.work .queue .word-card .wtxt i { font-size: 13.5px; }
+.work .queue .word-card .wtxt b { font-size: 12px; }
 .work .queue:not(:has(> .card)) { display: flex; }
 .work .queue:has(> .card) > .empty-state { display: none; }
 .work .queue .empty-state { display: flex; align-items: center; gap: 16px; max-width: none; margin: auto; padding: 8px 0; text-align: left; }
@@ -1548,7 +1593,7 @@ header.top { display: flex; align-items: center; gap: 8px; padding: 10px 10px 0;
 
 /* the library: whichever the dock has open fills the space */
 .deck { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; background: var(--panel); border: 1px solid var(--line); }
-.deck > .sec { display: none; flex: 1; min-height: 0; flex-direction: column; overflow-y: auto; padding-bottom: 62px; scrollbar-width: thin; }
+.deck > .sec { display: none; flex: 1; min-height: 0; flex-direction: column; overflow-y: auto; padding-bottom: 62px; }
 .deck > .sec.on { display: flex; animation: page-in .2s cubic-bezier(.2, .8, .2, 1); }
 .deck .ph.sub { border-top: 0; margin-top: 0; }
 .deck .bible-sec { overflow: hidden; padding-bottom: 56px; }
@@ -1584,8 +1629,8 @@ header.top { display: flex; align-items: center; gap: 8px; padding: 10px 10px 0;
   .outcol > [data-panel="transcript"].collapsed > .ph .collapse { margin: 0; order: -1; }
   .outcol > [data-panel="transcript"].collapsed .chip-btn { display: none; }
   .work .queue { grid-auto-columns: minmax(230px, calc((100% - 8px) / 2)); }
-  header.top { flex-wrap: wrap; }
-  .isl-find { order: 3; flex: 1 1 100%; }
+  header.top { flex-wrap: wrap; gap: 8px; }
+  .isl-find { order: 3; flex: 1 1 100%; margin: 0; }
   .isl-listen { flex: 1; }
   .isl-listen .where { flex: 1; max-width: none; }
   /* beside the preview the transcript is narrow: its buttons keep their icon and say the rest on hover */
@@ -1599,9 +1644,8 @@ header.top { display: flex; align-items: center; gap: 8px; padding: 10px 10px 0;
   .isl-listen { padding-left: 5px; }
   .listen-wrap, .listen { flex: 1; }
   .listen-wrap { display: flex; }
-  .isl-find { flex-wrap: wrap; }
-  .isl-find .omni { flex: 1 1 100%; }
-  .isl-find .select { flex: 1; }
+  .isl-proj { order: 4; flex: 1 1 100%; justify-content: space-between; }
+  .isl-proj .select { flex: 1; }
   .pop { left: 8px; right: 8px; width: auto; }
   .mic-menu { width: min(300px, calc(var(--lay-w) - 24px)); }
   main { display: flex; flex-direction: column; overflow-y: auto; padding: 8px; gap: 8px; }
@@ -1617,3 +1661,33 @@ header.top { display: flex; align-items: center; gap: 8px; padding: 10px 10px 0;
   .dock button span { display: none; }
   .dock button.on span { display: inline; }
 }
+.work .queue::-webkit-scrollbar { height: 6px; }
+
+/* songs: an empty library invites the first song; a filter with no match offers to clear it or add the song */
+.songs:has(> .song-empty) { border: 0; }
+.song-empty { display: grid; justify-items: center; gap: 12px; padding: 34px 18px 26px; text-align: center; color: var(--muted); }
+.song-empty p { margin: 0; max-width: 300px; line-height: 1.5; font-size: 12.5px; }
+.song-empty p b { display: block; margin-bottom: 3px; font-size: 13.5px; font-weight: 600; color: var(--fg); }
+.song-empty small { font-size: 11.5px; color: var(--muted); }
+.song-empty .se-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.song-empty .se-acts button { height: 32px; padding: 0 12px; font-size: 12.5px; }
+.song-empty .se-acts .primary { box-shadow: none; }
+.song-empty.small { padding: 22px 14px; }
+.song-empty-art { position: relative; width: 74px; height: 52px; display: grid; place-items: center; color: #fff; }
+.song-empty-art i { position: absolute; width: 22px; height: 30px; background: var(--raise); border: 1px solid var(--line-2); }
+.song-empty-art i:nth-child(1) { left: 4px; top: 12px; transform: rotate(-10deg); }
+.song-empty-art i:nth-child(2) { right: 4px; top: 12px; transform: rotate(10deg); }
+.song-empty-art i:nth-child(3) { left: 26px; top: 4px; width: 24px; height: 40px; background: var(--green); border-color: var(--green); border-radius: 0 12px 0 0; }
+.song-empty-art .hi { position: relative; z-index: 1; margin-top: -4px; }
+
+/* slide editor: drag the words and logo on the canvas (js/studio.js) */
+.se-slide .preview.can-move { cursor: move; }
+.se-mv { position: absolute; z-index: 2; pointer-events: none; outline: 1.5px solid var(--sel); outline-offset: 2px; }
+.se-mv[hidden] { display: none; }
+.se-mv::after { content: attr(data-name); position: absolute; left: -3.5px; bottom: calc(100% + 4px); font: 600 10px/1 Inter, sans-serif; color: #fff;
+  background: var(--sel); padding: 3px 5px; white-space: nowrap; }
+.se-mv.drag { background: rgba(13, 153, 255, .08); }
+.se-mv.snap-x::before, .se-mv.snap-y::before { content: ''; position: absolute; background: #ff5fa2; }
+.se-mv.snap-x::before { left: 50%; top: -2000px; bottom: -2000px; width: 1px; }
+.se-mv.snap-y::before { top: 50%; left: -2000px; right: -2000px; height: 1px; }
+.se-mv.snap-x.snap-y::before { top: -2000px; bottom: -2000px; left: 50%; right: auto; width: 1px; height: auto; }
