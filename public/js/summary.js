@@ -154,6 +154,38 @@ function keep(now = false) {
 }
 
 /* ---------------- the dialog ---------------- */
+// a key point's scriptures: small chips, with a short box at the end for adding another
+const refsHTML = (k) => `${k.refs.map((r, n) => `<span class="sum-ref">${esc(r)}<button type="button" data-a="rmref" data-n="${n}" title="Remove ${esc(r)}" aria-label="Remove ${esc(r)}">${icon('close', 10)}</button></span>`).join('')}<input data-k="addref" placeholder="+ Scripture" aria-label="Add a scripture" title="Type a reference, e.g. John 3:16, and press Enter" autocomplete="off" spellcheck="false">`;
+function addRefs(input) {
+  const typed = splitRefs(input.value);
+  if (!typed.length) return;
+  const li = input.closest('li'), k = data.keynotes[+li.dataset.i];
+  k.refs = uniq([...k.refs, ...typed.map(canon)]);
+  li.querySelector('.sum-refs').innerHTML = refsHTML(k);
+  touched();
+}
+// where the published page is; nothing until there is one
+function shareHTML() {
+  const page = data.page;
+  if (!page) return '';
+  return `<div class="sum-share">
+      <span class="sum-qr">${globalThis.pneumaQR.svg(page.url, { margin: 3 })}</span>
+      <div class="sum-link"><a href="${esc(page.url)}" target="_blank" rel="noopener">${esc(page.url.replace(/^https?:\/\//, ''))}</a>
+        <span>${data.changed ? 'You’ve made changes since it was published.' : 'Published. Anyone with the link or the QR code can read and download it.'}</span></div>
+      <button type="button" data-a="copy">Copy link</button>
+      ${data.changed ? '<button type="button" class="primary" data-a="publish">Update page</button>' : ''}
+    </div>`;
+}
+// something was edited: keep it, and say so under the published link (without redrawing the field being typed in)
+function touched() {
+  if (!data.changed) {
+    data.changed = true;
+    const share = $('sumDlg').querySelector('.sum-share');
+    if (share) share.outerHTML = shareHTML();
+  }
+  keep();
+}
+
 function render() {
   const dlg = $('sumDlg');
   const src = sources(rec), words = wordCount(rec);
@@ -164,7 +196,7 @@ function render() {
       <button type="button" class="icon-btn" data-a="close" title="Close (Esc)">${icon('close', 16)}</button>
     </div>`;
   const err = problem ? `<p class="sum-err" role="alert">${esc(problem)}</p>` : '';
-  let body = '';
+  let body = '', foot = '';
   if (view === 'busy') {
     body = `<div class="sum-busy"><span class="sum-spin"></span><b>Reading the sermon…</b><span>Writing the title and key points from ${words.toLocaleString()} words. This takes a few seconds.</span></div>`;
   } else if (view === 'empty') {
@@ -175,56 +207,53 @@ function render() {
         <button type="button" data-a="blank">Write it myself</button></div>
       </div>`;
   } else {
-    const page = data.page;
-    body = `<div class="sum-form">
-        <label class="lib-field">Title<input data-f="title" value="${esc(data.title)}" maxlength="140" spellcheck="true"></label>
-        <label class="lib-field">Summary<textarea data-f="summary" rows="3" maxlength="2000">${esc(data.summary)}</textarea></label>
-        <div class="sum-kh"><span>Key points</span><em>shown on the screen and on the sermon page</em></div>
-        <ol class="sum-kps">${data.keynotes.map((k, i) => `<li data-i="${i}">
-            <span class="sum-n">${i + 1}</span>
-            <div class="sum-k">
-              <input data-k="point" value="${esc(k.point)}" placeholder="The key point, in a short sentence" maxlength="240">
-              <textarea data-k="detail" rows="2" placeholder="A sentence or two on what he said about it" maxlength="1200">${esc(k.detail)}</textarea>
-              <label class="sum-refs">${icon('book', 14)}<input data-k="refs" value="${esc(k.refs.join(', '))}" placeholder="Scriptures, e.g. Romans 8:28, John 3:16"></label>
-            </div>
-            <div class="sum-kbtns">
-              <button type="button" class="icon-btn" data-a="up" title="Move up" ${i ? '' : 'disabled'}>${icon('up', 14)}</button>
-              <button type="button" class="icon-btn" data-a="del" title="Remove this point">${icon('close', 14)}</button>
-            </div>
-          </li>`).join('')}</ol>
-        <button type="button" class="sum-add" data-a="add">+ Add a key point</button>
-        <label class="sum-check"><input type="checkbox" data-f="transcript" ${data.transcript ? 'checked' : ''}><span>Put the full transcript on the sermon page too</span></label>
-      </div>
+    body = `<input class="sum-title" data-f="title" value="${esc(data.title)}" maxlength="140" placeholder="Sermon title" aria-label="Title" spellcheck="true">
+      <textarea class="sum-intro" data-f="summary" rows="2" maxlength="2000" placeholder="A short summary of the sermon" aria-label="Summary">${esc(data.summary)}</textarea>
+      <div class="sum-kh"><span>Key points</span><em>shown on the screen and on the sermon page</em></div>
+      <ol class="sum-kps">${data.keynotes.map((k, i) => `<li data-i="${i}">
+          <span class="sum-n">${i + 1}</span>
+          <div class="sum-k">
+            <input data-k="point" value="${esc(k.point)}" placeholder="The key point, in a short sentence" aria-label="Key point ${i + 1}" maxlength="240">
+            <textarea data-k="detail" rows="1" placeholder="A sentence or two on what he said about it" aria-label="Detail" maxlength="1200">${esc(k.detail)}</textarea>
+            <div class="sum-refs">${refsHTML(k)}</div>
+          </div>
+          <div class="sum-kbtns">
+            <button type="button" data-a="up" title="Move up" ${i ? '' : 'disabled'}>${icon('up', 13)}</button>
+            <button type="button" data-a="del" title="Remove this point">${icon('close', 13)}</button>
+          </div>
+        </li>`).join('')}</ol>
+      <button type="button" class="sum-add" data-a="add">+ Add a key point</button>
+      <label class="sum-check"><input type="checkbox" data-f="transcript" ${data.transcript ? 'checked' : ''}><span>Put the full transcript on the sermon page too</span></label>`;
+    foot = `<div class="sum-foot">${shareHTML()}
       <div class="sum-acts">
-        <button type="button" data-a="ai" title="Write the summary again from the transcript (your edits are replaced)">${icon('sparkles', 15)}Rewrite with AI</button>
+        <button type="button" class="sum-quiet" data-a="ai" title="Write the summary again from the transcript (your edits are replaced)">${icon('sparkles', 14)}Rewrite with AI</button>
         <span class="sp"></span>
-        <button type="button" data-a="show">${icon('tv', 15)}Show summary on screen</button>
-        <button type="button" class="primary" data-a="qr">${icon('screen', 15)}Show QR code</button>
-      </div>
-      <div class="sum-share${page ? '' : ' off'}">
-        ${page ? `<span class="sum-qr">${globalThis.pneumaQR.svg(page.url, { margin: 3 })}</span>
-          <div class="sum-link"><b>Sermon page</b><a href="${esc(page.url)}" target="_blank" rel="noopener">${esc(page.url.replace(/^https?:\/\//, ''))}</a>
-          <span>${data.changed ? 'You’ve made changes since it was published.' : 'Anyone with the link or the QR code can read and download it.'}</span></div>
-          <div class="sum-sbtns"><button type="button" data-a="copy">Copy link</button>
-          <button type="button" data-a="publish" ${data.changed ? 'class="primary"' : ''}>${data.changed ? 'Update page' : 'Published'}</button></div>`
-        : `<span class="muted">${icon('screen', 15)}“Show QR code” publishes a page with this summary for the congregation to open on their phones.</span>
-          <button type="button" data-a="publish">Publish page only</button>`}
-      </div>`;
+        ${data.page ? '' : '<button type="button" class="sum-quiet" data-a="publish" title="Publish the sermon page without putting its QR code on the screen">Publish page only</button>'}
+        <button type="button" data-a="show">${icon('tv', 15)}Show on screen</button>
+        <button type="button" class="primary" data-a="qr" title="Publishes a page with this summary for the congregation to open on their phones, and puts its QR code on the screen">${icon('screen', 15)}Show QR code</button>
+      </div></div>`;
   }
-  dlg.innerHTML = `<div class="sum-wrap">${head}${err}${body}</div>`;
+  const top = dlg.querySelector('.sum-body')?.scrollTop || 0;
+  dlg.innerHTML = `${head}<div class="sum-body">${err}${body}</div>${foot}`;
+  dlg.querySelector('.sum-body').scrollTop = top;
 }
 
 function onInput(e) {
   if (!data) return;
   const f = e.target.dataset.f, k = e.target.dataset.k;
+  if (k === 'addref') { if (e.type === 'change') addRefs(e.target); return; }
   if (f === 'transcript') data.transcript = e.target.checked;
   else if (f) data[f] = e.target.value;
-  else if (k) {
-    const i = +e.target.closest('li').dataset.i;
-    data.keynotes[i][k] = k === 'refs' ? splitRefs(e.target.value) : e.target.value;
-  } else return;
-  if (!data.changed) { data.changed = true; if (data.page) render(); }
-  keep();
+  else if (k) data.keynotes[+e.target.closest('li').dataset.i][k] = e.target.value;
+  else return;
+  touched();
+}
+function onKey(e) {
+  if (e.key !== 'Enter' || e.target.dataset.k !== 'addref') return;
+  e.preventDefault();
+  const li = e.target.closest('li');
+  addRefs(e.target);
+  li.querySelector('[data-k="addref"]').focus();
 }
 
 async function onClick(e) {
@@ -233,6 +262,12 @@ async function onClick(e) {
   const a = btn.dataset.a;
   problem = '';
   if (a === 'close') return $('sumDlg').close();
+  if (a === 'rmref') {
+    const li = btn.closest('li'), k = data.keynotes[+li.dataset.i];
+    k.refs.splice(+btn.dataset.n, 1);
+    li.querySelector('.sum-refs').innerHTML = refsHTML(k);
+    return touched();
+  }
   if (a === 'ai') {
     if (data?.keynotes?.length && !(await ask(btn, { title: 'Write the summary again?', body: 'The AI reads the transcript again. Your edits to this summary are replaced.', ok: 'Rewrite', danger: false }))) return;
     return generate();
@@ -263,6 +298,7 @@ export function initSummary(opts) {
   const dlg = $('sumDlg');
   dlg.addEventListener('input', onInput);
   dlg.addEventListener('change', onInput);
+  dlg.addEventListener('keydown', onKey);
   dlg.addEventListener('click', onClick);
   dlg.addEventListener('close', () => { if (data) keep(true); });
 }

@@ -1442,59 +1442,71 @@ html.booting .rail, html.booting .shell { display: none !important; }
 
 /* ---------- sermon summary (js/summary.js) ---------- */
 .chip-btn + .chip-btn { margin-left: 6px; }
-dialog.sum { width: min(780px, calc(var(--lay-w) - 32px)); max-height: calc(var(--lay-h) - 32px); overflow: auto; }
-dialog.sum[open] { animation: dlg-in .22s cubic-bezier(.2,.8,.2,1); }
+dialog.sum { width: min(620px, calc(var(--lay-w) - 32px)); max-height: calc(var(--lay-h) - 48px); padding: 0; overflow: hidden; }
+dialog.sum[open] { display: flex; flex-direction: column; animation: dlg-in .22s cubic-bezier(.2,.8,.2,1); }
 dialog.sum::backdrop { animation: bd-in .2s ease-out; }
-.sum-wrap { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px 18px; }
-.sum-head { display: flex; align-items: flex-start; gap: 12px; }
+/* the title bar and the buttons stay put; what's between them scrolls */
+.sum-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 14px 11px 20px; border-bottom: 1px solid var(--line); }
 .sum-head > div { flex: 1; min-width: 0; }
-.sum-head h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; }
+.sum-head h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; }
 .sum-head h3 .hi { color: var(--purple); }
-.sum-head p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
-.sum-head .icon-btn { width: 30px; height: 30px; }
-.sum-err { margin: 0; padding: 9px 11px; border: 1px solid rgba(242, 72, 34, .45); background: rgba(242, 72, 34, .08); color: #ff9a85; font-size: 12.5px; }
+.sum-head p { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
+.sum-head .icon-btn { width: 30px; height: 30px; background: transparent; border-color: transparent; }
+.sum-head .icon-btn:hover { background: var(--hover); }
+.sum-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 14px 20px 16px; }
+.sum-body > * { flex: none; }
+.sum-err { margin: 0 0 12px; padding: 9px 11px; border: 1px solid rgba(242, 72, 34, .45); background: rgba(242, 72, 34, .08); color: #ff9a85; font-size: 12.5px; }
 .sum-empty p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.55; color: var(--fg-2); max-width: 62ch; }
 .sum-empty .muted { color: var(--muted); font-size: 12px; }
 .sum-busy { display: grid; justify-items: center; gap: 8px; padding: 46px 20px; text-align: center; color: var(--muted); }
 .sum-busy b { color: var(--fg); font-size: 14px; }
 .sum-spin { width: 22px; height: 22px; border: 2px solid var(--line-2); border-top-color: var(--purple); border-radius: 50%; animation: sum-spin .8s linear infinite; }
 @keyframes sum-spin { to { transform: rotate(360deg); } }
-.sum-form { display: flex; flex-direction: column; gap: 12px; }
-.sum-form .lib-field input[data-f="title"] { font-size: 17px; font-weight: 600; }
-.sum-kh { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--fg-2); margin-top: 2px; }
-.sum-kh em { font-style: normal; color: var(--muted); }
-.sum-kps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.sum-kps li { display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--line); background: var(--bg); }
-.sum-n { width: 24px; height: 24px; display: grid; place-items: center; border: 1.5px solid var(--purple); color: var(--purple); font: 600 11px/1 var(--mono); margin-top: 5px; }
-.sum-k { display: grid; gap: 6px; min-width: 0; }
-.sum-k input, .sum-k textarea { width: 100%; background: var(--raise); color: var(--fg); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 9px; font-family: inherit; font-size: 13px; line-height: 1.45; resize: vertical; }
-.sum-form .lib-field textarea { font-family: inherit; font-size: 13.5px; line-height: 1.5; }
-.sum-k input[data-k="point"] { font-weight: 600; font-size: 13.5px; }
-.sum-k input:focus, .sum-k textarea:focus { outline: none; border-color: var(--sel); }
-.sum-refs { display: flex; align-items: center; gap: 7px; color: var(--muted); }
-.sum-refs input { font-size: 12.5px; color: #c9b3ff; }
-.sum-kbtns { display: grid; gap: 4px; }
-.sum-kbtns .icon-btn { width: 26px; height: 26px; }
-.sum-add { align-self: flex-start; font-size: 12px; padding: 5px 10px; border-style: dashed; color: var(--fg-2); }
-.sum-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--fg-2); cursor: pointer; }
-.sum-check input { accent-color: var(--blue); }
-.sum-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
-.sum-empty .sum-acts { border: 0; padding-top: 4px; }
+/* the summary reads like a page: the words are plain until pointed at or typed in */
+.sum-body :is(.sum-title, .sum-intro, .sum-k input, .sum-k textarea) { min-width: 0; margin: 0 0 0 -7px; width: calc(100% + 7px); padding: 3px 6px;
+  background: transparent; border: 1px solid transparent; border-radius: var(--r); font-family: inherit; color: var(--fg); resize: none; field-sizing: content; }
+.sum-body :is(.sum-title, .sum-intro, .sum-k input, .sum-k textarea):hover { border-color: var(--line); }
+.sum-body :is(.sum-title, .sum-intro, .sum-k input, .sum-k textarea):focus { outline: none; border-color: var(--sel); background: var(--bg); }
+.sum-body .sum-title { font-size: 19px; font-weight: 700; letter-spacing: -.01em; line-height: 1.3; }
+.sum-body .sum-intro { margin-top: 2px; min-height: 28px; font-size: 13.5px; line-height: 1.55; color: var(--fg-2); }
+.sum-kh { display: flex; align-items: baseline; gap: 8px; margin-top: 14px; padding-bottom: 7px; border-bottom: 1px solid var(--line);
+  font: 600 10.5px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--fg-2); }
+.sum-kh em { font: 11.5px/1.4 Inter, sans-serif; text-transform: none; letter-spacing: 0; color: var(--muted); }
+.sum-kps { list-style: none; margin: 0; padding: 0; }
+.sum-kps li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.sum-n { width: 20px; height: 20px; display: grid; place-items: center; margin-top: 3px; background: var(--purple); color: #fff; font: 600 10.5px/1 var(--mono); }
+.sum-k { display: grid; gap: 1px; min-width: 0; }
+.sum-body .sum-k input[data-k="point"] { font-weight: 600; font-size: 13.5px; line-height: 1.45; }
+.sum-body .sum-k textarea { min-height: 26px; font-size: 12.5px; line-height: 1.5; color: var(--fg-2); }
+.sum-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 5px; }
+.sum-ref { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 3px 0 7px; border: 1px solid rgba(155, 107, 255, .4);
+  background: rgba(155, 107, 255, .1); color: #c9b3ff; font: 500 11px/1 var(--mono); white-space: nowrap; }
+.sum-ref button { width: 16px; height: 16px; padding: 0; background: transparent; border: 0; color: inherit; opacity: .55; }
+.sum-ref button:hover { opacity: 1; background: rgba(155, 107, 255, .25); }
+.sum-body .sum-refs input { width: 92px; margin: 0; height: 22px; padding: 0 7px; font-size: 11.5px; background: transparent; border: 1px dashed var(--line-2); color: var(--fg); }
+.sum-body .sum-refs input:focus { width: 150px; border-style: solid; }
+.sum-kbtns { display: flex; gap: 2px; opacity: .35; transition: opacity .12s; }
+.sum-kps li:hover .sum-kbtns, .sum-kps li:focus-within .sum-kbtns { opacity: 1; }
+.sum-kbtns button { width: 24px; height: 24px; padding: 0; background: transparent; border-color: transparent; color: var(--fg-2); }
+.sum-kbtns button:hover { background: var(--hover); }
+.sum-kbtns button:disabled { visibility: hidden; }
+.sum-add { align-self: flex-start; margin-top: 10px; font-size: 12px; padding: 5px 10px; background: transparent; border-style: dashed; border-color: var(--line-2); color: var(--fg-2); }
+.sum-check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.sum-check input { accent-color: var(--blue); margin: 0; }
+.sum-foot { flex: none; border-top: 1px solid var(--line); background: var(--panel); }
+.sum-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 11px 14px; }
+.sum-empty .sum-acts { padding: 6px 0 0; }
 .sum-acts .sp { flex: 1; }
-.sum-acts button { height: var(--ctl); }
-.sum-share { display: flex; align-items: center; gap: 14px; padding: 12px; border: 1px solid var(--line); background: var(--bg); }
-.sum-share.off { justify-content: space-between; font-size: 12px; }
-.sum-share.off .muted { display: flex; align-items: center; gap: 8px; color: var(--muted); }
-.sum-share.off button { font-size: 12px; flex: none; }
-.sum-qr { width: 92px; height: 92px; flex: none; background: #fff; }
+.sum-acts button { height: 32px; padding-top: 0; padding-bottom: 0; font-size: 12.5px; white-space: nowrap; }
+.sum-acts .sum-quiet { background: transparent; border-color: transparent; color: var(--fg-2); padding: 0 8px; }
+.sum-acts .sum-quiet:hover { background: var(--hover); color: var(--fg); }
+.sum-share { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.sum-qr { width: 52px; height: 52px; flex: none; background: #fff; }
 .sum-qr svg { display: block; width: 100%; height: 100%; }
-.sum-link { flex: 1; min-width: 0; display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
-.sum-link b { color: var(--fg); font-size: 12.5px; }
-.sum-link a { color: var(--blue); font: 500 12.5px/1.3 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sum-sbtns { display: grid; gap: 6px; }
-.sum-sbtns button { font-size: 12px; }
-@media (max-width: 640px) { .sum-kps li { grid-template-columns: 1fr auto; } .sum-n { display: none; } .sum-share { flex-wrap: wrap; } }
-
+.sum-link { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: 11.5px; color: var(--muted); }
+.sum-link a { color: var(--blue); font: 500 12px/1.3 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sum-share button { flex: none; font-size: 12px; }
+@media (max-width: 640px) { .sum-kps li { grid-template-columns: minmax(0, 1fr) auto; } .sum-n { display: none; } .sum-share { flex-wrap: wrap; } .sum-acts .sp { display: none; } }
 
 /* ================= console layout: rail, islands, output column, workspace and dock ================= */
 /* The rail is a thin column of icons floating at the left; hover (or tab into it) and the labels slide out over
