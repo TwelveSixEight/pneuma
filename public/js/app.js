@@ -1,4 +1,4 @@
-import { BOOKS, loadData, versePayload, strongsPayload, refLabel, verseCount, chapterCount, strongsEntry, verseText, loadTags, verseWords, wordVersePayload, meaningsOf, findWord, loadXrefs, xrefsOf, verseId, refOfId } from './bible.js';
+import { BOOKS, loadData, versePayload, strongsPayload, refLabel, verseCount, chapterCount, strongsEntry, verseText, loadTags, verseWords, wordVersePayload, meaningsOf, findWord, loadXrefs, xrefsOf, verseId, refOfId, isOT } from './bible.js';
 import { detectReferences, detectStrongs, NEXT_RE, normalize, bookCue } from './detect.js';
 import { decide, ENGINES, onScreenWords, anticipate, askWord, WORD_CUE, setPreachingNotes } from './ai.js';
 import * as store from './store.js';
@@ -672,6 +672,9 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
   state.items = [...fresh, ...state.items.filter((x) => !freshKeys.has(x.key))].slice(0, 60);
   renderQueue();
   if (fresh.length) $('queue').scrollTo({ left: 0, top: 0, behavior: 'smooth' }); // back to the newest card
+  // the Bible opens at the newest verse detected (the one said last comes first), so the operator has its chapter to hand
+  const newest = fresh.find((x) => x.kind === 'verse');
+  if (newest) biblePane?.follow(newest.ref);
   return fresh;
 }
 
@@ -709,6 +712,20 @@ function aiWindow(interimText = '') {
     operator: operatorNotes(),
     ready: [...ahead.expected.keys()].slice(0, 15).map((id) => refLabel(refOfId(id))).join(', '),
   };
+}
+// Did he actually explain an original word? "in the Greek", "the Hebrew word", "that word remission is…", or the word
+// itself said aloud ("agape"). "Hebrews" is a book, never the cue. A Hebrew word for a New Testament verse on screen
+// (or Greek for the Old) only counts when he says the language outright.
+const LANG_CUE = /\b(greek|hebrew|aramaic|original (?:word|language|text)|transliterat\w*|lexicon|strong'?s)\b/i;
+function wordStudyCue(text, id) {
+  const said = String(text || '');
+  const lang = LANG_CUE.test(said);
+  const live = liveVerse();
+  const wrongLang = !!live && (id[0] === 'H') !== isOT(live.book) && !new RegExp(`\\b${id[0] === 'H' ? '(hebrew|aramaic)' : 'greek'}\\b`, 'i').test(said);
+  if (wrongLang) return { ok: false, wrongLang };
+  const pointed = /\b(?:that|this|the)\s+word\s+["“']?[a-z]{3,}["”']?\s+(?:means?|is|here|there|in)\b/i.test(said);
+  const named = detectStrongs(said).some((x) => x.id === id && x.score >= 6);
+  return { ok: lang || pointed || named, wrongLang: false };
 }
 function liveVerse() { return isVerseLike(state.live) && !state.blank ? (state.word?.base || state.live.ref) : null; }
 // "draw=G1670 helkuo, all=G3956 pas, …" so the AI knows which original word is behind each English word on screen
@@ -806,7 +823,11 @@ function handleAIResult(r, seq, engineKey, win = null) {
       // "here kai means even": the AI heard which meaning he gave the word on screen
       if (r.swap && state.live?.type === 'wordverse' && (!r.word || r.word.id === state.word?.id)) setSwap(r.swap);
       if (r.word && tag(r.word.confidence)) {
-        items.push({ kind: 'strongs', id: r.word.id, confidence: tag(r.word.confidence), why: `AI ${Math.round(r.word.confidence * 100)}%` });
+        const study = win ? wordStudyCue(win.latest, r.word.id) : { ok: true };
+        // no word study in what he said ("in the context of the Hebrews…" is the book, not the language): it stays
+        // off screen, and a word from the wrong testament (a Hebrew word for a verse of Hebrews) isn't shown at all
+        if (study.ok) items.push({ kind: 'strongs', id: r.word.id, confidence: tag(r.word.confidence), why: `AI ${Math.round(r.word.confidence * 100)}%` });
+        else if (!study.wrongLang) items.push({ kind: 'strongs', id: r.word.id, confidence: 'low', why: `AI ${Math.round(r.word.confidence * 100)}%`, waited: 'he didn’t mention Hebrew or Greek' });
       }
       // a late answer about older speech must not replace something newer on screen — but Jev and Gemini
       // share the same seq (they're answering the same utterance), so a tie must still be allowed to project,
@@ -1026,6 +1047,7 @@ function project(it, { auto = false } = {}) {
   // middle of Hebrews 10) is a reference, not where his Bible is open: "verse 10" after it is still Hebrews 10:10.
   const anchor = !auto || 'again' in it || it.anchor === true;
   show(it.kind === 'verse' ? versePayload(it.ref) : strongsPayload(it.id), anchor);
+  if (auto && it.kind === 'verse') biblePane?.follow(it.ref); // "next verse" and the like: the Bible keeps up
   // Whatever goes up — said, quoted, "next", or the operator's click — an AI answer about the words before it
   // must not pull the screen back to an older verse (that's the "it showed the right verse, then switched back").
   if (!/^AI\b/.test(it.heard || '')) ai.lastProjectedSeq = Math.max(ai.lastProjectedSeq, ai.seq + 1);
@@ -2093,6 +2115,7 @@ var biblePane = bibleBrowser({
   versions: () => [...VERSIONS.values()],
   setVersion: (key) => { showError(''); setVersion(key); },
   textOf: (book, ch, key) => bibleText(book, ch, key),
+  followable: true,
 });
 // a whole chapter in another version, for reading in the Bible (blank where that version leaves a verse out)
 async function bibleText(book, ch, key) {
@@ -2100,7 +2123,7 @@ async function bibleText(book, ch, key) {
   return p.verses.map((v) => (v.kjv ? '' : v.t));
 }
 $('biblePane').append(biblePane.el);
-addEventListener('pneuma-sec', (e) => { if (e.detail.id === 'bible' && e.detail.open) { biblePane.refresh(); biblePane.focus(); } });
+addEventListener('pneuma-sec', (e) => { if (e.detail.id === 'bible' && e.detail.open) { biblePane.refresh(); biblePane.reveal(); biblePane.focus(); } });
 $('addSlideBtn').onclick = (e) => { e.stopPropagation(); studio.openSlides(state.live?.type === 'slide' ? state.live.slide?.id : null); };
 $('nudgeBtn').onclick = () => studio.openSetup(!service.profile.name ? 'church' : !service.profile.logo ? 'logo' : 'colours');
 initSessions({ church: () => service.profile.name || '', reshow: (p) => { noteOperator(`put ${p.label} back up from a past session`); show(p, false); },

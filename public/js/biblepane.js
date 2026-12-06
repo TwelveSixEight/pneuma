@@ -38,10 +38,15 @@ export function parseRef(q) {
 }
 
 export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () => null, key = 'pneuma-bible1',
-  version = () => ({ key: 'KJV', abbr: 'KJV' }), versions = () => [], setVersion = null, textOf = null }) {
-  let st = { view: 'books', t: 'ot', book: 42, ch: 3 };
+  version = () => ({ key: 'KJV', abbr: 'KJV' }), versions = () => [], setVersion = null, textOf = null, followable = false }) {
+  let st = { view: 'books', t: 'ot', book: 42, ch: 3, follow: true };
   try { st = { ...st, ...JSON.parse(localStorage.getItem(key)) }; } catch {}
   let sel = null, anchor = 0, filter = '';
+  // Following: the newest verse Pneuma detects opens here, in its chapter, so the operator has it to hand.
+  // Browsing by hand pauses it for a little while, so it never pulls the page away from what they're reading.
+  const PAUSE_MS = 20000;
+  let det = null, pausedUntil = 0, resumeTimer = 0;
+  const following = () => followable && st.follow && Date.now() >= pausedUntil;
   const texts = new Map(); // "NIV|42|3" → that chapter's verses in that version (or 'loading' / 'failed')
   const tkey = (b, c) => `${version().key}|${b}|${c}`;
   function chapterText(b, c) {
@@ -62,6 +67,7 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
   el.innerHTML = `
     <form class="bb-go" autocomplete="off">${icon('search', 15)}
       <input placeholder="Go to a verse: John 3:16" spellcheck="false" aria-label="Go to a book, chapter or verse"><kbd>↵</kbd>
+      ${followable ? '<button type="button" class="bb-follow" aria-pressed="true"><i></i><span>Follow</span></button>' : ''}
       <button type="button" class="bb-ver" title="Bible version (also what goes on the screen)" aria-haspopup="true"><span></span>
         <svg width="9" height="6" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>
     <div class="bb-vpop" popover="auto"></div>
@@ -70,6 +76,19 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
     <div class="bb-view" tabindex="-1"></div>`;
   const input = el.querySelector('input'), bar = el.querySelector('.bb-bar'), view = el.querySelector('.bb-view');
 
+  function paintFollow() {
+    const fb = el.querySelector('.bb-follow');
+    if (fb) {
+      const paused = st.follow && !following();
+      fb.classList.toggle('on', st.follow);
+      fb.classList.toggle('paused', paused);
+      fb.setAttribute('aria-pressed', String(st.follow));
+      fb.querySelector('span').textContent = paused ? 'Paused' : 'Follow';
+      fb.title = !st.follow ? 'Follow is off: click to open each detected verse here'
+        : paused ? 'Paused while you browse. Click to jump back to the detected verse'
+        : 'Following: each detected verse opens here. Click to stop';
+    }
+  }
   function render({ keepScroll = false } = {}) {
     const top = view.scrollTop;
     try { chapterCount(0); } catch { view.innerHTML = '<p class="bb-empty">Loading the Bible…</p>'; bar.innerHTML = ''; return; }
@@ -78,6 +97,7 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
     el.querySelector('.bb-ver').hidden = !setVersion;
     el.querySelector('.bb-hint').textContent = hint() || '';
     el.querySelector('.bb-hint').hidden = !hint();
+    paintFollow();
     const crumb = (label, to, on) => `<button type="button" class="bb-crumb ${on ? 'on' : ''}" data-to="${to}">${label}</button>`;
     if (st.view === 'books' || filter) {
       const books = BOOKS.map((b, i) => [b, i]).filter(([b, i]) => (filter ? compact(b).startsWith(compact(filter)) || compact(b).includes(compact(filter)) && filter.length > 2
@@ -98,8 +118,9 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
         <span class="bb-step"><button type="button" data-step="-1" title="Previous chapter" ${st.ch <= 1 && st.book <= 0 ? 'disabled' : ''}>${icon('prev', 14)}</button><button type="button" data-step="1" title="Next chapter" ${st.ch >= last && st.book >= BOOKS.length - 1 ? 'disabled' : ''}>${icon('next', 14)}</button></span>`;
       const isLive = (v) => live && live.book === st.book && live.ch === st.ch && v >= live.v1 && v <= (live.v2 || live.v1);
       const isSel = (v) => sel && sel.book === st.book && sel.ch === st.ch && v >= sel.v1 && v <= sel.v2;
+      const isDet = (v) => det && det.book === st.book && det.ch === st.ch && v >= det.v1 && v <= (det.v2 || det.v1);
       view.innerHTML = `${tx === 'loading' ? `<p class="bb-note">Getting ${esc(version().abbr)}… showing KJV for now</p>`
-        : tx === 'failed' ? `<p class="bb-note">${esc(version().abbr)} isn’t reachable right now: showing KJV</p>` : ''}<ol class="bb-vs">${Array.from({ length: n }, (_, k) => k + 1).map((v) => `<li><button type="button" data-v="${v}" class="${isSel(v) ? 'sel' : ''} ${isLive(v) ? 'live' : ''}">
+        : tx === 'failed' ? `<p class="bb-note">${esc(version().abbr)} isn’t reachable right now: showing KJV</p>` : ''}<ol class="bb-vs">${Array.from({ length: n }, (_, k) => k + 1).map((v) => `<li><button type="button" data-v="${v}" class="${isSel(v) ? 'sel' : ''} ${isLive(v) ? 'live' : ''} ${isDet(v) ? 'det' : ''}">
         <b>${v}</b><span>${esc(wordsOf(st.book, st.ch, v))}</span></button></li>`).join('')}</ol>
         <div class="bb-next">${st.ch < last ? `<button type="button" data-step="1">${esc(BOOKS[st.book])} ${st.ch + 1}${icon('next', 14)}</button>` : ''}</div>`;
     }
@@ -150,8 +171,46 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
     open('verses', { book, ch, t: book < OT_COUNT ? 'ot' : 'nt' });
   }
 
+  // the detected verse in view: centred when it's off screen, left alone when it's already visible
+  function reveal({ smooth = false } = {}) {
+    if (!det || st.view !== 'verses' || det.book !== st.book || det.ch !== st.ch) return;
+    const b = view.querySelector(`[data-v="${det.v1}"]`);
+    if (!b || !view.clientHeight) return;
+    const top = b.offsetTop - view.offsetTop, vis = top >= view.scrollTop && top + b.offsetHeight <= view.scrollTop + view.clientHeight;
+    if (!vis) view.scrollTo({ top: Math.max(0, top - view.clientHeight / 2 + b.offsetHeight / 2), behavior: smooth ? 'smooth' : 'auto' });
+  }
+  function follow(r) {
+    if (!r || r.book == null || !r.ch || !r.v1) return;
+    det = { book: r.book, ch: r.ch, v1: r.v1, v2: r.v2 || r.v1 };
+    if (!following() || filter || input.value) return render({ keepScroll: true });
+    const same = st.view === 'verses' && st.book === r.book && st.ch === r.ch;
+    if (same) { render({ keepScroll: true }); reveal({ smooth: true }); }
+    else { st = { ...st, view: 'verses', book: r.book, ch: r.ch, t: r.book < OT_COUNT ? 'ot' : 'nt' }; save(); render(); reveal(); }
+  }
+  // the operator is browsing: hold following for a little while, then pick up the newest detected verse again
+  function pause() {
+    if (!followable || !st.follow) return;
+    const was = following();
+    pausedUntil = Date.now() + PAUSE_MS;
+    clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(() => { if (det) follow(det); else paintFollow(); }, PAUSE_MS + 50);
+    if (was) paintFollow(); // just the chip: redrawing the verses now would swallow the click
+  }
+  if (followable) {
+    el.addEventListener('pointerdown', (e) => { if (!e.target.closest('.bb-follow, .bb-ver, .bb-vpop')) pause(); });
+    view.addEventListener('wheel', pause, { passive: true });
+    view.addEventListener('touchmove', pause, { passive: true });
+    input.addEventListener('input', pause);
+  }
+
   el.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
+    if (b.classList.contains('bb-follow')) {
+      if (st.follow && !following()) { pausedUntil = 0; clearTimeout(resumeTimer); input.value = ''; filter = ''; if (det) return follow(det); return render({ keepScroll: true }); }
+      st.follow = !st.follow; pausedUntil = 0; save();
+      if (st.follow && det) return follow(det);
+      return render({ keepScroll: true });
+    }
     if (b.dataset.to === 'ot' || b.dataset.to === 'nt') { st.t = b.dataset.to; save(); render(); }
     else if (b.dataset.to) open(b.dataset.to);
     else if (b.dataset.book) { input.value = ''; const i = +b.dataset.book; chapterCount(i) === 1 ? open('verses', { book: i, ch: 1 }) : open('chapters', { book: i }); }
@@ -189,6 +248,8 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
   return {
     el,
     refresh: () => render({ keepScroll: true }),
+    follow,
+    reveal,
     focus: () => input.focus(),
     goTo,
     label: refLabel,
