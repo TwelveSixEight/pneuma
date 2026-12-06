@@ -69,7 +69,7 @@ export async function handleSummary(request, env) {
 Write in plain, warm English, faithful to what the preacher actually said. Do not add teaching that is not in the sermon.
 ${preacher ? `The sermon was preached by ${preacher}. Where you mention who spoke, call them exactly "${preacher}", as the church does (e.g. "${preacher} said"), never "the preacher", "the pastor" or "the speaker". Don't guess their gender: repeat the name or rephrase instead of using he or she. Naming them once or twice is enough.` : `Never write "the preacher", "the pastor" or "the speaker": state the teaching itself, or say what "we" were reminded of.`}
 Return JSON only, in exactly this shape:
-{"title": "a short sermon title (at most 8 words)", "summary": "2 or 3 sentences: the message of the sermon", "keynotes": [{"point": "one key point, at most 14 words", "detail": "1 or 2 sentences explaining it as it was preached", "refs": ["Book C:V"]}]}
+{"title": "a short sermon title (at most 8 words)", "summary": "2 or 3 sentences: the message of the sermon", "short": "the message in one or two short sentences, at most 25 words in all, to read on the projector", "keynotes": [{"point": "one key point, at most 14 words", "detail": "1 or 2 sentences explaining it as it was preached", "refs": ["Book C:V"]}]}
 Give 3 to 5 keynotes, in the order they came in the sermon.
 For refs use ONLY references from the ALLOWED list (you may narrow a range to the verse that fits). Use [] when no allowed reference supports the point. Never invent or guess a reference.`;
   const user = `ALLOWED references: ${allowed.length ? allowed.join("; ") : "(none)"}
@@ -112,7 +112,7 @@ ${transcript}`;
       refs: [...new Set((Array.isArray(k?.refs) ? k.refs : []).map((r) => allowedLabel(r, allowed)).filter(Boolean))].slice(0, 4),
     })).filter((k) => k.point);
     if (!keynotes.length) { lastErr = "The AI found no key points."; continue; }
-    return json({ title: clip(out.title, 120), summary: clip(out.summary, 900), keynotes, model });
+    return json({ title: clip(out.title, 120), summary: clip(out.summary, 900), short: clip(out.short, 240), keynotes, model });
   }
   return json({ error: lastErr || "The summary couldn't be written." }, 502);
 }
@@ -297,6 +297,7 @@ details.tr .tx{font:400 16.5px/1.65 var(--serif);color:var(--soft);white-space:p
 .btn[hidden]{display:none}
 footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 footer a{color:inherit}
+.by{display:inline-flex;align-items:center;gap:7px}.by img{height:16px;width:auto;filter:brightness(0);opacity:.75}
 @media print{.kicker{-webkit-print-color-adjust:exact;print-color-adjust:exact}:root{--bg:#fff;--line:#ddd}.dl,footer .share,details.tr{display:none}}
 </style>
 </head>
@@ -315,7 +316,7 @@ footer a{color:inherit}
     <a class="btn" href="${esc(link)}.txt" download>Text file</a>
     <button class="btn" type="button" id="share" hidden>Share</button>
   </div>
-  <footer><span>Shared with ${SITE_NAME}</span><a class="share" href="${esc(link)}">${esc(link.replace(/^https?:\/\//, ""))}</a></footer>
+  <footer><span class="by">Shared with <img src="/media/pneuma-wordmark.png" alt="${SITE_NAME}" width="79" height="16"></span><a class="share" href="${esc(link)}">${esc(link.replace(/^https?:\/\//, ""))}</a></footer>
 </main>
 <script>
   for (const r of document.querySelectorAll('button.ref')) r.onclick = () => {

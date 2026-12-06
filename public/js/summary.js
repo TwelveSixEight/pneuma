@@ -114,7 +114,7 @@ async function generate() {
   try {
     const src = sources(rec);
     const r = await withLease(() => post('/api/summary', { transcript: transcriptOf(rec), ...src, church: o.church(), preacher: speaker(who).call }));
-    data = { ...(data || {}), title: r.title, summary: r.summary, keynotes: r.keynotes, preacher: who, transcript: data?.transcript ?? false, changed: true };
+    data = { ...(data || {}), title: r.title, summary: r.summary, short: r.short || '', keynotes: r.keynotes, preacher: who, transcript: data?.transcript ?? false, changed: true };
     view = 'edit';
     keep(true);
   } catch (err) {
@@ -145,9 +145,12 @@ async function publish() {
 }
 
 /* ---------------- projector ---------------- */
+// what goes on the screen: the short version, else the first sentence or two of the summary
+const firstSentences = (t) => (String(t || '').replace(/\s+/g, ' ').trim().match(/.+?(?:[.!?](?=\s|$)|$)/g) || []).slice(0, 2).join('').trim();
+const screenText = () => String(data.short || '').trim() || firstSentences(data.summary);
 function showSummary() {
-  if (!data.summary.trim()) { problem = 'Write a short summary first: it’s what goes on the screen.'; render(); return; }
-  o.show({ type: 'summary', label: 'Sermon summary', title: data.title, church: o.church(), summary: data.summary.trim() });
+  if (!screenText()) { problem = 'Write a short summary first: it’s what goes on the screen.'; render(); return; }
+  o.show({ type: 'summary', label: 'Sermon summary', title: data.title, church: o.church(), summary: screenText() });
   notify('ok', 'On screen', 'Sermon summary');
 }
 async function showQR(btn) {
@@ -217,11 +220,13 @@ function rename(name) {
     const re = new RegExp(`\\b[Tt]he (?:preacher|pastor|speaker)\\b|(?<!\\w)(?:${known.join('|')})(?!\\w)`, 'g');
     const swap = (t) => String(t || '').replace(re, (m) => (m === now.full ? m : now.call));
     data.summary = swap(data.summary);
+    if (data.short) data.short = swap(data.short);
     for (const k of data.keynotes) { k.point = swap(k.point); k.detail = swap(k.detail); }
   }
   // update the fields in place: redrawing would swallow the click that took the cursor out of the name box
   const dlg = $('sumDlg');
   dlg.querySelector('[data-f="summary"]').value = data.summary;
+  dlg.querySelector('[data-f="short"]').value = data.short || '';
   for (const li of dlg.querySelectorAll('.sum-kps li')) for (const k of ['point', 'detail']) li.querySelector(`[data-k="${k}"]`).value = data.keynotes[+li.dataset.i][k];
   data.changed = false; // so touched() redraws the "published" line
   touched();
@@ -252,7 +257,9 @@ function render() {
   } else {
     body = `<input class="sum-title" data-f="title" value="${esc(data.title)}" maxlength="140" placeholder="Sermon title" aria-label="Title" spellcheck="true">
       ${whoHTML()}
-      <textarea class="sum-intro" data-f="summary" rows="2" maxlength="2000" placeholder="A short summary of the sermon (this goes on the screen)" aria-label="Summary">${esc(data.summary)}</textarea>
+      <textarea class="sum-intro" data-f="summary" rows="2" maxlength="2000" placeholder="A short summary of the sermon" aria-label="Summary">${esc(data.summary)}</textarea>
+      <div class="sum-kh"><span>On the screen</span><em>one or two sentences; left empty, the summary’s first two are used</em></div>
+      <textarea class="sum-intro" data-f="short" rows="2" maxlength="240" placeholder="${esc(firstSentences(data.summary))}" aria-label="Text for the screen">${esc(data.short || '')}</textarea>
       <div class="sum-kh"><span>Key points</span><em>shown on the sermon page</em></div>
       <ol class="sum-kps">${data.keynotes.map((k, i) => `<li data-i="${i}">
           <span class="sum-n">${i + 1}</span>
@@ -317,7 +324,7 @@ async function onClick(e) {
     if (data?.keynotes?.length && !(await ask(btn, { title: 'Write the summary again?', body: 'The AI reads the transcript again. Your edits to this summary are replaced.', ok: 'Rewrite', danger: false }))) return;
     return generate();
   }
-  if (a === 'blank') { data = { title: '', summary: '', preacher: who, keynotes: [{ point: '', detail: '', refs: [] }], transcript: false, changed: true }; view = 'edit'; keep(true); return render(); }
+  if (a === 'blank') { data = { title: '', summary: '', short: '', preacher: who, keynotes: [{ point: '', detail: '', refs: [] }], transcript: false, changed: true }; view = 'edit'; keep(true); return render(); }
   if (a === 'add') { data.keynotes.push({ point: '', detail: '', refs: [] }); data.changed = true; keep(); render(); $('sumDlg').querySelector('.sum-kps li:last-child input')?.focus(); return; }
   if (a === 'del' || a === 'up') {
     const i = +btn.closest('li').dataset.i;
