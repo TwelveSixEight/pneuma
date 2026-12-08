@@ -1553,7 +1553,7 @@ async function startListening() {
     stopListening(); return;
   }
   if (!liveMode() && !proMode()) {
-    showError('No speech key found: add OPENROUTER_API_KEY=... to the .env file for Whisper, then reload this page (Ctrl+Shift+R).');
+    showError('No speech key found: add OPENROUTER_API_KEY=... to the .env file for Cohere Transcribe, then reload this page (Ctrl+Shift+R).');
     stopListening(); return;
   }
   if (dgMode()) {
@@ -2557,11 +2557,11 @@ try {
   if (st.hasYouVersion) loadYouVersion().then((added) => { if (added.length) fillVersions(); });
 } catch { ai.hasKey = false; }
 if (!ai.hasKey) setAIStatus('AI off: start with start.sh and put your OpenRouter key in .env', true);
-// listener: what this computer used last, else AssemblyAI 3.6 Pro (Whisper on Groq if there's no AssemblyAI key)
+// listener: what this computer used last, else AssemblyAI 3.6 Pro (Cohere Transcribe 2 Nano if there's no AssemblyAI key)
 let savedListener = null;
 try { savedListener = localStorage.getItem('pneuma-listener4'); } catch {}
 $('listener').value = LISTENERS[savedListener] ? savedListener : DEFAULT_LISTENER;
-if ($('listener').value === 'deepgram' && !ai.hasDeepgram) $('listener').value = 'whisper';
-if (LISTENERS[$('listener').value]?.kind === 'assemblyai' && !ai.hasAssembly) $('listener').value = 'whisper';
+if ($('listener').value === 'deepgram' && !ai.hasDeepgram) $('listener').value = 'cohereNano';
+if (LISTENERS[$('listener').value]?.kind === 'assemblyai' && !ai.hasAssembly) $('listener').value = 'cohereNano';
 // The listener works in any modern browser.
 loadSession(); // picks up the slide, transcript, Detected queue and passage context from before an accidental refresh
