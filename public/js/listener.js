@@ -11,6 +11,12 @@ export const LISTENERS = {
   // Backup. Tried on the same sermon (Dec 2026) in 3 s pieces: ~22% of words differ from 3.7 Agent ("forgiving" for
   // "forgiven"), drops ~11% of words, text 2.7–5.7 s late.
   whisper: { label: 'Listener: Whisper turbo on Groq', model: 'openai/whisper-large-v3-turbo', provider: { order: ['groq'], allow_fallbacks: true } },
+  // Cohere Transcribe 2.0, same pieces-at-pauses path as Whisper. Tried on two sermons (Dec 2026) in ~3 s pieces
+  // against Whisper turbo: 14–18% of words differ from a reference transcript (Whisper 22–25%), each piece back in
+  // ~1.7 s (Whisper ~1.4 s), and it caught "2 Thessalonians 2:13" where Whisper missed it. Nano reads nearly as well
+  // at a third of the price. Needs Cohere allowed in the OpenRouter workspace's guardrails.
+  cohere: { label: 'Listener: Cohere Transcribe 2', model: 'cohere/transcribe-2' },
+  cohereNano: { label: 'Listener: Cohere Transcribe 2 Nano', model: 'cohere/transcribe-2-nano' },
 };
 
 const RATE = 16000;          // what speech models want
