@@ -21,6 +21,12 @@ const MODERN = {
 };
 
 const MODERN_RE = new RegExp(`\\b(?:${Object.keys(MODERN).join('|')})\\b`, 'g');
+// modern phrases for one KJV word: "up to now you have not asked me anything" is John 16:24's "Hitherto have ye asked
+// nothing" (Dec 2026 sermon: without this the verse never reached the options, and went up 35 s late)
+const MODERN_PHRASES = [
+  [/\b(?:up (?:un)?till? now|up to now|until now|till now|so far|up (?:un)?till? this (?:point|time)|up to this (?:point|time))\b/g, 'hitherto'],
+  [/\bnot (\w+ ){0,3}(?:anything)\b/g, (m) => `${m} nothing`],
+];
 
 const stem = (w) => {
   const s = w.replace(/(ings|ing|eth|est|edst|ed|es|s)$/, '').replace(/e$/, '');
@@ -79,11 +85,23 @@ export function searchVerses(text, limit = 12, boost = null) {
   return searchIn(index, text, limit, boost);
 }
 
+/** Only the verses of one chapter, by their KJV words and (once loaded) their meanings: he named "John 16" and is
+ *  now saying a verse of it in his own words, which ranks too low against the whole Bible to be offered at all. */
+export function searchChapter(text, book, ch, limit = 3) {
+  if (!index) buildSearchIndex();
+  const scope = { book, ch, only: true };
+  const out = searchIn(index, text, limit, scope);
+  const seen = new Set(out.map((v) => v.v));
+  if (mindex) for (const h of searchIn(mindex, text, limit, scope)) if (!seen.has(h.v)) { seen.add(h.v); out.push({ ...h, byMeaning: true }); }
+  return out.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
 function searchIn(index, text, limit, boost) {
   // the same words are often searched twice in a row (interim and final, two checks on one breath)
-  const memoKey = `${text}|${limit}|${boost ? boost.book + '.' + boost.ch : ''}`;
+  const memoKey = `${text}|${limit}|${boost ? boost.book + '.' + boost.ch + (boost.only ? '!' : '') : ''}`;
   if (index.memo.text === memoKey) return index.memo.out.slice();
   let modern = text.toLowerCase();
+  for (const [re, to] of MODERN_PHRASES) modern = modern.replace(re, typeof to === 'string' ? (m) => `${m} ${to}` : to);
   modern = modern.replace(MODERN_RE, (w) => `${w} ${MODERN[w]}`);
   const q = tokens(modern).map((w) => index.vocab.get(w) ?? -1);
   const qset = [...new Set(q)].filter((w) => w >= 0 && index.idf[w] > 1.2); // ignore words in most verses
@@ -106,6 +124,7 @@ function searchIn(index, text, limit, boost) {
       const m = matched[id], s = score[id];
       score[id] = 0; matched[id] = 0; // reset the shared scratch arrays as we go
       if (m < 2) continue;
+      if (boost?.only && (refs[id][0] !== boost.book || refs[id][1] !== boost.ch)) continue;
       const t = toks[id];
       let bi = 0;
       if (qbigrams.size) for (let i = 1; i < t.length; i++) if (qbigrams.has(t[i - 1] * V + t[i])) bi += 1;

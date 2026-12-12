@@ -13,6 +13,9 @@ const isNumWord = (w) => w in UNITS || w in TEENS || w in TENS || w === 'hundred
 export function normalize(text) {
   let t = text.toLowerCase()
     .replace(/[–—]/g, '-')
+    // "he did great miracles. Chapter 2, 3, about he changed water into wine": two chapters in a row, listed in
+    // passing, not chapter 2 verse 3 of whatever was on screen (Dec 2026: put 2 Timothy 2:3 up)
+    .replace(/\bchapters? (\d{1,3}),\s*(\d{1,3})\b(?!\s*[:.]\s*\d)/g, (m, a, b) => (+b === +a + 1 ? `chapter ${a} and ${b}` : m))
     .replace(/(\d)\s*[:.]\s*(\d)/g, '$1:$2')
     .replace(/(\d)\s*-\s*(\d)/g, '$1 - $2')
     .replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(\w+)/g, '$1 $2')

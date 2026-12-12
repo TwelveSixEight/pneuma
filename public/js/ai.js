@@ -3,7 +3,7 @@
 // knowledge; local search results are passed along as hints. Jev (optional) can only choose among search results.
 // Every answer is checked against the local KJV/Strong's data before it can reach the screen.
 import { refLabel, verseText, strongsEntry, allStrongs, verseWords } from './bible.js';
-import { searchVerses, spokenTokens, searchMeaningText, meaningOf } from './search.js';
+import { searchVerses, spokenTokens, searchMeaningText, meaningOf, searchChapter } from './search.js';
 import { detectReferences, detectStrongs, phon } from './detect.js';
 
 export const ENGINES = {
@@ -20,9 +20,12 @@ const MEANING_HINT_AT = 12;  // meaning-search score worth offering as a choice 
 const WORD_TRIGGER = /\b(greek|hebrew|aramaic|original|strong'?s|lexicon|the word (?:for|used|here|translated)|transliterat)/i;
 
 /** Search hints from the transcript. `strong` = the KJV clearly matches what was said (Jev needs this). */
-export function buildCandidates(win, ctx, onScreen) {
+export function buildCandidates(win, ctx, onScreen, named = null) {
+  // a chapter he just named ("In John 16, he says, up to now you have not asked me anything") is where his next
+  // words most likely come from: its verses get the search's home boost, and its best matches are always offered
+  const home = named?.said ? named : ctx;
   // verses: search only what was just said, so an earlier quote can't crowd out a new one
-  const verses = searchVerses(win.latest, 10, ctx ? { book: ctx.book, ch: ctx.ch } : null)
+  const verses = searchVerses(win.latest, 10, home ? { book: home.book, ch: home.ch } : null)
     .filter((v) => v.score >= MIN_SEARCH_SCORE * 0.5);
   let strongVerse = verses.length && verses[0].score >= MIN_SEARCH_SCORE;
   // …and by meaning: a paraphrase shares few words with the KJV ("Paul delights in reproach" → 2 Corinthians 12:10),
@@ -35,6 +38,15 @@ export function buildCandidates(win, ctx, onScreen) {
   const kept = verses.splice(0, strongVerse ? 10 : 5);
   verses.length = 0;
   verses.push(...kept, ...byMeaning.slice(0, 5));
+  if (named?.ch) {
+    const have = new Set(verses.map((v) => `${v.book}.${v.ch}.${v.v}`));
+    const inCh = searchChapter(win.latest, named.book, named.ch, 3).filter((h) => h.score >= MIN_SEARCH_SCORE * 0.5);
+    verses.unshift(...inCh.filter((h) => !have.has(`${h.book}.${h.ch}.${h.v}`)));
+    // he named the chapter and his words fit one of its verses: worth asking Jev, even with no strong match elsewhere
+    // (the chapter on screen needs a real match: he talks around it all sermon)
+    const clear = inCh[0] && (!inCh[1] || inCh[0].score >= inCh[1].score * 1.3);
+    if (clear && (named.said || inCh[0].score >= MIN_SEARCH_SCORE)) strongVerse = true;
+  }
   if (meant[0] && (!meant[1] || meant[0].score >= meant[1].score * 1.5)) strongVerse = true; // one verse clearly fits
   // words: "Greek" may be in one sentence and the word itself in the next
   const both = `${win.context} ${win.latest}`;
@@ -323,11 +335,11 @@ Sermon so far (most recent last):
 }
 
 /** Runs one AI decision. Falls back to Gemini if Jev is unavailable. */
-export async function decide(engineKey, win, onScreen, ctx, { fallback = true } = {}) {
+export async function decide(engineKey, win, onScreen, ctx, { fallback = true, named = null } = {}) {
   const engine = ENGINES[engineKey];
   if (!engine || engine.kind === 'off') return null;
   if (win.latest.split(/\s+/).length < 3) return { skipped: true }; // "amen", "hallelujah"
-  const cands = buildCandidates(win, ctx, onScreen);
+  const cands = buildCandidates(win, ctx, onScreen, named);
   if (engine.kind === 'jev' && !cands.strong) return { skipped: true }; // Jev needs good search results
   try {
     const r = engine.kind === 'jev' ? await askJev(engine, win, onScreen, cands) : await askChat(engine, win, onScreen, cands);

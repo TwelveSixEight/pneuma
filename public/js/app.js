@@ -177,7 +177,8 @@ function show(payload, anchor = true) {
 }
 // What the projector shows: the live slide, re-worded in the chosen version (state.live itself stays KJV, which
 // detection, follow-along and the AI work from).
-const version = { key: 'KJV', base: 'KJV', temp: false, askedAt: 0 };
+const version = { key: 'KJV', base: 'KJV', temp: false, askedAt: 0, home: null };
+const TEMP_VERSION_MS = 10 * 60000; // an asked-for version lasts this long at most, even in the same chapter
 let showSeq = 0, shownPayload = null;
 function broadcast() {
   const payload = { ...(state.blank ? { blank: true } : (shownPayload || state.live || { blank: true })), theme: service.theme, font: service.font, brand: brand() };
@@ -774,9 +775,12 @@ async function runAI({ win, seq }) {
   // "Jev + Gemini": both look at the same words at once; the first confident answer goes on screen
   const engines = engineKey === 'both' ? ['jev', 'gemini'] : [engineKey];
   const onScreen = liveLabel(), ctx = state.ctx;
+  // "In John 16, he says…": the chapter he just named (else the one being preached) is searched on its own as well
+  const cue = activeCue();
+  const named = cue?.ch ? { book: cue.book, ch: cue.ch, said: true } : ctx?.ch ? { book: ctx.book, ch: ctx.ch, said: false } : null;
   try {
     await Promise.all(engines.map(async (k) => {
-      try { handleAIResult(await decide(k, win, onScreen, ctx, { fallback: engines.length === 1 }), seq, k, win); }
+      try { handleAIResult(await decide(k, win, onScreen, ctx, { fallback: engines.length === 1, named }), seq, k, win); }
       catch (err) { setAIStatus(`AI error (${k}): ${err.message.slice(0, 110)}`, true); showProblem(err, 'The AI didn’t answer', { key: 'ai', kind: 'warn' }); }
     }));
   } finally {
@@ -1030,8 +1034,14 @@ function project(it, { auto = false } = {}) {
   // whatever goes up (by him, the AI, or the operator's click) counts as shown: heard again later it never comes back
   // by itself (only a pick that was held back and never shown gets another chance, see ingest)
   { const k = itemKey(it), r = state.recent.get(k); if (r) r.shown = true; else state.recent.set(k, { at: Date.now(), confidence: 'high', shown: true }); }
-  // a version the pastor asked for is temporary: a verse said in the same breath uses it, the next one goes back to KJV
-  if (auto && it.kind === 'verse' && version.temp && Date.now() - version.askedAt > 8000) setVersion(version.base, { reshow: false });
+  // a version the pastor asked for is temporary: a verse said in the same breath uses it, and so does the rest of the
+  // passage he is reading in it; a verse elsewhere goes back to KJV. (Dec 2026: "NIV says what?" on Philippians 3:12,
+  // then 3:14 came up in KJV; "No. Go back to the NIV", and the next verse dropped it again.)
+  if (auto && it.kind === 'verse' && version.temp) {
+    const h = version.home, same = h && h.book === it.ref.book && h.ch === it.ref.ch;
+    if (Date.now() - version.askedAt <= 8000) version.home = { book: it.ref.book, ch: it.ref.ch };
+    else if (!same || Date.now() - version.askedAt > TEMP_VERSION_MS) setVersion(version.base, { reshow: false });
+  }
   if (it.kind === 'strongs' && wordMode.inVerse && !it.asCard) {
     const base = liveVerse();
     if (base && verseHas(base, it.id)) {
@@ -1405,7 +1415,10 @@ function askedVersion(text) {
     notice(`Pastor asked for ${abbr}, but it isn't available here${why}. Still showing ${VERSIONS.get(version.key)?.abbr}.`);
     return;
   }
-  if (key === version.key) { if (version.temp) version.askedAt = Date.now(); return; }
+  if (key === version.key) {
+    if (version.temp) { version.askedAt = Date.now(); const l = liveVerse(); if (l) version.home = { book: l.book, ch: l.ch }; }
+    return;
+  }
   setVersion(key, { temp: true });
 }
 // "Other translations will say goodness": the verse on screen is looked up in every version this computer has, and
@@ -1453,7 +1466,7 @@ function translationCheck(text = '') {
 function setVersion(key, { temp = false, reshow = true } = {}) {
   version.key = key;
   version.temp = temp;
-  if (temp) version.askedAt = Date.now();
+  if (temp) { version.askedAt = Date.now(); const l = liveVerse(); version.home = l ? { book: l.book, ch: l.ch } : null; }
   else { version.base = key; try { localStorage.setItem('pneuma-version', key); } catch {} } // only manual picks are remembered
   if ($('version')) $('version').value = key;
   preload(key);
