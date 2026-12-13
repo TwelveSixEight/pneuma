@@ -26,7 +26,8 @@
 - **Catches quotes and paraphrases.** “I can do all things through Christ” puts up Philippians 4:13 even though nobody named it.
 - **Shows Hebrew and Greek in the verse.** “That word *love*, in the Greek it’s *agapaō*” highlights the word on screen with the original underneath.
 - **Leaves the media team in charge.** Anything it isn’t sure of waits in the **Detected** list with the reason it waited. Turn off **Auto** to approve every slide.
-- **Runs the rest of the service.** Welcome, worship, prayer and offering slides, songs (imported from FreeShow), your logo and colours.
+- **Runs the rest of the service.** Welcome, worship, prayer and offering slides, songs, your logo and colours, and a **Media** tab for pictures and videos: announcements, sermon illustrations and moving song backgrounds, with play, pause, loop and sound controls that every TV follows.
+- **Brings your old program's library across.** Songs from EasyWorship (6/7), ProPresenter (5, 6 and 7, bundles included), OpenLP, OpenSong, FreeShow, CCLI SongSelect, ChordPro and plain text, and the pictures and videos that came with them. Drop in the files or folders; everything is read in the browser and you pick what to bring in.
 - **Needs nothing but a browser.** The projector is a browser window: drag it onto the screen, or open the projector link on any TV or laptop.
 
 Read more on the blog: [How Pneuma hears a verse](https://pneuma.twelvesixeight.com/blog/how-pneuma-hears-a-verse/) · [Isaiah 61 or Isaiah 51?](https://pneuma.twelvesixeight.com/blog/isaiah-61-or-51/) · [Hebrew and Greek, right in the verse](https://pneuma.twelvesixeight.com/blog/hebrew-and-greek-in-the-verse/)
@@ -71,6 +72,7 @@ npm run deploy
 - Local dev: `npm run dev` (reads `.dev.vars`; leave `PNEUMA_PIN` empty to skip the PIN).
 - Secrets, set once with `npx wrangler secret put NAME`: `OPENROUTER_API_KEY`, `DEEPGRAM_API_KEY`, `ASSEMBLYAI_API_KEY`, `YOUVERSION_API_KEY`, optional `NLT_API_KEY`, and `PNEUMA_PIN`.
 - **Accounts:** with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` set, churches sign in, every API call that spends credit needs a signed-in person, and each church’s slides go only to its own projector link. Without them, the shared `PNEUMA_PIN` protects the console and API (the landing page and blog stay public).
+- **Media:** pictures go to the Supabase `media` bucket; videos go to the R2 bucket `pneuma-media` (create it once with `npx wrangler r2 bucket create pneuma-media`), through `/api/media/*`, and play from `/m/<church>/<file>`. Each church can keep up to 20 GB of video. On the laptop server everything is in `library/media/`.
 - **Plans and live hours:** with accounts on, live listening is metered by the server (`src/billing.js`, `supabase/migrations/20261203000000_billing.sql`): the console holds a lease while it listens, speech tokens and AI calls need a live lease, and a church out of hours falls back to the free browser listener. Rooms are how many consoles can listen at once (Ministry: 4); screens are unlimited. Payments use Paystack (MoMo and card, in cedis): set `SUPABASE_SECRET_KEY` and `PAYSTACK_SECRET_KEY` as secrets and point the Paystack webhook at `/api/paystack/webhook`. Reminder and receipt emails go through Resend: verify the domain there and set `RESEND_API_KEY`.
 
 ## Listening

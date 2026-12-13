@@ -37,8 +37,11 @@ LIBRARY = os.path.join(ROOT, "library")
 LIBRARY_MEDIA = os.path.join(LIBRARY, "media")
 LIBRARY_SESSIONS = os.path.join(LIBRARY, "sessions")
 SESSION_ID = re.compile(r"^[a-z0-9-]{8,40}$")
-LIBRARY_FILES = {"profile": ("profile.json", dict), "slides": ("slides.json", list), "songs": ("songs.json", list)}
+LIBRARY_FILES = {"profile": ("profile.json", dict), "slides": ("slides.json", list), "songs": ("songs.json", list), "media": ("media.json", list)}
 IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/svg+xml": ".svg", "image/gif": ".gif"}
+VIDEO_TYPES = {"video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov"}
+MEDIA_TYPES = {**IMAGE_TYPES, **VIDEO_TYPES}
+MEDIA_NAME = re.compile(r"^[A-Za-z0-9_-]+\.[a-z0-9]{2,4}$")
 PORT = int(os.environ.get("PORT", "8765"))
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 SYSTEMONE_URL = "https://openrouter.ai/api/v1/systemone"
@@ -275,6 +278,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.library_post()
         if self.path == "/api/upload":
             return self.upload_post()
+        if self.path == "/api/media/delete":
+            return self.media_delete()
         if self.path.startswith("/api/sessions/"):
             return self.session_post()
         if self.path == "/api/listen-log":
@@ -397,24 +402,56 @@ class Handler(SimpleHTTPRequestHandler):
         return self.send_json(200, {"ok": True})
 
     def upload_post(self):
-        """A logo or background image: saved under library/media with a name made from its contents."""
+        """A logo, picture or video: saved under library/media with a name made from its contents. Videos (up to 4 GB)
+        are written to disk as they arrive, never held in memory."""
         kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         size = int(self.headers.get("Content-Length", 0))
-        if kind not in IMAGE_TYPES:
-            return self.send_json(400, {"error": "Use a PNG, JPG, WebP, SVG or GIF image."})
-        if size <= 0 or size > 12 * 1024 * 1024:
-            return self.send_json(400, {"error": "Images can be up to 12 MB."})
-        data = self.rfile.read(size)
-        name = hashlib.sha1(data).hexdigest()[:16] + IMAGE_TYPES[kind]
+        if kind not in MEDIA_TYPES:
+            return self.send_json(400, {"error": "Use a PNG, JPG, WebP, SVG or GIF picture, or an MP4, WebM or MOV video."})
+        limit = 4 * 1024 ** 3 if kind in VIDEO_TYPES else 12 * 1024 * 1024
+        if size <= 0 or size > limit:
+            return self.send_json(400, {"error": "Videos can be up to 4 GB." if kind in VIDEO_TYPES else "Images can be up to 12 MB."})
         os.makedirs(LIBRARY_MEDIA, exist_ok=True)
-        path = os.path.join(LIBRARY_MEDIA, name)
-        if not os.path.exists(path):
-            with open(path, "wb") as f:
-                f.write(data)
+        digest, left = hashlib.sha1(), size
+        tmp = os.path.join(LIBRARY_MEDIA, f".upload-{secrets.token_hex(6)}")
+        try:
+            with open(tmp, "wb") as f:
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 1024 * 1024))
+                    if not chunk:
+                        raise ConnectionError("upload cut short")
+                    digest.update(chunk)
+                    f.write(chunk)
+                    left -= len(chunk)
+            name = digest.hexdigest()[:16] + MEDIA_TYPES[kind]
+            path = os.path.join(LIBRARY_MEDIA, name)
+            if os.path.exists(path):
+                os.remove(tmp)
+            else:
+                os.replace(tmp, path)
+        except (OSError, ConnectionError) as err:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            return self.send_json(400, {"error": f"The upload didn’t finish ({err})."})
         return self.send_json(200, {"url": f"/library/media/{name}"})
 
+    def media_delete(self):
+        """Remove a picture or video from library/media (the console checks nothing else still uses it)."""
+        try:
+            req = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 10_000)))
+        except (ValueError, json.JSONDecodeError):
+            return self.send_json(400, {"error": "bad request"})
+        name = str(req.get("url", ""))[len("/library/media/"):] if str(req.get("url", "")).startswith("/library/media/") else ""
+        if not MEDIA_NAME.match(name):
+            return self.send_json(400, {"error": "bad media address"})
+        path = os.path.join(LIBRARY_MEDIA, name)
+        if os.path.isfile(path):
+            os.remove(path)
+        return self.send_json(200, {"ok": True})
+
     def library_media(self):
-        """Serve an uploaded image (only plain file names inside library/media)."""
+        """Serve an uploaded picture or video (only plain file names inside library/media). Videos are sent in the
+        byte ranges the browser asks for, so the projector can start playing at once and jump to any point."""
         name = self.path.split("?")[0][len("/library/media/"):]
         if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or name.startswith("."):
             return self.send_json(404, {"error": "not found"})
@@ -422,15 +459,43 @@ class Handler(SimpleHTTPRequestHandler):
         if not os.path.isfile(path):
             return self.send_json(404, {"error": "not found"})
         ext = os.path.splitext(name)[1].lower()
-        kind = {v: k for k, v in IMAGE_TYPES.items()}.get(ext, "application/octet-stream")
-        data = open(path, "rb").read()
-        self.send_response(200)
+        kind = {v: k for k, v in MEDIA_TYPES.items()}.get(ext, "application/octet-stream")
+        total = os.path.getsize(path)
+        start, end = 0, total - 1
+        rng = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+        if rng and (rng.group(1) or rng.group(2)):
+            if rng.group(1):
+                start = int(rng.group(1))
+                end = min(int(rng.group(2)), total - 1) if rng.group(2) else total - 1
+            else:
+                start = max(0, total - int(rng.group(2)))
+            if start > end or start >= total:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{total}")
+                self.end_headers()
+                return
+        self.send_response(206 if rng else 200)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")  # named by its contents: never changes
+        if rng:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
         if ext == ".svg":
             self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(left, 1024 * 1024))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the projector jumped elsewhere in the video and dropped this request
 
     def deepgram_token(self):
         """Swap the Deepgram key (kept here) for a 30-second token the browser uses to open the live connection."""

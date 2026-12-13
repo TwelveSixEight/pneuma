@@ -52,6 +52,11 @@ class_name = "SermonStore"
 tag = "v2"
 new_sqlite_classes = ["SermonStore"]
 
+# Churches' videos (pictures stay in Supabase storage): uploaded through /api/media/*, played from /m/<church>/<file>.
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "pneuma-media"
+
 [observability]
 enabled = true
 

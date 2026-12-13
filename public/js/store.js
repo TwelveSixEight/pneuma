@@ -2,9 +2,10 @@
 // its slides and its songs. Everything else in the console goes through this file, so moving to an online database
 // (Supabase or similar) means changing only load(), save() and upload() here.
 //
-//   local    the laptop server (server.py): library/profile.json, slides.json, songs.json and library/media/
-//   cloud    the hosted site with accounts (Supabase): the church's row in "libraries", images in the "media" bucket
-//   browser  hosted without accounts set up: this browser's storage, images kept as data URLs
+//   local    the laptop server (server.py): library/profile.json, slides.json, songs.json, media.json and library/media/
+//   cloud    the hosted site with accounts (Supabase): the church's row in "libraries", images in the "media" bucket,
+//            videos in Cloudflare R2 through the Worker (/api/media/*, served from /m/<church>/<file>)
+//   browser  hosted without accounts set up: this browser's storage, images kept as data URLs, no videos
 
 import { acct, startAccounts } from './account.js';
 
@@ -46,7 +47,7 @@ export async function load() {
   } catch {}
   await startAccounts(); // signs in first when this site has accounts
   if (acct.on) {
-    const { data, error } = await acct.sb.from('libraries').select('profile, slides, songs').eq('church_id', acct.church.id).maybeSingle();
+    const { data, error } = await acct.sb.from('libraries').select('profile, slides, songs, media').eq('church_id', acct.church.id).maybeSingle();
     if (error) throw new Error(error.message);
     mode = 'cloud';
     const d = data || {};
@@ -64,12 +65,12 @@ function shape(d) {
     light: { ...DEFAULT_COLORS.light, ...(profile.colors?.light || {}) },
   };
   const fresh = !(d.slides || []).length && !d.profile?.logo && !(d.songs || []).length;
-  return { profile, slides: fresh ? structuredClone(SAMPLE_SLIDES) : d.slides || [], songs: d.songs || [] };
+  return { profile, slides: fresh ? structuredClone(SAMPLE_SLIDES) : d.slides || [], songs: d.songs || [], media: d.media || [] };
 }
 
 export const where = () => ({ local: 'on this computer', cloud: `to ${acct.church?.name || 'your church'}’s account` }[mode] || 'in this browser');
 
-// part: 'profile' | 'slides' | 'songs'
+// part: 'profile' | 'slides' | 'songs' | 'media'
 export async function save(part, value) {
   if (mode === 'local') {
     const r = await fetch('/api/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [part]: value }) });
@@ -107,6 +108,64 @@ export async function upload(file, { maxW = 1920 } = {}) {
     return acct.sb.storage.from('media').getPublicUrl(path).data.publicUrl;
   }
   return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(new Error('could not read the image')); fr.readAsDataURL(blob); });
+}
+
+/* ---------------- pictures and videos for the Media library ---------------- */
+// A picture goes through upload() (scaled to the projector). A video is sent as it is: to the laptop, or online to
+// R2 in 20 MB pieces, so a 2 GB video survives a shaky connection (each piece is tried three times).
+// onProgress(fraction) as it goes. Returns the address the projector plays it from.
+const VIDEO_TYPES = /^video\/(mp4|webm|quicktime)$/;
+const PIECE = 20 * 1024 * 1024;
+export const canStoreVideo = () => mode !== 'browser';
+export async function uploadMedia(file, { onProgress = () => {} } = {}) {
+  if (!VIDEO_TYPES.test(file.type)) { const url = await upload(file); onProgress(1); return url; }
+  if (mode === 'browser') throw new Error('videos need a Pneuma account (or the laptop server): this browser can’t hold them');
+  if (mode === 'local') {
+    return new Promise((res, rej) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', '/api/upload');
+      x.setRequestHeader('Content-Type', file.type);
+      x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 && d.url ? res(d.url) : rej(new Error(d.error || `HTTP ${x.status}`)); };
+      x.onerror = () => rej(new Error('the laptop server stopped answering'));
+      x.send(file);
+    });
+  }
+  const start = await api('/api/media/start', { church: acct.church.id, type: file.type, size: file.size, name: file.name });
+  const tries = async (fn) => { for (let k = 0; ; k++) { try { return await fn(); } catch (err) { if (k >= 2 || /HTTP 4\d\d/.test(err.message)) throw err; await new Promise((r) => setTimeout(r, 1500 * (k + 1))); } } };
+  const put = async (q, body) => {
+    const r = await fetch(`/api/media/${q}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    return d;
+  };
+  const key = encodeURIComponent(start.key);
+  if (!start.uploadId) {
+    await tries(() => put(`put?key=${key}`, file));
+    onProgress(1);
+    return start.url;
+  }
+  const parts = [];
+  try {
+    for (let n = 1, at = 0; at < file.size; n++, at += PIECE) {
+      parts.push(await tries(() => put(`part?key=${key}&upload=${encodeURIComponent(start.uploadId)}&n=${n}`, file.slice(at, at + PIECE))));
+      onProgress(Math.min(1, (at + PIECE) / file.size));
+    }
+    await tries(() => api('/api/media/finish', { key: start.key, upload: start.uploadId, parts }));
+  } catch (err) {
+    api('/api/media/abort', { key: start.key, upload: start.uploadId }).catch(() => {});
+    throw err;
+  }
+  return start.url;
+}
+// take an uploaded picture or video (and its thumbnail) off the server; a failure here leaves a stray file, nothing worse
+export async function removeMedia(url) {
+  if (!url || url.startsWith('data:')) return;
+  try {
+    if (mode === 'local' && url.startsWith('/library/media/')) await api('/api/media/delete', { url });
+    else if (mode === 'cloud' && url.startsWith('/m/')) await api('/api/media/delete', { key: url.slice(3) });
+    else if (mode === 'cloud' && url.includes('/storage/v1/object/public/media/')) await acct.sb.storage.from('media').remove([decodeURIComponent(url.split('/storage/v1/object/public/media/')[1])]);
+  } catch (err) { console.warn('media not removed from storage:', err.message); }
 }
 
 async function shrink(file, maxW) {

@@ -9,6 +9,7 @@ import { ask } from './confirm.js';
 import { bibleBrowser } from './biblepane.js';
 import { verseText, refLabel } from './bible.js';
 import { uiScale, placePopover } from './scale.js';
+import { probe } from './media.js';
 
 export const LAYOUTS = [
   ['title', 'Title', 'screen'], ['verse', 'Verse', 'quote'], ['list', 'List', 'playlist'],
@@ -99,10 +100,10 @@ export function initStudio(d) {
       <div class="st-sec"><h4>Background</h4>
         <div class="se-bg" id="seBg"><button type="button" class="se-bg-img" id="bgThumb" title="Choose a picture"></button>
           <div class="se-bg-side">
-            <div class="se-bg-btns"><button type="button" id="bgUp">${icon('image', 14)}Replace</button><button type="button" class="icon-btn" id="bgDel" title="Remove the picture">${icon('trash', 14)}</button></div>
+            <div class="se-bg-btns"><button type="button" id="bgUp">${icon('image', 14)}Replace</button><button type="button" id="bgLib" title="A picture or video already in Media">${icon('layers', 14)}From Media</button><button type="button" class="icon-btn" id="bgDel" title="Remove the background">${icon('trash', 14)}</button></div>
             <label class="se-dim" id="fDim" title="Darken the picture so the words stand out"><span>Darken</span><input type="range" id="sDim" min="0" max="85" step="5"><output id="oDim"></output></label>
           </div></div>
-        <input type="file" id="bgFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        <input type="file" id="bgFile" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mov,.m4v" hidden>
       </div>
       <div class="st-sec"><h4>Logo</h4>
         <label class="switch"><input type="checkbox" id="sLogo"><span class="track"></span>Show the church logo</label>
@@ -112,7 +113,8 @@ export function initStudio(d) {
     </aside>
   </div>
   <div class="se-pop" id="fontPop" popover="auto" role="listbox" aria-label="Typeface"></div>
-  <div class="se-pop se-cpop" id="colorPop" popover="auto"></div>`;
+  <div class="se-pop se-cpop" id="colorPop" popover="auto"></div>
+  <div class="se-pop se-mpop" id="mediaPop" popover="auto" aria-label="Backgrounds from Media"></div>`;
   document.body.append(dlg);
   const q = (id) => dlg.querySelector('#' + id);
   let cur = -1;
@@ -302,10 +304,11 @@ export function initStudio(d) {
     }
     const bg = q('bgThumb');
     bg.style.backgroundImage = st.bgImage ? `url("${String(st.bgImage).replace(/"/g, '')}")` : '';
-    bg.innerHTML = st.bgImage ? '' : `${icon('plus', 14)}<span>Add a background picture</span>`;
-    q('seBg').classList.toggle('empty', !st.bgImage);
-    q('bgDel').hidden = !st.bgImage;
-    q('fDim').hidden = !st.bgImage;
+    bg.innerHTML = st.bgVideo ? `<b class="se-bg-vid">${icon('video', 12)}Moving</b>` : st.bgImage ? '' : `${icon('plus', 14)}<span>Add a background picture or video</span>`;
+    q('seBg').classList.toggle('empty', !st.bgImage && !st.bgVideo);
+    q('bgDel').hidden = !st.bgImage && !st.bgVideo;
+    q('fDim').hidden = !st.bgImage && !st.bgVideo;
+    q('bgLib').hidden = !(service.media || []).length;
     q('sDim').value = st.dim ?? 40; q('oDim').textContent = `${st.dim ?? 40}%`;
     q('sLogo').checked = mode === 'song' ? st.logo !== false : !!st.logo; // songs had the corner logo before they had a look
     q('noLogo').hidden = !!service.profile.logo;
@@ -407,11 +410,39 @@ export function initStudio(d) {
   q('bgFile').onchange = async () => {
     const f = q('bgFile').files[0]; q('bgFile').value = '';
     if (!f) return;
-    saved('Uploading picture…');
-    try { const url = await store.upload(f); style('bgImage', url); if (target().style.dim == null) style('dim', 40); fill(); changed(); }
-    catch (err) { saved('Picture not added', 'err'); showProblem(err, 'Picture not added'); }
+    const video = /^video\//.test(f.type) || /\.(mp4|m4v|mov|webm)$/i.test(f.name);
+    saved(video ? 'Uploading video…' : 'Uploading picture…');
+    try {
+      if (video) {
+        // a moving background: the video loops silently; a still from it shows while it loads
+        const t = f.type || (/\.webm$/i.test(f.name) ? 'video/webm' : /\.mov$/i.test(f.name) ? 'video/quicktime' : 'video/mp4');
+        const file = f.type ? f : new File([f], f.name, { type: t });
+        const info = await probe(file, 'video');
+        const url = await store.uploadMedia(file, { onProgress: (x) => saved(`Uploading video… ${Math.round(x * 100)}%`) });
+        const poster = info.thumb ? await store.upload(info.thumb, { maxW: 480 }).catch(() => '') : '';
+        setBg({ bgVideo: url, bgImage: poster });
+      } else setBg({ bgImage: await store.upload(f), bgVideo: '' });
+    } catch (err) { saved(video ? 'Video not added' : 'Picture not added', 'err'); showProblem(err, video ? 'Video not added' : 'Picture not added'); }
   };
-  q('bgDel').onclick = () => { style('bgImage', ''); fill(); changed(); };
+  function setBg({ bgImage, bgVideo }) {
+    style('bgImage', bgImage); style('bgVideo', bgVideo);
+    if (target().style.dim == null) style('dim', 40);
+    fill(); changed();
+  }
+  q('bgDel').onclick = () => { style('bgImage', ''); style('bgVideo', ''); fill(); changed(); };
+  // a picture or video already in the Media tab (imported from the old program, say)
+  q('bgLib').onclick = () => {
+    const items = (service.media || []).slice().sort((a, b) => (b.added || 0) - (a.added || 0));
+    q('mediaPop').innerHTML = `<div class="se-fgroup">Backgrounds from Media</div><div class="se-mgrid">${items.map((m) => `<button type="button" data-mid="${esc(m.id)}" title="${esc(m.name)}"
+      style="background-image:url('${esc(String(m.thumb || m.url).replace(/'/g, '%27'))}')">${m.kind === 'video' ? icon('video', 12) : ''}<span>${esc(m.name.replace(/\.[a-z0-9]{2,4}$/i, ''))}</span></button>`).join('')}</div>`;
+    popAt(q('mediaPop'), q('bgLib'));
+  };
+  q('mediaPop').onclick = (e) => {
+    const m = (service.media || []).find((x) => x.id === e.target.closest('[data-mid]')?.dataset.mid);
+    if (!m) return;
+    q('mediaPop').hidePopover();
+    setBg(m.kind === 'video' ? { bgVideo: m.url, bgImage: m.thumb || '' } : { bgImage: m.url, bgVideo: '' });
+  };
 
   // ---- the Bible beside the canvas: click a verse to put it on the slide (shift-click for several)
   let bible = null;

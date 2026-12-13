@@ -22,6 +22,8 @@ import { initPages, renderChurch, go, paymentReturn } from './pages.js';
 import { initQuick } from './quick.js';
 import { penLogo } from './logo.js';
 import { startTour, maybeTour } from './tour.js';
+import { initMedia, droppedFiles } from './media.js';
+import { initImporter } from './importer.js';
 import { openSec } from './layout.js'; // resizable / collapsible panels
 
 const $ = (id) => document.getElementById(id);
@@ -40,6 +42,7 @@ const state = {
   recentBooks: [],   // books shown in the last 20 minutes (to tell "John 1" from "1 John 1")
   cue: null,         // { book, at }: "come to Hebrews" with the chapter not heard yet
 };
+let mediaCtl = null; // the Media tab (js/media.js), once the console is set up
 const CUE_MS = 90000;
 const activeCue = () => (state.cue && Date.now() - state.cue.at < CUE_MS ? state.cue : null);
 // what bare "verse 4" / "chapter 10" calls refer to: the book he just sent everyone to, else the passage being preached
@@ -190,10 +193,15 @@ function broadcast() {
   const ch = globalThis.PNEUMA_CHANNEL;
   fetch(ch ? `/api/display?ch=${ch}` : '/api/display', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {});
   updateWordViewBtn();
+  mediaCtl?.mark();
   $('blankBtn').classList.toggle('active', state.blank);
   saveSession(); // don't wait for the autosave interval/beforeunload: an automated/CDP-driven reload can skip those
 }
-channel.onmessage = (e) => { if (e.data?.kind === 'hello') broadcast(); };
+channel.onmessage = (e) => {
+  if (e.data?.kind === 'hello') broadcast();
+  // a projector window that hasn't been clicked yet: its browser won't play a video's sound
+  if (e.data?.kind === 'media-muted') notify('warn', 'The video is playing without sound', 'The projector window’s browser holds back sound until that window has been clicked. Click once anywhere on the projector window and the sound comes on.', { key: 'media-muted' });
+};
 
 // What the operator did by hand in the last few minutes. The AIs read it: a verse the operator put up in place of
 // the system's pick means the system was wrong there, and blanking or a song means the sermon isn't on screen now.
@@ -2269,12 +2277,13 @@ function renderSongs() {
         <span class="song-empty-art" aria-hidden="true"><i></i><i></i><i></i>${icon('music', 22)}</span>
         <p><b>Your songs live here</b>Paste the words once. During worship, click a song and step through it with ← and →.</p>
         <div class="se-acts"><button type="button" class="primary" data-addsong>${icon('plus', 14)}Add your first song</button></div>
-        <small>Already using FreeShow? Your songs can be brought across.</small></div>`;
+        <small>Coming from EasyWorship, ProPresenter, OpenLP or FreeShow? <button type="button" class="link-btn" data-import>Bring your songs across</button></small></div>`;
   $('songSearch').closest('.filter').hidden = !all.length;
 }
 $('songSearch').oninput = renderSongs;
 $('songList').onclick = (e) => {
   if (e.target.closest('[data-clear]')) { $('songSearch').value = ''; renderSongs(); $('songSearch').focus(); return; }
+  if (e.target.closest('[data-import]')) { importer.open(); return; }
   if (e.target.closest('[data-addsong]')) { const name = $('songSearch').value.trim(); studio.openSong(name ? { category: 'song', name, lyrics: '', linesPer: 2, parts: [], style: {} } : undefined); return; }
   const ed = e.target.closest('[data-edit]');
   if (ed) { studio.openSong(service.songs[+ed.dataset.edit]); return; }
@@ -2305,7 +2314,7 @@ async function welcome() {
 async function loadService() {
   let d;
   try { d = await store.load(); } catch (err) { obDone(); showError(err, { context: 'Couldn’t load your church’s slides', actions: [{ label: 'Try again', run: loadService }] }); return; }
-  Object.assign(service, { mode: d.mode, profile: d.profile, slides: d.slides, songs: d.songs });
+  Object.assign(service, { mode: d.mode, profile: d.profile, slides: d.slides, songs: d.songs, media: d.media });
   if (acct.on ? acct.isNew : !service.profile.name) {
     try { await welcome(); } catch (err) { showProblem(err, 'Setup didn’t finish'); }
     acct.isNew = false;
@@ -2313,6 +2322,7 @@ async function loadService() {
   setPreachingNotes(service.profile.preaching);
   renderServiceButtons();
   renderSongs();
+  mediaCtl.render();
   renderSetupNudge();
   renderAccount();
   paymentReturn(); // back from Paystack (?paid=…)
@@ -2485,11 +2495,61 @@ async function deleteSong(song) {
   return commitSongs(service.songs.filter((x) => x !== song), liveSong === song ? null : liveSong);
 }
 $('addSongBtn').onclick = (e) => { e.stopPropagation(); studio.openSong(); };
+$('importSongsBtn').onclick = (e) => { e.stopPropagation(); importer.open(); };
+// songs brought across from another program (js/importer.js): one save for all of them. A song with the same name
+// as one already here is kept as it is, or with replace, swapped for the new words (keeping its look).
+async function importSongs(incoming, { replace = false } = {}) {
+  const liveSong = service.song ? service.songs[service.song.si] : null;
+  const songs = [...service.songs];
+  const at = new Map(songs.map((s, i) => [s.name.trim().toLowerCase(), i]));
+  const r = { added: 0, replaced: 0, skipped: 0 };
+  for (const s of incoming) {
+    const k = s.name.trim().toLowerCase();
+    if (at.has(k)) {
+      if (!replace) { r.skipped++; continue; }
+      const i = at.get(k);
+      songs[i] = { ...s, style: songs[i].style && Object.keys(songs[i].style).length ? songs[i].style : s.style };
+      r.replaced++;
+      continue;
+    }
+    at.set(k, songs.length);
+    songs.push(s);
+    r.added++;
+  }
+  if ((r.added || r.replaced) && !(await commitSongs(songs, liveSong))) return null;
+  if (r.added || r.replaced) noteOperator(`imported ${r.added + r.replaced} songs`);
+  return r;
+}
+// the Media tab: pictures and videos (js/media.js); the importer for churches coming from other programs
+mediaCtl = initMedia({
+  service, store, esc, icon, ask, notify, showProblem, noteOperator,
+  live: () => (!state.blank && state.live?.type === 'media' ? state.live : null),
+  putUp: (p) => { ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS; show(p); markService('media'); },
+  update: (p) => { state.live = p; broadcast(); },
+  clear: () => $('clearScreenBtn').click(),
+  openImport: (files) => importer.open(files),
+});
+const importer = initImporter({
+  service, esc, icon, importSongs, media: mediaCtl,
+  canVideo: () => store.canStoreVideo(),
+  showSec: (id) => openSec(id),
+});
+paintIcons(document.querySelector('.deck [data-sec="media"]'));
+// dropping another program's song files on the Songs tab opens the importer with them
+{
+  const songsSec = document.querySelector('.deck [data-sec="songs"]');
+  songsSec.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+  songsSec.addEventListener('drop', async (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); importer.open(await droppedFiles(e.dataTransfer)); });
+}
 
 /* ---------------- buttons & keys ---------------- */
 // "Show on TVs": screen picker (js/screens.js)
 initScreens({ button: $('openDisplay'), pop: $('screensPop'), notice });
-$('blankBtn').onclick = () => { ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS; state.blank = !state.blank; noteOperator(state.blank ? 'blanked the screen' : `unblanked (${liveName()})`); broadcast(); renderQueue(); };
+$('blankBtn').onclick = () => {
+  ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS;
+  const paused = mediaCtl?.blankChanged(!state.blank, state.live); // a video pauses while the screen is blank
+  if (paused) state.live = paused;
+  state.blank = !state.blank; noteOperator(state.blank ? 'blanked the screen' : `unblanked (${liveName()})`); broadcast(); renderQueue(); };
 $('prevBtn').onclick = () => step(-1);
 $('wordViewBtn').onclick = toggleWordView;
 $('nextBtn').onclick = () => step(1);

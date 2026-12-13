@@ -72,6 +72,12 @@
   #bgimg { position: absolute; inset: 0; background: center / cover no-repeat; opacity: 0; transition: opacity .4s; }
   #bgimg::after { content: ''; position: absolute; inset: 0; background: #000; opacity: var(--dim, .4); }
   #bgimg.on { opacity: 1; }
+  #bgimg > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  /* a picture or video from the Media library, full screen over everything */
+  #media { position: absolute; inset: 0; z-index: 5; background: #000; opacity: 0; transition: opacity .4s; pointer-events: none; }
+  #media.on { opacity: 1; }
+  #media > img, #media > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #media.cover > img, #media.cover > video { object-fit: cover; }
   /* custom slides (made in the slide editor) */
   .left { text-align: left; align-items: flex-start; }
   #stage.custom-font .title, #stage.custom-font .quote, #stage.custom-font .lead, #stage.custom-font .items, #stage.custom-font .ref,
@@ -188,6 +194,7 @@
 <div id="bgimg"></div>
 <img id="logo" alt="">
 <div id="stage" class="hidden"></div>
+<div id="media"></div>
 </div>
 <div id="hint">Projector window — drag to the projector screen and press F11 (or double-click) for full screen.</div>
 <script src="js/fonts.js"></script>
@@ -300,8 +307,19 @@
     set('--bg', cssColor(st?.bg)); set('--fg', cssColor(st?.text)); set('--accent', cssColor(st?.accent));
     frameEl.classList.toggle('custom', !!(st && (st.bg || st.text || st.accent)));
     const bg = document.getElementById('bgimg');
-    if (st?.bgImage) { bg.style.backgroundImage = `url("${cssUrl(st.bgImage)}")`; bg.style.setProperty('--dim', String((st.dim ?? 40) / 100)); bg.classList.add('on'); }
+    if (st?.bgImage || st?.bgVideo) { bg.style.backgroundImage = st.bgImage ? `url("${cssUrl(st.bgImage)}")` : ''; bg.style.setProperty('--dim', String((st.dim ?? 40) / 100)); bg.classList.add('on'); }
     else bg.classList.remove('on');
+    // a moving background: silent, looping, and left running from one part of the song to the next
+    let bv = bg.querySelector('video');
+    if (st?.bgVideo) {
+      if (bv?.dataset.src !== st.bgVideo) {
+        bv?.remove();
+        bv = Object.assign(document.createElement('video'), { muted: true, loop: true, autoplay: true, playsInline: true, src: st.bgVideo });
+        bv.dataset.src = st.bgVideo;
+        bg.prepend(bv);
+      }
+      bv.play().catch(() => {});
+    } else bv?.remove();
     if (st?.font) { globalThis.loadPneumaFont?.(st.font); stage.style.setProperty('--sfont', `'${st.font.replace(/'/g, '')}', var(--serif)`); }
     stage.classList.toggle('custom-font', !!st?.font);
   }
@@ -363,7 +381,9 @@
     if (p?.theme) { document.body.classList.toggle('light', p.theme === 'light'); document.body.classList.toggle('dark', p.theme === 'dark'); }
     if (p && 'brand' in p) applyBrand(p.brand);
     document.body.classList.toggle('blank', !p || !!p.blank);
-    if (!p || p.blank) { current = null; stage.classList.add('hidden'); slideLook(null); return; }
+    if (!p || p.blank) { current = null; stage.classList.add('hidden'); slideLook(null); hideMedia(); return; }
+    if (p.type === 'media') { current = p; hint.style.display = 'none'; stage.classList.add('hidden'); slideLook(null); showMedia(p); return; }
+    hideMedia();
     const sl = p.type === 'slide' ? p.slide || {} : null;
     const look = sl ? sl.style : p.type === 'song' ? p.style : null; // slides and songs can each have their own look
     document.body.classList.toggle('with-logo', p.type === 'offering' || p.type === 'summary' || p.type === 'qr' || (p.type === 'song' && p.style?.logo !== false) || (p.type === 'service' && p.quote)
@@ -470,6 +490,58 @@
       }
       stage.classList.remove('hidden');
     }, STILL ? 0 : 200);
+  }
+
+  // A picture or video from the console's Media library. Every TV plays the video from where the console says it is:
+  // { play: { state: 'play' | 'pause', pos: seconds, at: when pos was read, seq } }. A new seq is the operator doing
+  // something (play, pause, jump); repeats of the same seq (a theme change, a new TV joining) leave the video running.
+  const mediaEl = document.getElementById('media');
+  const SILENT = window !== window.top || STILL; // the console's own preview never makes a sound
+  let mediaKey = '', mediaSeq = null, mediaP = null;
+  function showMedia(p) {
+    mediaP = p;
+    mediaEl.classList.toggle('cover', p.fit === 'cover');
+    const key = `${p.kind}|${p.url}`;
+    if (key !== mediaKey) {
+      mediaKey = key; mediaSeq = null;
+      mediaEl.innerHTML = '';
+      if (p.kind === 'video') mediaEl.append(Object.assign(document.createElement('video'), { playsInline: true, preload: 'auto', src: p.url }));
+      else mediaEl.append(Object.assign(new Image(), { alt: '', src: p.url }));
+    }
+    mediaEl.classList.add('on');
+    const v = mediaEl.querySelector('video');
+    if (!v) return;
+    v.loop = !!p.loop;
+    v.muted = SILENT || !!p.muted || v.dataset.blocked === '1';
+    const pl = p.play || {};
+    if (pl.seq !== mediaSeq) {
+      mediaSeq = pl.seq;
+      const target = (+pl.pos || 0) + (pl.state === 'play' && pl.at ? Math.max(0, (Date.now() - pl.at) / 1000) : 0);
+      const seek = () => {
+        const d = v.duration;
+        let t = target;
+        if (isFinite(d) && d > 0) t = p.loop ? t % d : Math.min(t, Math.max(0, d - 0.05));
+        if (Math.abs(v.currentTime - t) > 0.4) v.currentTime = t;
+      };
+      if (v.readyState >= 1) seek(); else v.addEventListener('loadedmetadata', seek, { once: true });
+    }
+    if (pl.state === 'play') {
+      v.play().catch((err) => {
+        if (err.name !== 'NotAllowedError' || v.muted) return;
+        // this window hasn't been clicked yet, so the browser won't play sound: play silently, tell the console,
+        // and let the sound through at the first click on this window
+        v.dataset.blocked = '1'; v.muted = true; v.play().catch(() => {});
+        ch.postMessage({ kind: 'media-muted' });
+        addEventListener('pointerdown', () => { v.dataset.blocked = ''; v.muted = SILENT || !!mediaP?.muted; }, { once: true });
+      });
+    } else v.pause();
+  }
+  function hideMedia() {
+    if (!mediaKey) return;
+    mediaEl.classList.remove('on');
+    mediaEl.querySelector('video')?.pause();
+    const k = mediaKey;
+    setTimeout(() => { if (mediaKey === k && !mediaEl.classList.contains('on')) { mediaEl.innerHTML = ''; mediaKey = ''; } }, 600); // stop downloading it
   }
 
   // Slides arrive two ways: from a console in this browser (instant), and through the server (projector on another

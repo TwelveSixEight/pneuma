@@ -15,6 +15,8 @@
  *   /api/display/stream    SSE stream of slides (Durable Object relay)
  *   /api/summary           AI sermon summary (title, key points, references)
  *   /api/sermon            publish the sermon page the QR code opens (/s/<id>, src/sermon.js)
+ *   /api/media/*           upload a church's videos to R2 (start, put, part, finish, abort, delete)
+ *   /m/<church>/<file>     play them back (public, like the pictures in Supabase: TVs don't sign in)
  *
  * Keys live in Worker secrets and never reach the browser.
  *
@@ -522,6 +524,9 @@ export default {
     if (path === "/api/nlt/passage" && request.method === "GET") return handleNlt(request, env, url);
     if (path === "/api/display/stream" && request.method === "GET") return handleDisplayStream(request, env, channelOf(url, accounts));
 
+    if (path.startsWith("/api/media/")) return handleMedia(request, env, path.slice("/api/media/".length), url, user);
+    if (path.startsWith("/m/") && (request.method === "GET" || request.method === "HEAD")) return serveMedia(request, env, decodeURIComponent(path.slice(3)));
+
     if (path.startsWith("/api/")) {
       if (request.method !== "POST") return json({ error: "not found" }, 404);
       if (path === "/api/ai") return handleAI(request, env);
@@ -610,6 +615,114 @@ async function signedInUser(request, env) {
   } catch {
     return null;
   }
+}
+
+/* ---------------- videos (R2) ---------------- */
+// Pictures go straight from the console to Supabase storage. Videos are too big for that, so they go to R2 through
+// here: in one request up to 20 MB, else as a multipart upload in 20 MB pieces. Each church has its own folder
+// (<church id>/…) that only its members can write to, and up to MEDIA_QUOTA bytes in it.
+const MEDIA_QUOTA = 20 * 1024 ** 3;
+const MEDIA_MAX = 4 * 1024 ** 3;
+const VIDEO_EXT = { "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov" };
+const MEDIA_KEY = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[a-z0-9]{8,40}\.(mp4|webm|mov)$/;
+const members = new Map(); // "<user>:<church>" → until when we trust it (Supabase answers with the person's own rights)
+
+async function isMemberOf(env, user, church) {
+  if (!user || !/^[0-9a-f-]{36}$/.test(church || "")) return false;
+  const k = `${user.sub}:${church}`;
+  if ((members.get(k) || 0) > Date.now()) return true;
+  const r = await fetch(`${env.SUPABASE_URL}/rest/v1/churches?id=eq.${church}&select=id`, {
+    headers: { apikey: env.SUPABASE_PUBLISHABLE_KEY, Authorization: `Bearer ${user.token}` },
+  });
+  const ok = r.ok && (await r.json()).length > 0;
+  if (ok) members.set(k, Date.now() + 5 * 60_000);
+  return ok;
+}
+
+async function churchBytes(env, church) {
+  let total = 0, cursor;
+  do {
+    const page = await env.MEDIA.list({ prefix: `${church}/`, cursor, limit: 1000 });
+    for (const o of page.objects) total += o.size;
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return total;
+}
+
+async function handleMedia(request, env, op, url, user) {
+  if (!env.MEDIA || !user) return json({ error: "Videos need a Pneuma account on this site." }, 400);
+  const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+  const key = String(body.key || url.searchParams.get("key") || "");
+  if (op === "start" && request.method === "POST") {
+    const type = String(body.type || ""), size = +body.size || 0;
+    if (!VIDEO_EXT[type]) return json({ error: "Use an MP4, WebM or MOV video." }, 400);
+    if (size <= 0 || size > MEDIA_MAX) return json({ error: "Videos can be up to 4 GB." }, 400);
+    if (!(await isMemberOf(env, user, body.church))) return json({ error: "You’re not a member of that church." }, 403);
+    const used = await churchBytes(env, body.church);
+    if (used + size > MEDIA_QUOTA) {
+      return json({ error: `Your church’s videos would pass ${MEDIA_QUOTA / 1024 ** 3} GB (${(used / 1024 ** 3).toFixed(1)} GB used). Delete some you no longer play first.` }, 413);
+    }
+    const id = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const k = `${body.church}/${id}.${VIDEO_EXT[type]}`;
+    const out = { key: k, url: `/m/${k}` };
+    if (size > 20 * 1024 * 1024) out.uploadId = (await env.MEDIA.createMultipartUpload(k, { httpMetadata: { contentType: type } })).uploadId;
+    return json(out);
+  }
+  const m = MEDIA_KEY.exec(key);
+  if (!m) return json({ error: "bad media address" }, 400);
+  if (!(await isMemberOf(env, user, m[1]))) return json({ error: "You’re not a member of that church." }, 403);
+  const type = Object.keys(VIDEO_EXT).find((t) => VIDEO_EXT[t] === m[2]);
+  if (op === "put" && request.method === "PUT") {
+    const len = +request.headers.get("Content-Length") || 0;
+    if (len <= 0 || len > 21 * 1024 * 1024) return json({ error: "send larger videos in pieces" }, 400);
+    await env.MEDIA.put(key, await request.arrayBuffer(), { httpMetadata: { contentType: type } }); // ≤ 21 MB: R2 needs its length up front
+    return json({ ok: true });
+  }
+  if (op === "part" && request.method === "PUT") {
+    const n = +url.searchParams.get("n");
+    if (!(n >= 1 && n <= 10000)) return json({ error: "bad piece number" }, 400);
+    if ((+request.headers.get("Content-Length") || 0) > 21 * 1024 * 1024) return json({ error: "pieces are 20 MB at most" }, 400);
+    const part = await env.MEDIA.resumeMultipartUpload(key, url.searchParams.get("upload") || "").uploadPart(n, await request.arrayBuffer());
+    return json({ partNumber: part.partNumber, etag: part.etag });
+  }
+  if (op === "finish" && request.method === "POST") {
+    const parts = (body.parts || []).map((p) => ({ partNumber: +p.partNumber, etag: String(p.etag) }));
+    await env.MEDIA.resumeMultipartUpload(key, String(body.upload || "")).complete(parts);
+    return json({ ok: true });
+  }
+  if (op === "abort" && request.method === "POST") {
+    await env.MEDIA.resumeMultipartUpload(key, String(body.upload || "")).abort().catch(() => {});
+    return json({ ok: true });
+  }
+  if (op === "delete" && request.method === "POST") {
+    await env.MEDIA.delete(key);
+    return json({ ok: true });
+  }
+  return json({ error: "not found" }, 404);
+}
+
+// a video, in whatever byte range the player asks for (it seeks by asking for a later range)
+async function serveMedia(request, env, key) {
+  if (!env.MEDIA || !MEDIA_KEY.test(key)) return new Response("not found", { status: 404 });
+  const obj = await env.MEDIA.get(key, { range: request.headers, onlyIf: request.headers });
+  if (!obj) return new Response("not found", { status: 404 });
+  const h = new Headers();
+  obj.writeHttpMetadata(h);
+  h.set("etag", obj.httpEtag);
+  h.set("Accept-Ranges", "bytes");
+  h.set("Cache-Control", "public, max-age=31536000, immutable");
+  if (!("body" in obj)) return new Response(null, { status: 304, headers: h });
+  const body = request.method === "HEAD" ? null : obj.body;
+  if (request.headers.has("Range") && obj.range) {
+    const r = obj.range;
+    const offset = "suffix" in r ? obj.size - r.suffix : r.offset || 0;
+    const length = "suffix" in r ? r.suffix : r.length ?? obj.size - offset;
+    h.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${obj.size}`);
+    h.set("Content-Length", String(length));
+    return new Response(body, { status: 206, headers: h });
+  }
+  h.set("Content-Length", String(obj.size));
+  return new Response(body, { headers: h });
 }
 
 /* ---------------- projector relay (Durable Object) ---------------- */
