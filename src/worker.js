@@ -470,9 +470,13 @@ const sentryOptions = (env) => ({
   environment: env.ENVIRONMENT || "production",
   release: env.RELEASE ? `pneuma@${env.RELEASE}` : undefined,
   sendDefaultPii: false,
-  tracesSampler: ({ name, parentSampled }) => {
+  // request bodies hold what the pastor said (the AI requests): never sent
+  dataCollection: { httpBodies: [], userInfo: false },
+  debug: env.SENTRY_DEBUG === "1",
+  tracesSampler: ({ attributes = {}, parentSampled }) => {
     if (parentSampled !== undefined) return parentSampled ? 1 : 0;
-    return /^POST \/api\/(ai|jev|stt|summary|sermon)\b/.test(name || "") ? 0.2 : 0;
+    const path = attributes["url.path"] || "", method = attributes["http.request.method"];
+    return method === "POST" && /^\/api\/(ai|jev|stt|summary|sermon)\b/.test(path) ? 0.2 : 0;
   },
 });
 
