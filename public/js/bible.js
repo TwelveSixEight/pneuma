@@ -116,7 +116,10 @@ export function versePayload(ref, maxVerses = 6) {
   const v1 = ref.v1 || 1;
   const v2 = Math.min(ref.v2 || v1, v1 + maxVerses - 1, verseCount(ref.book, ref.ch));
   const verses = [];
-  for (let v = v1; v <= v2; v++) verses.push({ n: v, t: verseText(ref.book, ref.ch, v) });
+  for (let v = v1; v <= v2; v++) {
+    const add = addedRanges(ref.book, ref.ch, v); // printed in italics, as the KJV prints them
+    verses.push({ n: v, t: verseText(ref.book, ref.ch, v), ...(add.length ? { add } : {}) });
+  }
   // whole: a bare chapter ("Hebrews 10") shown from its first verses; a verse he names next replaces it
   return { type: 'verse', ref: { ...ref, v1, v2 }, label: refLabel({ ...ref, v1, v2 }), verses, translation: 'KJV', whole: !ref.v1 };
 }
@@ -162,12 +165,25 @@ export async function loadTags() {
   if (!tags) { try { tags = await (await fetch('data/tags.json')).json(); } catch { tags = null; } }
   return !!tags;
 }
-/** words of a verse with their Strong's ids: [{ w: 'And', id: 'G2532', start, end }] */
+/** words of a verse with their Strong's ids: [{ w: 'And', id: 'G2532', start, end, added }]
+ * added: the KJV translators supplied the word (printed in italics): no Hebrew or Greek word stands behind it */
 export function verseWords(book, ch, v) {
   const text = verseText(book, ch, v) || '';
   const nums = (tags?.[book]?.[ch - 1]?.[v - 1] || '').split(',');
   const L = isOT(book) ? 'H' : 'G';
-  return [...text.matchAll(WORD_RE)].map((m, i) => ({ w: m[0], id: nums[i] ? L + nums[i] : null, start: m.index, end: m.index + m[0].length }));
+  return [...text.matchAll(WORD_RE)].map((m, i) => {
+    const n = nums[i] || '', num = n.replace('+', '');
+    return { w: m[0], id: num ? L + num : null, start: m.index, end: m.index + m[0].length, added: n.startsWith('+') };
+  });
+}
+/** the translators' added words of a verse as character ranges of its text, one per run: [[start, end]] */
+export function addedRanges(book, ch, v) {
+  const out = [];
+  verseWords(book, ch, v).forEach((x, i, all) => {
+    if (!x.added) return;
+    if (i > 0 && all[i - 1].added) out[out.length - 1][1] = x.end; else out.push([x.start, x.end]);
+  });
+  return out;
 }
 /** where a Strong's word appears in a verse: groups of word indexes (a phrase like "only begotten" is one group) */
 export function findWord(book, ch, v, id) {
@@ -206,7 +222,8 @@ export function wordVersePayload(ref, id, { focus = null, swap = '' } = {}) {
       pos = end;
     });
     parts.push({ t: text.slice(pos) });
-    verses.push({ n: v, parts, count: groups.length });
+    const add = addedRanges(ref.book, ref.ch, v);
+    verses.push({ n: v, parts, count: groups.length, ...(add.length ? { add } : {}) });
   }
   if (!verses.length) return null;
   const vs = verses.map((x) => x.n);
@@ -220,7 +237,7 @@ export function wordVersePayload(ref, id, { focus = null, swap = '' } = {}) {
   return {
     type: 'wordverse', id, ref: shown, label: refLabel(shown), translation: 'KJV',
     lang: id[0] === 'G' ? 'Greek' : 'Hebrew', l: e.l, x: e.x, p: e.p, g: lx?.g || '', k: e.k, note,
-    verses: verses.map(({ n, parts }) => ({ n, parts })), swap,
+    verses: verses.map(({ n, parts, add }) => ({ n, parts, ...(add ? { add } : {}) })), swap,
   };
 }
 /** English words this Strong's word can mean (KJV renderings + lexicon + definition), for checking a spoken swap */

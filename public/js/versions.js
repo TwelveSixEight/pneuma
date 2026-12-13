@@ -80,7 +80,7 @@ export async function inVersion(payload, key) {
   const verses = payload.verses.map((x, i) => {
     if (texts[i]) return { n: x.n, t: texts[i] };
     kjvFill = true;
-    return { n: x.n, t: verseText(book, ch, x.n), kjv: true };
+    return { n: x.n, t: verseText(book, ch, x.n), kjv: true, ...(x.add ? { add: x.add } : {}) };
   });
   return { ...payload, verses, translation: kjvFill ? `${v.abbr} · KJV where ${v.abbr} omits a verse` : v.abbr };
 }

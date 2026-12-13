@@ -1,4 +1,4 @@
-import { BOOKS, loadData, versePayload, strongsPayload, refLabel, verseCount, chapterCount, strongsEntry, verseText, loadTags, verseWords, wordVersePayload, meaningsOf, findWord, loadXrefs, xrefsOf, verseId, refOfId, isOT } from './bible.js';
+import { BOOKS, loadData, versePayload, addedRanges, strongsPayload, refLabel, verseCount, chapterCount, strongsEntry, verseText, loadTags, verseWords, wordVersePayload, meaningsOf, findWord, loadXrefs, xrefsOf, verseId, refOfId, isOT } from './bible.js';
 import { detectReferences, detectStrongs, NEXT_RE, normalize, bookCue } from './detect.js';
 import { decide, ENGINES, onScreenWords, anticipate, askWord, WORD_CUE, setPreachingNotes } from './ai.js';
 import * as store from './store.js';
@@ -44,6 +44,7 @@ const state = {
   shown: new Map(),  // verses put on screen this sermon → times (helps find the main text)
   recentBooks: [],   // books shown in the last 20 minutes (to tell "John 1" from "1 John 1")
   cue: null,         // { book, at }: "come to Hebrews" with the chapter not heard yet
+  out: null,         // words of the verse he is reading that he ruled out ("not in the original"): { book, ch, verses: { n: [[start, end]] }, words }
 };
 let mediaCtl = null; // the Media tab (js/media.js), once the console is set up
 const CUE_MS = 90000;
@@ -58,7 +59,7 @@ function saveSession() {                  // before loadSession() runs — never
   if (!sessionLoaded) return;
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify({
-      live: state.live, blank: state.blank, ctx: state.ctx, items: state.items, word: state.word || null,
+      live: state.live, blank: state.blank, ctx: state.ctx, items: state.items, word: state.word || null, out: state.out,
       shown: [...state.shown], recentBooks: state.recentBooks, recent: [...state.recent],
       finals: ai.finals, auto: $('auto').checked,
       transcript: transcript.innerHTML,
@@ -87,6 +88,7 @@ function loadSession() {
   transcript.querySelectorAll('.interim').forEach((el) => el.remove()); // grey is transient: never restore it stale
   if (saved.live) {
     if (saved.live.type === 'wordverse' && saved.word) state.word = saved.word; // show() leaves state.word alone for this type
+    state.out = saved.out || null;
     record.paused = true; // putting back what was already on screen isn't something new to record
     show(saved.live, false); // re-renders through the chosen version; anchor=false leaves ctx (already restored) alone
     record.paused = false;
@@ -99,7 +101,7 @@ function loadSession() {
 const EMPTY_TRANSCRIPT = $('transcript').innerHTML, EMPTY_QUEUE = $('queue').innerHTML;
 function wipeLive() {
   Object.assign(state, { live: null, blank: false, ctx: null, cue: null, items: [], recentBooks: [] });
-  state.recent = new Map(); state.shown = new Map(); state.word = null;
+  state.recent = new Map(); state.shown = new Map(); state.word = null; state.out = null;
   showSeq++; shownPayload = null; // the version-rewritten copy of the slide is what the TVs were still being sent
   lastWordBase = null;
   ai.finals = [];
@@ -144,6 +146,7 @@ const isVerseLike = (p) => p?.type === 'verse' || p?.type === 'wordverse';
 // so a look-alike verse elsewhere (Revelation 3:20) can't pull "verse 3" / "chapter 5" away from the announced book.
 /** why: who or what changed the screen, kept in the session record ({ by: 'operator' }, { by: 'AI', engine, confidence }…) */
 function show(payload, anchor = true, why = { by: 'operator' }) {
+  payload = withOut(payload);
   // a verse in the book he just sent everyone to is the new passage, however it was found
   if (isVerseLike(payload) && activeCue()?.book === payload.ref?.book) anchor = true;
   if (isVerseLike(payload) && anchor) state.cue = null;
@@ -317,6 +320,18 @@ function inHisWords(evidence, english, fresh) {
   const evSet = new Set(ev);
   return found >= 0.8 && wordsOf(english).every((w) => evSet.has(w));
 }
+// A translation ties two things together: the word (its English in the verse, or the original he names: "that word
+// presence, paniym…") and what he says it means. Both must be in what he said. A word alone ("…as if it were of air",
+// a mishearing of the verse he is reading) names nothing, so it renders nothing.
+const plain = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+function namesTheWord(evidence, id, base, english) {
+  const said = wordsOf(evidence).filter((w) => !wordsOf(english).includes(w)).map(plain);
+  const english_ = new Set();
+  for (let v = base.v1; v <= (base.v2 || base.v1); v++) for (const x of verseWords(base.book, base.ch, v)) if (x.id === id) english_.add(plain(x.w));
+  const orig = plain(strongsEntry(id)?.x);
+  const near = (a, b) => a.length >= 3 && b.length >= 3 && (a === b || (Math.abs(a.length - b.length) <= 1 && [...a].filter((c, i) => c === b[i]).length >= Math.max(a.length, b.length) - 1));
+  return said.some((w) => english_.has(w) || near(w, orig));
+}
 function wordSwapCheck(text = '') {
   const base = liveVerse();
   if (!base || !aiOn() || !$('auto').checked) return;
@@ -340,15 +355,21 @@ function wordSwapCheck(text = '') {
   const fresh = all.slice(-n).join(' '), context = all.slice(-n - FRESH_CONTEXT, -n).join(' ');
   const highlighted = study ? `${state.live.verses.flatMap((v) => v.parts.filter((x) => x.hl).map((x) => x.t)).join(' ')}=${state.word.id}${state.word.swap ? `, shown as "${state.word.swap}"` : ''}` : '';
   const asked = refLabel(base);
-  askWord({ verse: `${asked}: ${verse.join(' ')}`, words: liveWordList(), highlighted, context, fresh })
+  askWord({ verse: `${asked}: ${verse.join(' ')}`, words: liveWordList(), added: liveAdded(base), out: state.out?.words?.join(' | ') || '', highlighted, context, fresh })
     .then((r) => {
       const now = liveVerse();
       const note = (did) => record.event('word', { verse: asked, id: r.id, reading: r.kind, english: r.english, evidence: r.evidence, confidence: +r.confidence.toFixed(2), ms: r.ms, did });
       if (!now || refLabel(now) !== asked) return note('verse changed meanwhile');
       if (r.kind === 'idea' || r.kind === 'none') return note('nothing');
       if (r.confidence < SWAP_SURE) return note(`not sure enough (needs ${SWAP_SURE * 100}%)`);
+      if (r.kind === 'not_in_original') {
+        if (!inHisWords(r.evidence, '', fresh)) return note('ignored: not in what he just said');
+        const gone = ruleOut(r.english, { by: 'word study', heard: 'he said these words are not in the original', confidence: r.confidence, evidence: r.evidence });
+        return note(gone === true ? 'already ruled out' : gone ? `ruled out “${gone}”` : 'no added words of the verse there');
+      }
       if (!strongsEntry(r.id) || !verseHas(now, r.id)) return note('not a word of this verse');
       if (!inHisWords(r.evidence, r.kind === 'translation' ? r.english : '', fresh)) return note('ignored: not in what he just said');
+      if (r.kind === 'translation' && !namesTheWord(r.evidence, r.id, now, r.english)) return note('ignored: he did not say which word it translates');
       const why = { by: 'word study', heard: r.kind === 'translation' ? 'he translated the word' : 'he spoke of the original word', confidence: r.confidence, evidence: r.evidence };
       const did = [];
       // the word he's explaining isn't up yet: put the word study up (the rules or the main AI may have got there first)
@@ -382,6 +403,54 @@ function setSwap(word, why) {
   if (state.live?.type !== 'wordverse' || !state.word || !word || word === state.word.swap) return false;
   showWord(state.word.base, state.word.id, { swap: word, focus: state.word.focus, why });
   return true;
+}
+
+// Words the KJV translators added (its italics: no Hebrew or Greek word stands behind them) that he rules out:
+// "as if it were of… is not in the original, read it without". They leave the verse as he reads it, in every view of
+// it (the verse, a word study in it), until the screen moves to another verse. Only words with nothing behind them in
+// the original can go, and only where they touch the translators' italics: what is in the Hebrew or Greek stays.
+/** the run of the live verse's words he names, made only of words with no original behind them, holding an added one */
+function ruledOutRun(words) {
+  const base = liveVerse(), said = new Set(wordsOf(words));
+  if (!base || !said.size) return null;
+  let best = null;
+  for (let v = base.v1; v <= (base.v2 || base.v1); v++) {
+    const ws = verseWords(base.book, base.ch, v);
+    for (let i = 0; i < ws.length; i++) {
+      let j = i;
+      while (j < ws.length && !ws[j].id && said.has(ws[j].w.toLowerCase().replace(/['’]/g, ''))) j++;
+      const run = ws.slice(i, j);
+      if (run.some((x) => x.added) && (!best || run.length > best.run.length)) best = { v, run };
+    }
+  }
+  if (!best) return null;
+  const text = verseText(base.book, base.ch, best.v), a = best.run[0].start;
+  let b = best.run[best.run.length - 1].end;
+  while (/\s/.test(text[b] || '')) b++; // the space after it closes up with it
+  return { book: base.book, ch: base.ch, v: best.v, range: [a, b], words: text.slice(a, b).trim() };
+}
+function ruleOut(words, why) {
+  if (!isVerseLike(state.live) || !/^KJV/.test(state.live.translation || '')) return null; // only the KJV prints them
+  const r = ruledOutRun(words);
+  if (!r) return null;
+  const o = state.out?.book === r.book && state.out?.ch === r.ch ? state.out : { book: r.book, ch: r.ch, verses: {}, words: [] };
+  const have = o.verses[r.v] || [];
+  if (have.some(([a, b]) => r.range[0] >= a && r.range[1] <= b)) return true; // already out
+  state.out = { ...o, verses: { ...o.verses, [r.v]: [...have, r.range] }, words: [...o.words, r.words] };
+  if (state.live?.type === 'wordverse' && state.word) showWord(state.word.base, state.word.id, { swap: state.word.swap, focus: state.word.focus, why });
+  else show(versePayload(state.live.ref), false, why);
+  return r.words;
+}
+/** a verse payload as he is reading it: without the words he ruled out (KJV text only: other versions have no italics) */
+function withOut(p) {
+  if (!isVerseLike(p)) return p;
+  const o = state.out, here = (v) => o && p.ref?.book === o.book && p.ref?.ch === o.ch && o.verses[v.n];
+  if (!p.verses.some(here)) {
+    state.out = null; // the screen moved to another verse: the next one is read as printed
+    return p;
+  }
+  const kjv = (v) => (v.t ?? v.parts.map((x) => x.t).join('')) === verseText(o.book, o.ch, v.n);
+  return { ...p, verses: p.verses.map((v) => (here(v) && kjv(v) ? { ...v, out: o.verses[v.n] } : v)) };
 }
 
 // "John 1 from verse 1 to 9" while preaching 1 John: the "1"/"first" is easily lost by the listener (and the AI),
@@ -798,6 +867,15 @@ function liveWordList() {
   }
   return out.join(', ');
 }
+/** the KJV's italics in the verse on screen: "if it were of" (Lamentations 2:6) */
+function liveAdded(r) {
+  const out = [];
+  for (let v = r.v1; v <= Math.min(r.v2 || r.v1, r.v1 + 2); v++) {
+    const t = verseText(r.book, r.ch, v);
+    for (const [a, b] of addedRanges(r.book, r.ch, v)) out.push(`"${t.slice(a, b)}"`);
+  }
+  return out.join(', ');
+}
 function nextVerses() {
   const r = isVerseLike(state.live) && !state.blank ? (state.word?.base || state.live.ref) : null;
   if (!r) return '';
@@ -812,7 +890,7 @@ function liveLabel() {
   if (['song', 'service', 'offering', 'logo', 'slide'].includes(state.live.type)) return '';
   if (state.live.type === 'strongs') return `Strong's ${state.live.id}`;
   if (state.live.type === 'wordverse') return `${state.live.label}, with the word ${state.live.id} (${state.live.x}) highlighted${state.live.swap ? `, shown as "${state.live.swap}"` : ''}`;
-  return `${state.live.label} — "${state.live.verses.map((v) => v.t).join(' ').slice(0, 300)}"`;
+  return `${state.live.label} — "${state.live.verses.map((v) => v.t).join(' ').slice(0, 300)}"${state.out?.words?.length ? ` (read without "${state.out.words.join('", "')}")` : ''}`;
 }
 function setAIStatus(text, isError = false) {
   $('aiStatus').textContent = text;

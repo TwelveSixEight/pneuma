@@ -153,6 +153,14 @@
   .swapped .hl .orig { position: absolute; left: 50%; transform: translateX(-50%); top: -.85em; font-size: .42em;
     color: var(--muted); text-decoration: line-through; white-space: nowrap; }
   .swapped .hl .new { max-width: 12em; opacity: 1; }
+  /* the KJV's italics: words the translators added, with no Hebrew or Greek word behind them. Words the preacher rules
+     out ("that's not in the original, read it without") are struck and close up, then stay out of the verse. */
+  .text .add { font-style: italic; }
+  .text .out { display: none; }
+  .text .out.going { display: inline-block; white-space: pre; overflow: hidden; vertical-align: bottom;
+    animation: ruleout 1.4s ease forwards; }
+  @keyframes ruleout { 0% { max-width: 30em; opacity: 1; } 35% { max-width: 30em; opacity: .6; text-decoration: line-through; }
+    100% { max-width: 0; opacity: 0; text-decoration: line-through; } }
   .wordbar { display: flex; align-items: center; gap: 2cqw; margin-top: 5.5cqh; padding-top: 3cqh; border-top: 1px solid var(--line); }
   .wordbar .wl { font-size: calc(4.4 * var(--u)); line-height: 1; color: var(--fg); }
   .wordbar .wmeta { display: grid; gap: .8cqh; min-width: 0; }
@@ -271,10 +279,35 @@
   const sameWordSlide = (a, b) => a && b && a.type === 'wordverse' && b.type === 'wordverse' && a.id === b.id
     && a.label === b.label && JSON.stringify(a.verses.map((v) => v.parts.length)) === JSON.stringify(b.verses.map((v) => v.parts.length));
 
+  // a piece of a verse's text starting at character `at`, with its added words in italics and the ruled-out ones marked
+  const inside = (rs, i) => (rs || []).some(([a, b]) => i >= a && i < b);
+  function marked(t, at, v) {
+    if (!v.add?.length && !v.out?.length) return esc(t);
+    return t.replace(/([A-Za-z]+(?:['’][A-Za-z]+)*)(\s*)|[^A-Za-z]+/g, (m, w, sp, off) => {
+      if (!w) return esc(m);
+      const i = at + off, cls = [inside(v.add, i) && 'add', inside(v.out, i) && 'out'].filter(Boolean).join(' ');
+      return cls ? `<span class="${cls}" data-at="${i}">${esc(m)}</span>` : esc(m);
+    });
+  }
+  const verseBody = (p) => p.verses.map((v) => (p.verses.length > 1 ? `<sup>${v.n}</sup>` : '') + marked(v.t, 0, v)).join(' ');
+  function wordVerseBody(p) {
+    return p.verses.map((v) => {
+      let at = 0;
+      return (p.verses.length > 1 ? `<sup>${v.n}</sup>` : '') + v.parts.map((x) => {
+        const h = x.hl ? `<span class="hl"><span class="orig">${esc(x.t)}</span><span class="new">${esc(p.swap || '')}</span></span>` : marked(x.t, at, v);
+        at += x.t.length;
+        return h;
+      }).join('');
+    }).join(' ');
+  }
+  // the same verse on screen with only its ruled-out words changed: redraw the text in place, the new ones closing up
+  const textOf = (p) => JSON.stringify(p.verses.map((v) => [v.n, v.t ?? v.parts.map((x) => x.t).join('')]));
+  const sameVerseNewOut = (a, b) => a && b && a.type === b.type && (b.type === 'verse' || (b.type === 'wordverse' && sameWordSlide(a, b) && a.swap === b.swap))
+    && a.label === b.label && a.translation === b.translation && textOf(a) === textOf(b)
+    && JSON.stringify(a.verses.map((v) => v.out || [])) !== JSON.stringify(b.verses.map((v) => v.out || []));
+
   function wordVerseHTML(p) {
-    const body = p.verses.map((v) => (p.verses.length > 1 ? `<sup>${v.n}</sup>` : '') + v.parts.map((x) => (x.hl
-      ? `<span class="hl"><span class="orig">${esc(x.t)}</span><span class="new">${esc(p.swap || '')}</span></span>`
-      : esc(x.t))).join('')).join(' ');
+    const body = wordVerseBody(p);
     return `${refHTML(p.label, p.translation)}
       <div class="text ${p.swap ? 'swapped' : ''}">${body}</div>
       <div class="wordbar"><span class="wl ${langCls(p.lang)}" dir="${p.lang === 'Hebrew' ? 'rtl' : 'ltr'}">${esc(p.l)}</span>
@@ -388,6 +421,13 @@
     const look = sl ? sl.style : p.type === 'song' ? p.style : null; // slides and songs can each have their own look
     document.body.classList.toggle('with-logo', p.type === 'offering' || p.type === 'summary' || p.type === 'qr' || (p.type === 'song' && p.style?.logo !== false) || (p.type === 'service' && p.quote)
       || !!(sl && sl.style?.logo && !['title', 'logo'].includes(sl.layout || 'title')));
+    if (sameVerseNewOut(current, p) && !stage.classList.contains('hidden')) {
+      const text = stage.querySelector('.text'), before = new Set([...text.querySelectorAll('.out')].map((el) => el.dataset.at));
+      text.innerHTML = p.type === 'verse' ? verseBody(p) : wordVerseBody(p);
+      text.querySelectorAll('.out').forEach((el) => { if (!before.has(el.dataset.at) && !STILL) el.classList.add('going'); });
+      current = p;
+      return;
+    }
     // same verse and word, new meaning: swap the word in place instead of redrawing the slide
     if (sameWordSlide(current, p) && !stage.classList.contains('hidden')) {
       const text = stage.querySelector('.text');
@@ -463,8 +503,7 @@
       } else if (p.type === 'logo') {
         stage.innerHTML = `<div class="logo-screen">${LOGO ? `<img class="slogo" src="${esc(LOGO)}" alt="${esc(p.name)}">` : `<div class="title">${esc(p.name || '')}</div>`}</div>`;
       } else if (p.type === 'verse') {
-        const body = p.verses.map((v) => (p.verses.length > 1 ? `<sup>${v.n}</sup>` : '') + esc(v.t)).join(' ');
-        stage.innerHTML = `${refHTML(p.label, p.translation)}<div class="text">${body}</div>`;
+        stage.innerHTML = `${refHTML(p.label, p.translation)}<div class="text">${verseBody(p)}</div>`;
         fit(stage.querySelector('.text'), Math.round(frameW() * 0.046), 16);
       } else if (p.type === 'wordverse') {
         stage.innerHTML = wordVerseHTML(p);

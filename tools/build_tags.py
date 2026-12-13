@@ -7,6 +7,8 @@ Usage: python3 tools/build_tags.py path/to/usfm_folder
 Output: tags[book][chapter][verse] = "1063,2316,3779,25,,2889,…": one entry per word of our verse text
 (split like tools/js: letters and apostrophes), the Strong's number (H in the Old Testament, G in the New),
 empty when the word has no tag ("the", "of" in most places). A phrase ("only begotten") tags each of its words.
+A word the translators added, printed in italics in the KJV (USFM \\add … \\add*: no word stands behind it
+in the Hebrew or Greek), starts with "+": "+" alone, or "+3588" in the rare case it is also tagged.
 """
 import glob, json, os, re, sys
 
@@ -28,16 +30,21 @@ def parse_book(path):
     for cm in re.finditer(r"\\c (\d+)(.*?)(?=\\c \d+|\Z)", text, flags=re.S):
         verses = {}
         for vm in re.finditer(r"\\v (\d+) (.*?)(?=\\v \d+ |\Z)", cm.group(2), flags=re.S):
-            body = re.sub(r"\\\+?(?:wj|add|nd|qs|p|q\d|b|m)\*?", " ", vm.group(2)).replace("¶", " ")
-            words, pos = [], 0
-            for t in TAG.finditer(body):
-                for w in WORD.findall(body[pos:t.start()]):
-                    words.append((norm(w), ""))
-                for w in WORD.findall(t.group(1)):
-                    words.append((norm(w), str(int(t.group(3)))))
-                pos = t.end()
-            for w in WORD.findall(body[pos:]):
-                words.append((norm(w), ""))
+            # \\add … \\add* (the KJV's italics) splits the verse into runs: outside, inside, outside, …
+            runs = re.split(r"\\\+?add\*?", vm.group(2))
+            words = []
+            for k, run in enumerate(runs):
+                added = "+" if k % 2 else ""
+                body = re.sub(r"\\\+?(?:wj|nd|qs|p|q\d|b|m)\*?", " ", run).replace("¶", " ")
+                pos = 0
+                for t in TAG.finditer(body):
+                    for w in WORD.findall(body[pos:t.start()]):
+                        words.append((norm(w), added))
+                    for w in WORD.findall(t.group(1)):
+                        words.append((norm(w), added + str(int(t.group(3)))))
+                    pos = t.end()
+                for w in WORD.findall(body[pos:]):
+                    words.append((norm(w), added))
             verses[int(vm.group(1))] = words
         chapters[int(cm.group(1))] = verses
     return chapters
@@ -62,7 +69,7 @@ if __name__ == "__main__":
     kjv = json.load(open(os.path.join(PUBLIC, "data", "kjv.json"), encoding="utf-8"))
     files = sorted(f for f in glob.glob(os.path.join(sys.argv[1], "*.usfm")) if re.match(r"\d\d-", os.path.basename(f)))
     assert len(files) == 66, f"expected 66 books, found {len(files)}"
-    tags, total, matched, tagged_words = [], 0, 0, 0
+    tags, total, matched, tagged_words, added_words = [], 0, 0, 0, 0
     for b, path in enumerate(files):
         src = parse_book(path)
         book = []
@@ -73,10 +80,11 @@ if __name__ == "__main__":
                 nums, hits = align(ours, src.get(c, {}).get(v, []))
                 total += len(ours)
                 matched += hits
-                tagged_words += sum(1 for n in nums if n)
+                tagged_words += sum(1 for n in nums if n.lstrip("+"))
+                added_words += sum(1 for n in nums if n.startswith("+"))
                 ch.append(",".join(nums).rstrip(","))
             book.append(ch)
         tags.append(book)
     with open(os.path.join(PUBLIC, "data", "tags.json"), "w", encoding="utf-8") as f:
         json.dump(tags, f, separators=(",", ":"))
-    print(f"{total} words, {matched} lined up ({100 * matched / total:.1f}%), {tagged_words} carry a Strong's number")
+    print(f"{total} words, {matched} lined up ({100 * matched / total:.1f}%), {tagged_words} carry a Strong's number, {added_words} added by the translators")

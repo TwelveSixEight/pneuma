@@ -87,10 +87,12 @@ export const record = {
     const s = touch(), last = s.shown[s.shown.length - 1];
     const part = p.type === 'song' ? (p.group || p.part || '') : '';
     const word = p.type === 'wordverse' || p.type === 'strongs' ? { id: p.id, ...(p.swap ? { swap: p.swap } : {}) } : undefined;
-    const key = [p.type, label, part, word?.id, word?.swap].join('|');
+    // words he ruled out of the verse ("not in the original"): the same verse read without them is a new screen
+    const out = (p.verses || []).flatMap((v) => (v.out || []).map(([a, b]) => (v.t ?? v.parts.map((x) => x.t).join('')).slice(a, b).trim())).join(' | ');
+    const key = [p.type, label, part, word?.id, word?.swap, out].join('|');
     if (last && last.key === key) return;
     const keep = ['verse', 'wordverse', 'strongs'].includes(p.type) ? p : null; // enough to put it up again
-    s.shown.push({ t: Date.now(), type: p.type, label, part, key, ...(word ? { word } : {}), ...(why ? { why: clean(why) } : {}), payload: keep });
+    s.shown.push({ t: Date.now(), type: p.type, label, part, key, ...(word ? { word } : {}), ...(out ? { out } : {}), ...(why ? { why: clean(why) } : {}), payload: keep });
     keepLocal();
   },
   // Everything the console decided, shown or not: each AI answer, each word-study reading, each meaning-check pick,
@@ -200,7 +202,7 @@ async function openSession(id) {
     <div class="sd-cols">
       <section class="sd-col"><h3>Transcript</h3><div class="sd-tr">${(s.lines || []).map((l) => `<p><time>${clock(l.t, t0)}</time><span>${esc(l.text)}</span></p>`).join('') || '<p class="muted">Nothing was heard in this session.</p>'}</div></section>
       <section class="sd-col"><h3>On screen</h3><div class="sd-shown">${(s.shown || []).map((x, i) => `<div class="sd-item k-${esc(x.type)}"><time>${clock(x.t, t0)}</time>
-        <span class="sd-what"><b>${esc(x.label)}</b>${x.part ? ` <em>${esc(x.part)}</em>` : ''}${x.word ? ` <em>${esc(wordText(x.word))}</em>` : ''}${x.why ? `<small class="sd-why">${esc(whyText(x.why))}</small>` : ''}</span>
+        <span class="sd-what"><b>${esc(x.label)}</b>${x.part ? ` <em>${esc(x.part)}</em>` : ''}${x.word ? ` <em>${esc(wordText(x.word))}</em>` : ''}${x.out ? ` <em>without “${esc(x.out)}”</em>` : ''}${x.why ? `<small class="sd-why">${esc(whyText(x.why))}</small>` : ''}</span>
         ${x.payload ? `<button type="button" class="chip-btn" data-show="${i}" title="Put this on the screen again">Show</button>` : ''}</div>`).join('') || '<p class="muted">Nothing went on screen.</p>'}</div></section>
     </div>`;
   const det = $('sesDetail');
@@ -234,7 +236,7 @@ async function openSession(id) {
 function exportText(s) {
   const t0 = s.startedAt;
   const head = `${s.title || titleOf(s)}\n${fmtDate(t0)}, ${fmtTime(t0)}${s.church ? ` · ${s.church}` : ''}\n\n`;
-  const shown = (s.shown || []).map((x) => `${clock(x.t, t0)}  ${x.label}${x.part ? ` (${x.part})` : ''}${x.word ? ` [${wordText(x.word)}]` : ''}${x.why ? `  · ${whyText(x.why)}` : ''}`).join('\n');
+  const shown = (s.shown || []).map((x) => `${clock(x.t, t0)}  ${x.label}${x.part ? ` (${x.part})` : ''}${x.word ? ` [${wordText(x.word)}]` : ''}${x.out ? ` [without “${x.out}”]` : ''}${x.why ? `  · ${whyText(x.why)}` : ''}`).join('\n');
   const events = (s.events || []).map((e) => `${clock(e.t, t0)}  ${e.kind}: ${Object.entries(e).filter(([k]) => k !== 't' && k !== 'kind').map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' ')}`).join('\n');
   const body = (s.lines || []).map((l) => `[${clock(l.t, t0)}] ${l.text}`).join('\n');
   const blob = new Blob([`${head}ON SCREEN\n${shown || '(nothing)'}\n\nTRANSCRIPT\n${body || '(nothing heard)'}\n${events ? `\nWHAT THE CONSOLE DECIDED\n${events}\n` : ''}`], { type: 'text/plain' });

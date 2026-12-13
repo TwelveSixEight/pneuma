@@ -409,7 +409,7 @@ export async function decide(engineKey, win, onScreen, ctx, { fallback = true, n
 // chosen (Jev can only pick among search results, so it can't do this).
 // The cue that starts it: "Greek"/"Hebrew" and their usual mishearings, "the original", "literally"…
 // ("Hebrews" the book doesn't count; "other translations say…" is the translation search in app.js, not this)
-export const WORD_CUE = /\b(greek|greece|creek|hebrew(?!s)|aramaic|original(?:ly)?|transliterat\w*|literally|lexicon|strong'?s|root word|the word\b[^.?!]{0,30}\b(?:means?|is|speaks?)|in the (?:greek|hebrew|original))/i;
+export const WORD_CUE = /\b(greek|greece|creek|hebrew(?!s)|aramaic|original(?:ly)?|italics?|slanted|inserted|transliterat\w*|literally|lexicon|strong'?s|root word|the word\b[^.?!]{0,30}\b(?:means?|is|speaks?)|in the (?:greek|hebrew|original))/i;
 const WORD_MODEL = 'google/gemini-3.5-flash-lite';
 const WORD_SCHEMA = {
   type: 'json_schema',
@@ -419,9 +419,9 @@ const WORD_SCHEMA = {
       type: 'object', additionalProperties: false, required: ['strongs', 'kind', 'english', 'evidence', 'confidence'],
       properties: {
         strongs: { type: 'string', description: "the Strong's number (from the list) of the verse word his NEW words are about, or ''" },
-        kind: { type: 'string', enum: ['translation', 'original_word', 'idea', 'none'], description: 'what his NEW words do (see the rules)' },
-        english: { type: 'string', description: "kind translation only: the English he gives the word, in his words, to stand in the verse in its place; else ''" },
-        evidence: { type: 'string', description: "his exact words from NEW where he does it (copied, at most 20 words); '' for idea/none" },
+        kind: { type: 'string', enum: ['translation', 'original_word', 'not_in_original', 'idea', 'none'], description: 'what his NEW words do (see the rules)' },
+        english: { type: 'string', description: "translation: the English he gives the word, in his words, to stand in the verse in its place; not_in_original: the verse's words he rules out, exactly as the verse reads them; else ''" },
+        evidence: { type: 'string', description: "his exact words from NEW where he does it (copied, at most 20 words); for translation the whole statement, with where he names the word (its English or the original) and what it means; '' for idea/none" },
         confidence: { type: 'number', description: '0-1: how sure you are of kind (and of strongs and english when given)' },
       },
     },
@@ -436,7 +436,7 @@ const WORD_SCHEMA = {
  * the thing itself ("the garden is God's dwelling place", "the face is his tangible presence") is not translating the
  * word. The answer quotes his words (`evidence`), so it can be checked against what he actually said.
  */
-export async function askWord({ verse, words, highlighted, context, fresh }) {
+export async function askWord({ verse, words, added = '', out = '', highlighted, context, fresh }) {
   const sys = `You help a church projection operator during a live sermon. A verse is on screen. A word in it may be
 highlighted with the Hebrew/Greek word behind it, sometimes already shown in the English the preacher gave for it.
 Read only his NEW words (the earlier ones are context) and say what they do:
@@ -447,15 +447,23 @@ Read only his NEW words (the earlier ones are context) and say what they do:
   word (keep his plurals and pairs, never a dictionary meaning he didn't say).
 - original_word: he is talking about the original word of one of the verse's words (names it, says "in the Hebrew",
   "the Greek word here") but gives no rendering in these words.
+- not_in_original: he says words of this verse are not in the original: the translators added them, they are in
+  italics, read the verse without them ("as if it were of… is not in the original, read it straight: his tabernacle,
+  a garden"). strongs is ''; english is the verse's words he rules out, exactly as the verse has them ("as if it were
+  of"). Only words he rules out, never a word he keeps reading.
 - idea: he is explaining or preaching about the thing or idea, not the original word: "the garden is God's dwelling
   place", "the face means his tangible presence", "God was manifestly present". A description of what something is,
   or where his point goes next, is not a translation of the word, even right after a word study.
 - none: anything else.
-If a rendering is already shown, it was his: only a new translation in the NEW words replaces it. Repeating it, or
-explaining what it means, is idea. The transcript comes from speech recognition and has mishearings ("panim" →
+If a rendering is already shown, it was his: only a new translation in the NEW words replaces it. Words already ruled
+out stay out: saying so again is idea. Repeating it, or
+explaining what it means, is idea. Reading the verse aloud is never a translation, even when a word of it is
+misheard. The transcript comes from speech recognition and has mishearings ("panim" →
 "by him", "agape" → "a garbage").`;
   const user = `Verse on screen: ${verse}
-Words of the verse and the original behind each: ${words}${highlighted ? `
+Words of the verse and the original behind each: ${words}${added ? `
+In italics in the KJV (added by the translators, nothing behind them in the original): ${added}` : ''}${out ? `
+Already ruled out (not shown): ${out}` : ''}${highlighted ? `
 Highlighted on screen: ${highlighted}` : ''}
 Earlier (context): "${context}"
 NEW: "${fresh}"`;
@@ -464,7 +472,7 @@ NEW: "${fresh}"`;
   try { j = JSON.parse(res.content.replace(/^```(json)?|```$/g, '').trim()); } catch {}
   return {
     id: String(j.strongs || '').toUpperCase().replace(/\s/g, ''),
-    kind: ['translation', 'original_word', 'idea', 'none'].includes(j.kind) ? j.kind : 'none',
+    kind: ['translation', 'original_word', 'not_in_original', 'idea', 'none'].includes(j.kind) ? j.kind : 'none',
     english: String(j.english || '').trim().replace(/^["'“]|["'”.]$/g, '').slice(0, 40),
     evidence: String(j.evidence || '').trim().slice(0, 200),
     confidence: +j.confidence || 0, ms: res.ms,
