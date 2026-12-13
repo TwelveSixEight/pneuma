@@ -141,10 +141,11 @@ export function initImporter(d) {
       const total = files.length;
       body.querySelector('b').textContent = `Uploading ${total} picture${total > 1 ? 's and videos' : ' or video'}…`;
       const bar = body.querySelector('.mu-bar'); bar.hidden = false;
-      d.media.onProgress = (up) => {
+      d.media.onProgress = (up, pct) => {
+        if (!up.total) return;
         const el = body.querySelector('.imp-step');
-        if (el) el.textContent = `${Math.min(up.done + 1, up.total)} of ${up.total} · ${up.name} · ${Math.round(up.frac * 100)}%`;
-        bar.firstElementChild.style.width = `${Math.round(((up.done + up.frac) / Math.max(1, up.total)) * 100)}%`;
+        if (el) el.textContent = `${up.done} of ${up.total} done · ${pct}%`;
+        bar.firstElementChild.style.width = `${pct}%`;
       };
       await d.media.addFiles(files, { from: 'import' });
       d.media.onProgress = null;

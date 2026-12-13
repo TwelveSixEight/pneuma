@@ -70,7 +70,9 @@ export function initMedia(d) {
     <input type="file" id="mediaFile" multiple accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,video/mp4,video/webm,video/quicktime,.mov,.m4v" hidden>
     <div class="media-drop" aria-hidden="true">${icon('upload', 28)}<b>Drop to add to Media</b><span>Pictures and MP4, WebM or MOV videos</span></div>`;
   const list = () => d.service.media || (d.service.media = []);
-  let up = { queue: [], busy: false, done: 0, total: 0, name: '', frac: 0 };
+  // uploads in progress, counted together: files and bytes for the whole batch, so one bar covers them all
+  const NO_UP = () => ({ queue: [], done: 0, total: 0, bytes: 0, sent: 0, size: 0, frac: 0 });
+  let up = NO_UP();
 
   /* ---- the grid ---- */
   function render() {
@@ -83,7 +85,9 @@ export function initMedia(d) {
     $('mediaGrid').innerHTML = shown.length ? shown.map((m) => `<div class="mtile ${live?.id === m.id ? 'live' : ''}" data-id="${esc(m.id)}" role="button" tabindex="0"
         title="${esc(m.name)} · ${m.kind === 'video' ? `video, ${fmt(m.dur)}` : 'picture'}${m.w ? ` · ${m.w}×${m.h}` : ''}${m.size ? ` · ${sizeOf(m.size)}` : ''}${m.from ? ` · from ${esc(m.from)}` : ''}">
         <span class="mthumb"${m.thumb || m.kind === 'image' ? ` style="background-image:url('${esc(String(m.thumb || m.url).replace(/'/g, '%27'))}')"` : ''}>
-          ${m.kind === 'video' ? `<b class="mdur">${icon('play', 10)}${fmt(m.dur)}</b>` : ''}</span>
+          ${m.kind === 'video' ? `<b class="mdur">${icon('play', 10)}${fmt(m.dur)}</b>` : ''}
+          ${live?.id === m.id ? `<b class="mlive"><i class="mn-dot"></i>On screen</b>
+            <button type="button" class="mfill ${live.fit === 'cover' ? 'on' : ''}" data-fill title="${live.fit === 'cover' ? 'Show all of it (black bars where it doesn’t fit)' : 'Fill the whole screen (the edges may be cut off)'}">${icon('expand', 12)}Fill</button>` : ''}</span>
         <span class="mname">${esc(m.name.replace(/\.[a-z0-9]{2,4}$/i, ''))}</span>
         <button type="button" class="mdel icon-btn" data-del="${esc(m.id)}" title="Delete">${icon('trash', 13)}</button></div>`).join('')
       : all.length ? `<div class="song-empty small"><p><b>Nothing called “${esc(q)}”</b>Try another word from its file name.</p></div>`
@@ -101,6 +105,7 @@ export function initMedia(d) {
   $('mediaGrid').onclick = async (e) => {
     if (e.target.closest('[data-add]')) return $('mediaFile').click();
     if (e.target.closest('[data-import]')) return d.openImport();
+    if (e.target.closest('[data-fill]')) { const p = d.live(); if (p) setOpt('fit', p.fit === 'cover' ? 'contain' : 'cover'); return; }
     const del = e.target.closest('[data-del]');
     if (del) return remove(list().find((m) => m.id === del.dataset.del), del);
     const t = e.target.closest('[data-id]');
@@ -154,21 +159,18 @@ export function initMedia(d) {
     saveList();
     renderNow();
   }
+  // a video's controls under the title (a picture needs none: its tile shows it's on screen, with Fill)
   function renderNow() {
     const p = d.live(), m = liveItem(), box = $('mediaNow');
-    box.hidden = !p || !m;
+    box.hidden = !p || !m || m.kind !== 'video';
     if (box.hidden) return;
-    const v = m.kind === 'video', on = p.play?.state === 'play', dur = m.dur || 0;
-    box.innerHTML = `<div class="mn-head"><span class="mn-dot"></span><b>${esc(m.name)}</b><span class="mn-k">${v ? 'video' : 'picture'} on screen</span></div>
-      ${v ? `<div class="mn-bar"><button type="button" class="icon-btn mn-play ${on ? 'on' : ''}" data-c="toggle" title="${on ? 'Pause (space)' : 'Play (space)'}">${icon(on ? 'pause' : 'play', 16)}</button>
+    const on = p.play?.state === 'play', dur = m.dur || 0;
+    box.innerHTML = `<div class="mn-bar"><button type="button" class="icon-btn mn-play ${on ? 'on' : ''}" data-c="toggle" title="${on ? 'Pause (space)' : 'Play (space)'}">${icon(on ? 'pause' : 'play', 16)}</button>
         <button type="button" class="icon-btn" data-c="restart" title="From the start">${icon('restart', 15)}</button>
         <input type="range" class="mn-seek" min="0" max="${Math.max(1, dur).toFixed(2)}" step="0.1" value="${position(p).toFixed(2)}" aria-label="Position">
-        <span class="mn-time"><span id="mnAt">${fmt(position(p))}</span> / ${fmt(dur)}</span></div>` : ''}
-      <div class="mn-opts">
-        ${v ? `<button type="button" class="mn-opt ${p.loop ? 'on' : ''}" data-c="loop" title="Start again when it ends (backgrounds)">${icon('repeat', 14)}Loop</button>
-          <button type="button" class="mn-opt ${p.muted ? '' : 'on'}" data-c="sound" title="Play its sound on the projector computer">${icon(p.muted ? 'volumeOff' : 'volume', 14)}${p.muted ? 'Silent' : 'Sound'}</button>` : ''}
-        <button type="button" class="mn-opt ${p.fit === 'cover' ? 'on' : ''}" data-c="fit" title="Fill the whole screen (the edges may be cut off)">${icon('expand', 14)}Fill screen</button>
-        <button type="button" class="mn-opt mn-stop" data-c="stop" title="Take it off the screen">${icon('close', 14)}Take off</button></div>`;
+        <span class="mn-time"><span id="mnAt">${fmt(position(p))}</span> / ${fmt(dur)}</span></div>
+      <button type="button" class="mn-opt ${p.loop ? 'on' : ''}" data-c="loop" title="Start again when it ends (backgrounds)">${icon('repeat', 14)}Loop</button>
+      <button type="button" class="mn-opt ${p.muted ? '' : 'on'}" data-c="sound" title="Play its sound on the projector computer">${icon(p.muted ? 'volumeOff' : 'volume', 14)}${p.muted ? 'Silent' : 'Sound'}</button>`;
   }
   $('mediaNow').onclick = (e) => {
     const c = e.target.closest('[data-c]')?.dataset.c;
@@ -178,8 +180,6 @@ export function initMedia(d) {
     if (c === 'restart') control('play', 0);
     if (c === 'loop') setOpt('loop', !p.loop);
     if (c === 'sound') setOpt('muted', !p.muted);
-    if (c === 'fit') setOpt('fit', p.fit === 'cover' ? 'contain' : 'cover');
-    if (c === 'stop') { d.clear(); render(); }
   };
   $('mediaNow').oninput = (e) => { if (e.target.classList.contains('mn-seek')) $('mnAt').textContent = fmt(+e.target.value); };
   $('mediaNow').onchange = (e) => { if (e.target.classList.contains('mn-seek')) control(d.live()?.play?.state || 'pause', +e.target.value); };
@@ -231,6 +231,7 @@ export function initMedia(d) {
     if (!ok.length) return Promise.resolve();
     up.queue.push(...ok);
     up.total += ok.length;
+    up.bytes += ok.reduce((n, x) => n + x.f.size, 0);
     return pump();
   }
   let pumping = null;
@@ -239,7 +240,7 @@ export function initMedia(d) {
       const failed = [];
       while (up.queue.length) {
         const { f, kind, from } = up.queue.shift();
-        up.name = f.name; up.frac = 0; showUp();
+        up.size = f.size; up.frac = 0; showUp();
         try {
           const info = await probe(f, kind);
           const url = await d.store.uploadMedia(f, { onProgress: (x) => { up.frac = x; showUp(); } });
@@ -251,23 +252,24 @@ export function initMedia(d) {
         } catch (err) {
           failed.push(`${f.name}: ${err.message}`);
         }
-        up.done++;
+        up.done++; up.sent += f.size; up.frac = 0;
       }
       if (failed.length) d.notify('warn', `${failed.length} file${failed.length > 1 ? 's' : ''} didn’t upload`, failed.slice(0, 4).join('\n') + (failed.length > 4 ? `\n…and ${failed.length - 4} more` : ''), { key: 'media-failed' });
       else if (up.total) d.notify('ok', `${up.total} ${up.total > 1 ? 'files' : 'file'} added to Media`, '', { key: 'media-added' });
-      up = { queue: [], busy: false, done: 0, total: 0, name: '', frac: 0 };
+      up = NO_UP();
       showUp();
       pumping = null;
     })());
   }
+  const upPct = () => Math.min(100, Math.round(((up.sent + up.frac * up.size) / Math.max(1, up.bytes)) * 100));
   function showUp() {
     const box = $('mediaUp');
     box.hidden = !up.total || up.done >= up.total;
-    if (box.hidden) { ctl.onProgress?.(up); return; }
-    const pct = Math.round(((up.done + up.frac) / up.total) * 100);
-    box.innerHTML = `<div class="mu-line"><span>Uploading ${up.done + 1} of ${up.total}</span><b>${esc(up.name)}</b><em>${Math.round(up.frac * 100)}%</em></div>
-      <div class="mu-bar"><i style="width:${pct}%"></i></div>`;
-    ctl.onProgress?.(up);
+    if (!box.hidden) {
+      box.innerHTML = `<div class="mu-line"><span>Uploading ${up.total} file${up.total > 1 ? 's' : ''}${up.total > 1 ? ` · ${up.done} done` : ''}</span><b></b><em>${upPct()}%</em></div>
+        <div class="mu-bar"><i style="width:${upPct()}%"></i></div>`;
+    }
+    ctl.onProgress?.(up, upPct());
   }
 
   async function remove(m, anchor) {
@@ -284,10 +286,10 @@ export function initMedia(d) {
 
   // after anything changes the screen: which tile is live, and the controls under the title
   function mark() {
-    const id = d.live()?.id;
-    for (const t of $('mediaGrid').querySelectorAll('.mtile')) t.classList.toggle('live', t.dataset.id === id);
     const p = d.live();
-    const key = p ? `${p.id}|${p.play?.seq}|${p.play?.state}|${p.loop}|${p.muted}|${p.fit}` : '';
+    const tile = p ? `${p.id}|${p.fit}` : '';
+    const key = p ? `${tile}|${p.play?.seq}|${p.play?.state}|${p.loop}|${p.muted}` : '';
+    if (tile !== mark.tile) { mark.tile = tile; mark.key = key; render(); return; }
     if (key !== mark.key) { mark.key = key; renderNow(); }
   }
   const ctl = { render, renderNow, mark, addFiles, blankChanged, busy: () => !!pumping, onProgress: null };
