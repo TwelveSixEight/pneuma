@@ -154,13 +154,20 @@
     color: var(--muted); text-decoration: line-through; white-space: nowrap; }
   .swapped .hl .new { max-width: 12em; opacity: 1; }
   /* the KJV's italics: words the translators added, with no Hebrew or Greek word behind them. Words the preacher rules
-     out ("that's not in the original, read it without") are struck and close up, then stay out of the verse. */
+     out ("that's not in the original, read it without") are struck, then lift and shrink above the line while the gap
+     closes: the verse reads as he reads it, and what he took out stays visible, small, over where it was. */
   .text .add { font-style: italic; }
-  .text .out { display: none; }
-  .text .out.going { display: inline-block; white-space: pre; overflow: hidden; vertical-align: bottom;
-    animation: ruleout 1.4s ease forwards; }
-  @keyframes ruleout { 0% { max-width: 30em; opacity: 1; } 35% { max-width: 30em; opacity: .6; text-decoration: line-through; }
-    100% { max-width: 0; opacity: 0; text-decoration: line-through; } }
+  .text .out { position: relative; display: inline-block; vertical-align: baseline; }
+  .text .out .gap { display: inline-block; max-width: 0; overflow: hidden; white-space: pre; visibility: hidden; vertical-align: bottom; }
+  .text .out .was { position: absolute; left: 0; top: -.7em; font-size: .42em; transform: translateX(-50%); white-space: nowrap;
+    color: var(--muted); text-decoration: line-through; font-style: normal; line-height: 1.1; }
+  .text .out.going .gap { animation: outgap 1.5s ease forwards; }
+  .text .out.going .was { animation: outlift 1.5s ease forwards; }
+  @keyframes outgap { 0%, 40% { max-width: 30em; } 100% { max-width: 0; } }
+  @keyframes outlift {
+    0% { top: 0; font-size: 1em; transform: none; color: inherit; text-decoration-color: transparent; }
+    40% { top: 0; font-size: 1em; transform: none; color: inherit; text-decoration-color: currentColor; }
+    100% { top: -.7em; font-size: .42em; transform: translateX(-50%); color: var(--muted); } }
   .wordbar { display: flex; align-items: center; gap: 2cqw; margin-top: 5.5cqh; padding-top: 3cqh; border-top: 1px solid var(--line); }
   .wordbar .wl { font-size: calc(4.4 * var(--u)); line-height: 1; color: var(--fg); }
   .wordbar .wmeta { display: grid; gap: .8cqh; min-width: 0; }
@@ -283,11 +290,20 @@
   const inside = (rs, i) => (rs || []).some(([a, b]) => i >= a && i < b);
   function marked(t, at, v) {
     if (!v.add?.length && !v.out?.length) return esc(t);
-    return t.replace(/([A-Za-z]+(?:['’][A-Za-z]+)*)(\s*)|[^A-Za-z]+/g, (m, w, sp, off) => {
-      if (!w) return esc(m);
-      const i = at + off, cls = [inside(v.add, i) && 'add', inside(v.out, i) && 'out'].filter(Boolean).join(' ');
-      return cls ? `<span class="${cls}" data-at="${i}">${esc(m)}</span>` : esc(m);
-    });
+    let html = '', run = null; // run: the ruled-out words being gathered into one piece
+    const flush = () => {
+      if (!run) return;
+      html += `<span class="out" data-at="${run.at}"><span class="gap">${esc(run.text)}</span><span class="was">${esc(run.text.trim())}</span></span>`;
+      run = null;
+    };
+    for (const m of t.matchAll(/([A-Za-z]+(?:['’][A-Za-z]+)*)(\s*)|[^A-Za-z]+/g)) {
+      const i = at + m.index;
+      if (m[1] && inside(v.out, i)) { if (run) run.text += m[0]; else run = { at: i, text: m[0] }; continue; }
+      flush();
+      html += m[1] && inside(v.add, i) ? `<span class="add">${esc(m[0])}</span>` : esc(m[0]);
+    }
+    flush();
+    return html;
   }
   const verseBody = (p) => p.verses.map((v) => (p.verses.length > 1 ? `<sup>${v.n}</sup>` : '') + marked(v.t, 0, v)).join(' ');
   function wordVerseBody(p) {
