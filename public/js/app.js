@@ -8,6 +8,7 @@ import { ask } from './confirm.js';
 import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus, lease, startLease, stopLease, currentRoom, setRoom, addRoom, removeRoom } from './account.js';
 import { obChurch, obLook, obReady, obDone, ACCENTS } from './onboard.js';
 import { notify, dismiss, showProblem } from './notify.js';
+import { startMeaningSearch } from './meaning.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
 import { ProListener, DeepgramListener, AssemblyAIListener, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
@@ -2587,6 +2588,7 @@ $('micBtn').disabled = false;
 loadTags(); // word-by-word Strong's numbers (2 MB), in the background
 loadXrefs(); // the map of linked verses (2 MB)
 // meaning search: every verse's plain meaning and the ways preachers say it (6 MB), indexed in the background
+startMeaningSearch(); // meaning vectors: a small model on this laptop, in the background (js/meaning.js)
 fetch('data/meanings.json').then((r) => r.json()).then((d) => { buildMeaningIndex(d.v); console.info('Meaning search ready'); })
   .then(() => new Promise((r) => setTimeout(r, 50))).then(() => detectStrongs('warm up')) // its one-off index build (a second or more on a slow laptop) happens now, not mid-sermon
   .catch((err) => console.warn('meaning search unavailable:', err.message));

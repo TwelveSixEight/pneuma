@@ -5,6 +5,7 @@
 import { refLabel, verseText, strongsEntry, allStrongs, verseWords } from './bible.js';
 import { searchVerses, spokenTokens, searchMeaningText, meaningOf, searchChapter } from './search.js';
 import { detectReferences, detectStrongs, phon } from './detect.js';
+import { searchByMeaning } from './meaning.js';
 
 export const ENGINES = {
   both: { label: 'Jev + Gemini (fastest)', kind: 'both' },
@@ -15,12 +16,16 @@ export const ENGINES = {
 };
 const FALLBACK = 'gemini';
 const MIN_SEARCH_SCORE = 8.5; // below this nothing in the KJV really matches what was said
+// meaning-vector similarity (0-1, from replaying the 6 Dec 2026 sermon: see tools/build_embeddings.mjs)
+// bge-small: his ordinary talk's best match is ~0.74 (median), 0.80 one check in ten; at 0.82 and clearly ahead, 8 in 10
+// were a verse that went up within a minute
+const SIM_HINT = 0.76, SIM_SURE = 0.82, SIM_GAP = 0.03, SIM_IN_CHAPTER = 0.7, SIM_NAMED = 0.74;
 const MEANING_HINT_AT = 12;  // meaning-search score worth offering as a choice (ordinary talk stays well under ~20)
 
 const WORD_TRIGGER = /\b(greek|hebrew|aramaic|original|strong'?s|lexicon|the word (?:for|used|here|translated)|transliterat)/i;
 
 /** Search hints from the transcript. `strong` = the KJV clearly matches what was said (Jev needs this). */
-export function buildCandidates(win, ctx, onScreen, named = null) {
+export function buildCandidates(win, ctx, onScreen, named = null, sem = {}) {
   // a chapter he just named ("In John 16, he says, up to now you have not asked me anything") is where his next
   // words most likely come from: its verses get the search's home boost, and its best matches are always offered
   const home = named?.said ? named : ctx;
@@ -48,6 +53,17 @@ export function buildCandidates(win, ctx, onScreen, named = null) {
     if (clear && (named.said || inCh[0].score >= MIN_SEARCH_SCORE)) strongVerse = true;
   }
   if (meant[0] && (!meant[1] || meant[0].score >= meant[1].score * 1.5)) strongVerse = true; // one verse clearly fits
+  // …and by meaning vectors (js/meaning.js): his words compared with each verse's meaning, not its words, so a verse
+  // in his own words is found though they share nothing ("up until this point you have not asked me anything" is
+  // John 16:24). The chapter he named comes first; then the closest verses anywhere.
+  const vec = [...(sem.inCh || []).filter((h) => h.sim >= SIM_IN_CHAPTER), ...(sem.hits || []).filter((h) => h.sim >= SIM_HINT)];
+  const have = new Set(verses.map((v) => `${v.book}.${v.ch}.${v.v}`));
+  const fresh = vec.filter((h) => { const k = `${h.book}.${h.ch}.${h.v}`; if (have.has(k)) return false; have.add(k); return true; });
+  verses.unshift(...fresh.slice(0, 4));
+  const [v1, v2] = sem.hits || [];
+  if (v1 && v1.sim >= SIM_SURE && (!v2 || v1.sim - v2.sim >= SIM_GAP)) strongVerse = true; // one verse clearly meant
+  const [c1, c2] = sem.inCh || [];
+  if (named?.said && c1 && c1.sim >= SIM_NAMED && (!c2 || c1.sim - c2.sim >= 0.02)) strongVerse = true;
   // words: "Greek" may be in one sentence and the word itself in the next
   const both = `${win.context} ${win.latest}`;
   let words = WORD_TRIGGER.test(win.latest) ? detectStrongs(win.latest, ctx).slice(0, 8)
@@ -334,12 +350,37 @@ Sermon so far (most recent last):
   return { point: String(j.point || '').slice(0, 120), refs, ms: res.ms };
 }
 
+/** What he said, compared by meaning: once without the references he named ("In John 16, he says, up to now you
+ *  have not asked me anything": "John 16" in it pulled 1 John 3:22 ahead of John 16:24), as his last 12 and 24 words
+ *  and as all he said after the last reference; the best of each verse counts. [anywhere, in the chapter he named] */
+export async function meaningHits(said, named = null) {
+  let plain = said;
+  for (const r of detectReferences(said).sort((a, b) => b.at - a.at)) {
+    const heard = r.heard.replace(/ \(in passing\)$/, '');
+    if (said.slice(r.at, r.at + heard.length) === heard) plain = `${plain.slice(0, r.at)} | ${plain.slice(r.at + heard.length)}`;
+  }
+  plain = plain.replace(/\b(?:chapters?|verses?)\s+\d+(?:\s*[:,-]\s*\d+)?|\d+/gi, ' | ');
+  const words = (t) => t.split(/\s+/).filter((w) => /\w/.test(w));
+  const after = words(plain.slice(plain.lastIndexOf('|') + 1));
+  const all = words(plain.replace(/\|/g, ' '));
+  const texts = [all.slice(-12).join(' '), all.slice(-24).join(' ')]; // a quote is short; a paraphrase may run longer
+  if (after.length >= 5 && after.length < 24) texts.push(after.join(' '));
+  const best = (lists) => {
+    const m = new Map();
+    for (const h of lists.flat()) { const k = `${h.book}.${h.ch}.${h.v}`; if (!m.has(k) || m.get(k).sim < h.sim) m.set(k, h); }
+    return [...m.values()].sort((a, b) => b.sim - a.sim);
+  };
+  const res = await searchByMeaning(texts, { limit: 6, chapter: named?.ch ? { book: named.book, ch: named.ch } : null });
+  return [best(res.map((r) => r[0])).slice(0, 6), best(res.map((r) => r[1])).slice(0, 3)];
+}
+
 /** Runs one AI decision. Falls back to Gemini if Jev is unavailable. */
 export async function decide(engineKey, win, onScreen, ctx, { fallback = true, named = null } = {}) {
   const engine = ENGINES[engineKey];
   if (!engine || engine.kind === 'off') return null;
   if (win.latest.split(/\s+/).length < 3) return { skipped: true }; // "amen", "hallelujah"
-  const cands = buildCandidates(win, ctx, onScreen, named);
+  const [hits, inCh] = await meaningHits(win.latest, named);
+  const cands = buildCandidates(win, ctx, onScreen, named, { hits, inCh });
   if (engine.kind === 'jev' && !cands.strong) return { skipped: true }; // Jev needs good search results
   try {
     const r = engine.kind === 'jev' ? await askJev(engine, win, onScreen, cands) : await askChat(engine, win, onScreen, cands);

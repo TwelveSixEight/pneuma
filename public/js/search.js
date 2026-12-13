@@ -21,12 +21,6 @@ const MODERN = {
 };
 
 const MODERN_RE = new RegExp(`\\b(?:${Object.keys(MODERN).join('|')})\\b`, 'g');
-// modern phrases for one KJV word: "up to now you have not asked me anything" is John 16:24's "Hitherto have ye asked
-// nothing" (Dec 2026 sermon: without this the verse never reached the options, and went up 35 s late)
-const MODERN_PHRASES = [
-  [/\b(?:up (?:un)?till? now|up to now|until now|till now|so far|up (?:un)?till? this (?:point|time)|up to this (?:point|time))\b/g, 'hitherto'],
-  [/\bnot (\w+ ){0,3}(?:anything)\b/g, (m) => `${m} nothing`],
-];
 
 const stem = (w) => {
   const s = w.replace(/(ings|ing|eth|est|edst|ed|es|s)$/, '').replace(/e$/, '');
@@ -100,9 +94,7 @@ function searchIn(index, text, limit, boost) {
   // the same words are often searched twice in a row (interim and final, two checks on one breath)
   const memoKey = `${text}|${limit}|${boost ? boost.book + '.' + boost.ch + (boost.only ? '!' : '') : ''}`;
   if (index.memo.text === memoKey) return index.memo.out.slice();
-  let modern = text.toLowerCase();
-  for (const [re, to] of MODERN_PHRASES) modern = modern.replace(re, typeof to === 'string' ? (m) => `${m} ${to}` : to);
-  modern = modern.replace(MODERN_RE, (w) => `${w} ${MODERN[w]}`);
+  const modern = text.toLowerCase().replace(MODERN_RE, (w) => `${w} ${MODERN[w]}`);
   const q = tokens(modern).map((w) => index.vocab.get(w) ?? -1);
   const qset = [...new Set(q)].filter((w) => w >= 0 && index.idf[w] > 1.2); // ignore words in most verses
   let out = [];
