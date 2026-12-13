@@ -31,6 +31,8 @@ function touch() {
   dirty = true;
   return cur;
 }
+// drop empty fields so the record stays small
+const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''));
 function keepLocal() { try { localStorage.setItem(CUR, JSON.stringify(cur)); } catch {} }
 
 // the main text: the verse put up most (ties: the first one)
@@ -55,6 +57,17 @@ async function flush(final = false) {
   if (!$('sesRows')?.closest('[hidden]')) refreshList();
 }
 
+// "H6440 shown as “face”" · "by the AI (Jev, 91%): he said “…”"
+const wordText = (w) => `${w.id}${w.swap ? ` shown as “${w.swap}”` : ''}`;
+function whyText(w) {
+  const bits = [w.by];
+  if (w.engine) bits.push(w.engine);
+  if (w.confidence != null && w.confidence !== '') bits.push(typeof w.confidence === 'number' ? `${Math.round(w.confidence * 100)}%` : w.confidence);
+  if (w.heard && w.heard !== w.by) bits.push(w.heard);
+  if (w.evidence) bits.push(`he said “${w.evidence}”`);
+  return bits.filter(Boolean).join(' · ');
+}
+
 /* ---------------- recording (called from app.js) ---------------- */
 export const record = {
   line(text) {
@@ -64,15 +77,28 @@ export const record = {
     keepLocal();
   },
   paused: false,
-  shown(p) {
+  // Every change of the screen, with why it happened (`why`: who or what put it up: the operator, a reference he
+  // named, the AI and how sure it was, a word he explained…). A change inside the same verse counts: a word study's
+  // English swapped for his rendering keeps the label "Genesis 3:8" but is a different screen.
+  shown(p, why = null) {
     if (!p || p.blank || record.paused) return;
     const label = p.label || p.slide?.label || p.title || (p.type === 'logo' ? 'Logo' : p.type);
     if (!label) return;
     const s = touch(), last = s.shown[s.shown.length - 1];
     const part = p.type === 'song' ? (p.group || p.part || '') : '';
-    if (last && last.label === label && last.part === part) return;
+    const word = p.type === 'wordverse' || p.type === 'strongs' ? { id: p.id, ...(p.swap ? { swap: p.swap } : {}) } : undefined;
+    const key = [p.type, label, part, word?.id, word?.swap].join('|');
+    if (last && last.key === key) return;
     const keep = ['verse', 'wordverse', 'strongs'].includes(p.type) ? p : null; // enough to put it up again
-    s.shown.push({ t: Date.now(), type: p.type, label, part, payload: keep });
+    s.shown.push({ t: Date.now(), type: p.type, label, part, key, ...(word ? { word } : {}), ...(why ? { why: clean(why) } : {}), payload: keep });
+    keepLocal();
+  },
+  // Everything the console decided, shown or not: each AI answer, each word-study reading, each meaning-check pick,
+  // the screen blanked or cleared. What went wrong in a service can always be read back from here.
+  event(kind, data = {}) {
+    if (record.paused) return;
+    const s = touch();
+    (s.events ||= []).push({ ...clean(data), t: Date.now(), kind });
     keepLocal();
   },
   mic(on) {
@@ -174,7 +200,7 @@ async function openSession(id) {
     <div class="sd-cols">
       <section class="sd-col"><h3>Transcript</h3><div class="sd-tr">${(s.lines || []).map((l) => `<p><time>${clock(l.t, t0)}</time><span>${esc(l.text)}</span></p>`).join('') || '<p class="muted">Nothing was heard in this session.</p>'}</div></section>
       <section class="sd-col"><h3>On screen</h3><div class="sd-shown">${(s.shown || []).map((x, i) => `<div class="sd-item k-${esc(x.type)}"><time>${clock(x.t, t0)}</time>
-        <span class="sd-what"><b>${esc(x.label)}</b>${x.part ? ` <em>${esc(x.part)}</em>` : ''}</span>
+        <span class="sd-what"><b>${esc(x.label)}</b>${x.part ? ` <em>${esc(x.part)}</em>` : ''}${x.word ? ` <em>${esc(wordText(x.word))}</em>` : ''}${x.why ? `<small class="sd-why">${esc(whyText(x.why))}</small>` : ''}</span>
         ${x.payload ? `<button type="button" class="chip-btn" data-show="${i}" title="Put this on the screen again">Show</button>` : ''}</div>`).join('') || '<p class="muted">Nothing went on screen.</p>'}</div></section>
     </div>`;
   const det = $('sesDetail');
@@ -208,9 +234,10 @@ async function openSession(id) {
 function exportText(s) {
   const t0 = s.startedAt;
   const head = `${s.title || titleOf(s)}\n${fmtDate(t0)}, ${fmtTime(t0)}${s.church ? ` · ${s.church}` : ''}\n\n`;
-  const shown = (s.shown || []).map((x) => `${clock(x.t, t0)}  ${x.label}${x.part ? ` (${x.part})` : ''}`).join('\n');
+  const shown = (s.shown || []).map((x) => `${clock(x.t, t0)}  ${x.label}${x.part ? ` (${x.part})` : ''}${x.word ? ` [${wordText(x.word)}]` : ''}${x.why ? `  · ${whyText(x.why)}` : ''}`).join('\n');
+  const events = (s.events || []).map((e) => `${clock(e.t, t0)}  ${e.kind}: ${Object.entries(e).filter(([k]) => k !== 't' && k !== 'kind').map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' ')}`).join('\n');
   const body = (s.lines || []).map((l) => `[${clock(l.t, t0)}] ${l.text}`).join('\n');
-  const blob = new Blob([`${head}ON SCREEN\n${shown || '(nothing)'}\n\nTRANSCRIPT\n${body || '(nothing heard)'}\n`], { type: 'text/plain' });
+  const blob = new Blob([`${head}ON SCREEN\n${shown || '(nothing)'}\n\nTRANSCRIPT\n${body || '(nothing heard)'}\n${events ? `\nWHAT THE CONSOLE DECIDED\n${events}\n` : ''}`], { type: 'text/plain' });
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `${(s.title || titleOf(s)).replace(/[^\w\s:-]+/g, '').trim() || 'session'} ${new Date(t0).toISOString().slice(0, 10)}.txt` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);

@@ -198,7 +198,7 @@ const SCHEMA = {
     name: 'sermon_detection', strict: true,
     schema: {
       type: 'object', additionalProperties: false,
-      required: ['meant', 'verses', 'transliteration', 'strongs', 'word_confidence', 'swap_word'],
+      required: ['meant', 'verses', 'transliteration', 'strongs', 'word_confidence'],
       properties: {
         meant: { type: 'string', description: "ONLY if you found a verse or word: what the preacher actually said, mishearings fixed, at most 20 words. Otherwise ''" },
         verses: {
@@ -209,7 +209,6 @@ const SCHEMA = {
         transliteration: { type: 'string', description: "the Hebrew/Greek word being explained, e.g. 'agape', or ''" },
         strongs: { type: 'string', description: "its Strong's number, e.g. G26 or H2617; required whenever transliteration is given" },
         word_confidence: { type: 'number' },
-        swap_word: { type: 'string', description: "if he says what the highlighted word means or should read in this verse ('here kai means even'), the English he gives, exactly as he says it: keep plurals and pairs ('brothers and sisters', not 'brother'); else ''" },
       },
     },
   },
@@ -235,9 +234,6 @@ preached to resolve misheard book names and quotes, then decide:
   the console steps the screen itself the moment he says it, so don't return the next verse just for that.
 - transliteration + strongs: if the preacher is explaining a Hebrew/Greek word, give the word AND its Strong's number
   (G#### / H####). Always give both or neither.
-  If the screen shows a verse with a word highlighted and he says what that word means or should read here ("that and
-  is kai, here it means even", "better translated 'also'"), put his English in swap_word exactly as he says it,
-  plurals and pairs included ("brethren means brothers and sisters" → "brothers and sisters", not "brother").
   If it is a word of the verse on screen, use the number listed for it under "Original words in the verse on screen"
   (that list says which Greek/Hebrew word stands behind each English word of that verse).
 - The passage being preached is the one the preacher announced. If he names a different book/chapter now, that is
@@ -277,7 +273,7 @@ Original words in the verse on screen: ${win.liveWords}` : ''}`;
   const res = await post('/api/ai', { model: engine.model, max_tokens: 300, response_format: SCHEMA, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] }, check);
   let j;
   try { j = JSON.parse(res.content.replace(/^```(json)?|```$/g, '').trim()); } catch { j = {}; }
-  const out = { ms: res.ms, served: res.model, verse: null, word: null, meant: j.meant || "", raw: j, swap: (j.swap_word || '').trim().slice(0, 30) };
+  const out = { ms: res.ms, served: res.model, verse: null, word: null, meant: j.meant || "", raw: j };
   out.verses = [];
   for (const v of (Array.isArray(j.verses) ? j.verses : []).slice(0, 3)) {
     const r = detectReferences(v.ref || '')[0]; // validated against the real KJV
@@ -420,38 +416,57 @@ const WORD_SCHEMA = {
   json_schema: {
     name: 'word_study', strict: true,
     schema: {
-      type: 'object', additionalProperties: false, required: ['strongs', 'english', 'confidence'],
+      type: 'object', additionalProperties: false, required: ['strongs', 'kind', 'english', 'evidence', 'confidence'],
       properties: {
-        strongs: { type: 'string', description: "the Strong's number (from the list) of the verse word he is explaining, or '' if he isn't explaining a word of this verse" },
-        english: { type: 'string', description: "the English he gives for it, as it should read in the verse in its place, in his own words; '' if he hasn't said yet" },
-        confidence: { type: 'number', description: '0-1: how sure you are he is explaining THIS word of the verse (and, if english is given, that this is the meaning he gives)' },
+        strongs: { type: 'string', description: "the Strong's number (from the list) of the verse word his NEW words are about, or ''" },
+        kind: { type: 'string', enum: ['translation', 'original_word', 'idea', 'none'], description: 'what his NEW words do (see the rules)' },
+        english: { type: 'string', description: "kind translation only: the English he gives the word, in his words, to stand in the verse in its place; else ''" },
+        evidence: { type: 'string', description: "his exact words from NEW where he does it (copied, at most 20 words); '' for idea/none" },
+        confidence: { type: 'number', description: '0-1: how sure you are of kind (and of strongs and english when given)' },
       },
     },
   },
 };
-export async function askWord({ verse, words, highlighted, said }) {
-  const sys = `You help a church projection operator during a live sermon. A verse is on screen and the preacher may be
-explaining the Greek/Hebrew word behind one of its English words. The transcript comes from speech recognition and
-has mishearings ("poiema" → "poema", "agape" → "a garbage"). Decide:
-- strongs: which word of the verse he is explaining, by its number in the list. He may name the English word ("that
-  word workmanship"), say the original ("poiema"), or only describe it. '' if he isn't explaining a word of this verse.
-- english: the English he gives for it, so it can replace that word in the verse on screen. Understand him, don't
-  match words: "it means we are his masterpiece" → "masterpiece"; "brethren there means brothers and sisters" →
-  "brothers and sisters"; "the word here is kai, it should be even" → "even"; "it speaks of a work of art, God's poem"
-  → "work of art". Use his words, keep his plurals and pairs, fit the verse's grammar (the replacement for that word
-  only). '' if he hasn't given one yet, is only repeating the verse, or only names the original word.
-- The dictionary meanings are background only: he often gives a rendering they don't list; never give one he didn't say.
-- If he gives several, give the last one he settles on.`;
+
+/**
+ * A word study, read the way it happens in speech: at some moment he says what the original word behind one of the
+ * verse's English words means ("that word presence, panim, is the Hebrew for face"). That is an event in his words,
+ * so the question is only ever about what he said since the last look (`fresh`), with the words before it as context,
+ * and whatever is already on screen (`highlighted`) stays unless the new words translate the word again. Talking about
+ * the thing itself ("the garden is God's dwelling place", "the face is his tangible presence") is not translating the
+ * word. The answer quotes his words (`evidence`), so it can be checked against what he actually said.
+ */
+export async function askWord({ verse, words, highlighted, context, fresh }) {
+  const sys = `You help a church projection operator during a live sermon. A verse is on screen. A word in it may be
+highlighted with the Hebrew/Greek word behind it, sometimes already shown in the English the preacher gave for it.
+Read only his NEW words (the earlier ones are context) and say what they do:
+- translation: he says what the ORIGINAL word (the Hebrew/Greek behind an English word of this verse) means or should
+  read: "that word presence, panim, is the same Hebrew word for face" → face; "the Greek is poiema, his masterpiece"
+  → masterpiece; "the and here is kai, it should be even" → even; "brethren there means brothers and sisters" →
+  brothers and sisters. english is that rendering in his words, as it would stand in the verse in place of the English
+  word (keep his plurals and pairs, never a dictionary meaning he didn't say).
+- original_word: he is talking about the original word of one of the verse's words (names it, says "in the Hebrew",
+  "the Greek word here") but gives no rendering in these words.
+- idea: he is explaining or preaching about the thing or idea, not the original word: "the garden is God's dwelling
+  place", "the face means his tangible presence", "God was manifestly present". A description of what something is,
+  or where his point goes next, is not a translation of the word, even right after a word study.
+- none: anything else.
+If a rendering is already shown, it was his: only a new translation in the NEW words replaces it. Repeating it, or
+explaining what it means, is idea. The transcript comes from speech recognition and has mishearings ("panim" →
+"by him", "agape" → "a garbage").`;
   const user = `Verse on screen: ${verse}
 Words of the verse and the original behind each: ${words}${highlighted ? `
-Already highlighted on screen: ${highlighted}` : ''}
-What he is saying (most recent last): "${said}"`;
-  const res = await post('/api/ai', { model: WORD_MODEL, max_tokens: 90, response_format: WORD_SCHEMA, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] });
+Highlighted on screen: ${highlighted}` : ''}
+Earlier (context): "${context}"
+NEW: "${fresh}"`;
+  const res = await post('/api/ai', { model: WORD_MODEL, max_tokens: 140, response_format: WORD_SCHEMA, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] });
   let j = {};
   try { j = JSON.parse(res.content.replace(/^```(json)?|```$/g, '').trim()); } catch {}
   return {
     id: String(j.strongs || '').toUpperCase().replace(/\s/g, ''),
+    kind: ['translation', 'original_word', 'idea', 'none'].includes(j.kind) ? j.kind : 'none',
     english: String(j.english || '').trim().replace(/^["'“]|["'”.]$/g, '').slice(0, 40),
+    evidence: String(j.evidence || '').trim().slice(0, 200),
     confidence: +j.confidence || 0, ms: res.ms,
   };
 }

@@ -128,6 +128,7 @@ $('clearScreenBtn').onclick = () => {
   if (!state.live && !state.blank) return;
   ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS;
   state.live = null; state.blank = false; state.word = null;
+  record.event('screen', { did: 'cleared', by: 'operator' });
   showSeq++; shownPayload = null; lastWordBase = null;
   broadcast();
   renderQueue();
@@ -141,13 +142,14 @@ setInterval(saveSession, 3000); // belt and suspenders: a crash/power loss skips
 const isVerseLike = (p) => p?.type === 'verse' || p?.type === 'wordverse';
 // anchor=false: an AI guess from a paraphrase. It goes on screen but doesn't change the passage being preached,
 // so a look-alike verse elsewhere (Revelation 3:20) can't pull "verse 3" / "chapter 5" away from the announced book.
-function show(payload, anchor = true) {
+/** why: who or what changed the screen, kept in the session record ({ by: 'operator' }, { by: 'AI', engine, confidence }…) */
+function show(payload, anchor = true, why = { by: 'operator' }) {
   // a verse in the book he just sent everyone to is the new passage, however it was found
   if (isVerseLike(payload) && activeCue()?.book === payload.ref?.book) anchor = true;
   if (isVerseLike(payload) && anchor) state.cue = null;
   state.live = payload;
   state.blank = false;
-  record.shown(payload);
+  record.shown(payload, why);
   if (isVerseLike(payload) && (anchor || !state.ctx)) state.ctx = state.word && payload.type === 'wordverse' ? state.word.base : payload.ref;
   if (payload?.type !== 'wordverse') state.word = null;
   // a scripture or word study replaces the service slide or song: clear those highlights in the console
@@ -227,7 +229,7 @@ function step(dir) {
   let v = (dir > 0 ? (r.v2 || r.v1) : r.v1) + dir;
   if (v < 1) { if (ch > 1) { ch--; v = verseCount(book, ch); } else return; }
   if (v > verseCount(book, ch)) { if (ch < chapterCount(book)) { ch++; v = 1; } else return; }
-  show(versePayload({ book, ch, v1: v, v2: null }));
+  show(versePayload({ book, ch, v1: v, v2: null }), true, { by: 'operator', did: dir > 0 ? 'next verse' : 'previous verse' });
 }
 
 /* ---------------- detection pipeline ---------------- */
@@ -260,11 +262,11 @@ function toggleWordView() {
     lastWordBase = state.word.base;
     lastWordView = { id: state.word.id, swap: state.word.swap, focus: state.word.focus };
     wordMode.inVerse = false; // keep using cards until switched back
-    show(strongsPayload(state.word.id));
+    show(strongsPayload(state.word.id), true, { by: 'operator', did: 'word as a full card' });
   } else if (state.live?.type === 'strongs' && lastWordBase && verseHas(lastWordBase, state.live.id)) {
     wordMode.inVerse = true;
     const keep = lastWordView?.id === state.live.id ? lastWordView : {};
-    showWord(lastWordBase, state.live.id, { swap: keep.swap || '', focus: keep.focus });
+    showWord(lastWordBase, state.live.id, { swap: keep.swap || '', focus: keep.focus, why: { by: 'operator', did: 'word in the verse' } });
   }
 }
 const wordMode = { inVerse: true }; // operator toggle: show word studies in the verse (default) or as the full card
@@ -289,20 +291,32 @@ function pickFocus(ref, id, said) {
   }
   return total > 1 && bestScore >= 2 && !tie ? best : null;
 }
-function showWord(base, id, { swap = '', said = '', focus } = {}) {
+function showWord(base, id, { swap = '', said = '', focus, why } = {}) {
   const f = focus !== undefined ? focus : pickFocus(base, id, said);
   const p = wordVersePayload(base, id, { focus: f, swap });
-  if (!p) return show(strongsPayload(id));
+  if (!p) return show(strongsPayload(id), true, why);
   state.word = { base, id, focus: f, swap };
-  show(p);
+  show(p, true, why);
 }
 // Word studies by meaning (js/ai.js askWord). The moment he says "Greek", "Hebrew", "the original"… with a verse on
 // screen, an AI starts reading him: which word of the verse is he explaining, and what does he say it means
-// ("workmanship… a Greek word poema, it means we are his masterpiece"). The word study and its meaning go up as soon
-// as it knows, without waiting for the word study to be on screen first. It keeps reading for ~45 words after the
-// cue, and for the first 2 minutes of a word study (he often gives the meaning a little later); one question at a time.
+// ("workmanship… a Greek word poema, it means we are his masterpiece"). It keeps reading for ~45 words after the cue,
+// and for the first 2 minutes of a word study, one question at a time. Each question is about the words he said since
+// the last one: a rendering is something he says at one moment, and once it is on screen only a new translation of
+// the word replaces it (never his explanation of the idea that follows: "the face is his tangible presence"). Every
+// reading is kept in the session record, with his words, whether it changed the screen or not.
 const SWAP_SURE = 0.6, SWAP_WINDOW_MS = 120000, SWAP_EVERY_WORDS = 3, CUE_WORDS = 45;
+const FRESH_MIN = 12, FRESH_MAX = 40, FRESH_CONTEXT = 40;
 const swapCheck = { key: '', since: 0, cueAt: -1e9, words: -1, busy: false, again: false };
+const wordsOf = (t) => String(t || '').toLowerCase().match(/[a-z0-9']+/g) || [];
+/** his quoted words really are in what he just said, and the rendering is in them (the answer is grounded in speech) */
+function inHisWords(evidence, english, fresh) {
+  const heard = new Set(wordsOf(fresh)), ev = wordsOf(evidence);
+  if (!ev.length) return false;
+  const found = ev.filter((w) => heard.has(w)).length / ev.length;
+  const evSet = new Set(ev);
+  return found >= 0.8 && wordsOf(english).every((w) => evSet.has(w));
+}
 function wordSwapCheck(text = '') {
   const base = liveVerse();
   if (!base || !aiOn() || !$('auto').checked) return;
@@ -316,38 +330,57 @@ function wordSwapCheck(text = '') {
   if (!cued && !studyOpen) return;
   if (total - swapCheck.words < SWAP_EVERY_WORDS) return;
   if (swapCheck.busy) { swapCheck.again = true; return; }
+  const newWords = swapCheck.words < 0 ? FRESH_MAX : total - swapCheck.words;
   swapCheck.words = total;
   swapCheck.busy = true;
   const verse = [];
   for (let v = base.v1; v <= Math.min(base.v2 || base.v1, base.v1 + 2); v++) verse.push(verseText(base.book, base.ch, v));
-  const said = `${ai.finals.slice(-4).join(' ')} ${text}`.split(/\s+/).filter(Boolean).slice(-50).join(' ');
+  const all = `${ai.finals.slice(-12).join(' ')} ${text}`.split(/\s+/).filter(Boolean);
+  const n = Math.min(FRESH_MAX, Math.max(FRESH_MIN, newWords));
+  const fresh = all.slice(-n).join(' '), context = all.slice(-n - FRESH_CONTEXT, -n).join(' ');
   const highlighted = study ? `${state.live.verses.flatMap((v) => v.parts.filter((x) => x.hl).map((x) => x.t)).join(' ')}=${state.word.id}${state.word.swap ? `, shown as "${state.word.swap}"` : ''}` : '';
   const asked = refLabel(base);
-  askWord({ verse: `${asked}: ${verse.join(' ')}`, words: liveWordList(), highlighted, said })
+  askWord({ verse: `${asked}: ${verse.join(' ')}`, words: liveWordList(), highlighted, context, fresh })
     .then((r) => {
       const now = liveVerse();
-      if (!now || refLabel(now) !== asked || r.confidence < SWAP_SURE || !strongsEntry(r.id) || !verseHas(now, r.id)) return;
+      const note = (did) => record.event('word', { verse: asked, id: r.id, reading: r.kind, english: r.english, evidence: r.evidence, confidence: +r.confidence.toFixed(2), ms: r.ms, did });
+      if (!now || refLabel(now) !== asked) return note('verse changed meanwhile');
+      if (r.kind === 'idea' || r.kind === 'none') return note('nothing');
+      if (r.confidence < SWAP_SURE) return note(`not sure enough (needs ${SWAP_SURE * 100}%)`);
+      if (!strongsEntry(r.id) || !verseHas(now, r.id)) return note('not a word of this verse');
+      if (!inHisWords(r.evidence, r.kind === 'translation' ? r.english : '', fresh)) return note('ignored: not in what he just said');
+      const why = { by: 'word study', heard: r.kind === 'translation' ? 'he translated the word' : 'he spoke of the original word', confidence: r.confidence, evidence: r.evidence };
+      const did = [];
       // the word he's explaining isn't up yet: put the word study up (the rules or the main AI may have got there first)
       // straight up, not through the Detected list: that list skips anything heard in the last 30 s, and the main AI's
       // pick of this same word is often heard during the hold after he named the verse, so it was only listed. A word
       // study of the verse on screen keeps that verse up, so the hold has nothing to protect here.
       if (state.live?.type !== 'wordverse' || state.word?.id !== r.id) {
-        const it = { kind: 'strongs', id: r.id, confidence: 'high', why: `AI: the word he's explaining${r.english ? ` (“${r.english}”)` : ''}` };
+        const it = { kind: 'strongs', id: r.id, confidence: 'high', by: 'word study', heard: why.heard, aiConfidence: r.confidence, evidence: r.evidence,
+          why: `AI: the word he's explaining${r.english ? ` (“${r.english}”)` : ''}` };
         it.key = itemKey(it);
         state.recent.set(it.key, { at: Date.now(), confidence: 'high' });
         project(it, { auto: true });
+        did.push('word study up');
       }
-      if (r.english && state.word?.id === r.id) {
+      if (r.kind === 'translation' && r.english && state.word?.id === r.id) {
         const orig = state.live.verses.flatMap((v) => v.parts.filter((x) => x.hl).map((x) => x.t)).join(' ').toLowerCase();
-        if (r.english.toLowerCase() !== orig) setSwap(r.english);
+        if (r.english.toLowerCase() !== orig && setSwap(r.english, why)) did.push(`shown as “${r.english}”`);
       }
+      note(did.join(', ') || 'already on screen');
     })
-    .catch(() => {})
+    .catch((err) => record.event('word', { verse: asked, did: `error: ${String(err.message || err).slice(0, 80)}` }))
     .finally(() => { swapCheck.busy = false; if (swapCheck.again) { swapCheck.again = false; wordSwapCheck(); } });
 }
-function setSwap(word) {
+/** something says he may be explaining a word of the verse on screen: read him now, from the last ~40 words */
+function wakeWordReader(text = '') {
+  swapCheck.cueAt = ai.words + countWords(text);
+  swapCheck.words = -1;
+  wordSwapCheck(text);
+}
+function setSwap(word, why) {
   if (state.live?.type !== 'wordverse' || !state.word || !word || word === state.word.swap) return false;
-  showWord(state.word.base, state.word.id, { swap: word, focus: state.word.focus });
+  showWord(state.word.base, state.word.id, { swap: word, focus: state.word.focus, why });
   return true;
 }
 
@@ -601,6 +634,14 @@ function handleText(text, { interim = false, fresh = text, settled = true, ahead
       for (const id of rest.slice(0, 1)) items.push({ kind: 'strongs', id, why: 'word in the verse on screen', confidence: 'low' });
     }
   }
+  // With a verse on screen, which of its words he is explaining, and what he says it means, is the word reader's call
+  // (wordSwapCheck: it reads him for exactly that). A sound or "original" near a word only says he may be: those go
+  // to Detected and wake the reader now. With no verse up there is nothing to read against, and the card can go up.
+  const inLive = (it) => it.kind === 'strongs' && live && verseHas(live, it.id);
+  if (items.some(inLive)) {
+    for (const it of items) if (inLive(it)) Object.assign(it, { confidence: 'low', waited: 'the word reader decides' });
+    wakeWordReader(interim ? text : '');
+  }
   // Partial speech can still change, so only act on it when we're sure; the final text catches the rest
   if (interim) items = items.filter((it) => it.confidence === 'high');
   // still talking: a bare chapter with fewer than 2 words after it may still turn into a survey
@@ -806,6 +847,9 @@ async function runAI({ win, seq, heard }) {
           [`pneuma.${k}.verse`]: r.verses?.[0] ? refLabel(r.verses[0].ref) : '', [`pneuma.${k}.confidence`]: r.verses?.[0]?.confidence ?? 0 });
         const shown = handleAIResult(r, seq, k, win, check);
         if (shown) Object.assign(outcome, { 'pneuma.shown': true, 'pneuma.verse': shown, 'pneuma.by': k });
+        // the session keeps every answer, shown or not, so a wrong verse (or a right one held back) can be traced later
+        if (r && !r.skipped) record.event('ai', { engine: r.engine, verses: (r.verses || (r.verse ? [r.verse] : [])).map((v) => `${refLabel(v.ref)} ${Math.round(v.confidence * 100)}%`).join(', '),
+          word: r.word ? `${r.word.id} ${Math.round(r.word.confidence * 100)}%` : undefined, ms: r.ms, shown: shown || undefined, onScreen: onScreen.split(' — ')[0] || undefined });
       }
       catch (err) { outcome['pneuma.error'] = String(err.message || err).slice(0, 80); setAIStatus(`AI error (${k}): ${err.message.slice(0, 110)}`, true); showProblem(err, 'The AI didn’t answer', { key: 'ai', kind: 'warn' }); }
     }));
@@ -851,11 +895,15 @@ function handleAIResult(r, seq, engineKey, win = null, check = null) {
           c = 'low';
         }
         if (reading && !insideLive(v.ref)) { if (c === 'high') waited = 'he’s reading the verse on screen'; c = 'low'; } // suggest, don't replace it
-        items.push({ kind: 'verse', ref: v.ref, confidence: c, waited, anchor: named.has(v.ref.book) || activeCue()?.book === v.ref.book, heard: `AI ${Math.round(v.confidence * 100)}%` });
+        items.push({ kind: 'verse', ref: v.ref, confidence: c, waited, anchor: named.has(v.ref.book) || activeCue()?.book === v.ref.book, heard: `AI ${Math.round(v.confidence * 100)}%`, by: 'AI', engine: r.engine, aiConfidence: v.confidence });
       }
       // "here kai means even": the AI heard which meaning he gave the word on screen
-      if (r.swap && state.live?.type === 'wordverse' && (!r.word || r.word.id === state.word?.id)) setSwap(r.swap);
-      if (r.word && tag(r.word.confidence)) {
+      if (r.word && tag(r.word.confidence) && liveVerse() && verseHas(liveVerse(), r.word.id)) {
+        // a word of the verse on screen: whether he is explaining it is the word reader's call (wordSwapCheck),
+        // which reads him for exactly that; this answer only lists it and wakes the reader
+        items.push({ kind: 'strongs', id: r.word.id, confidence: 'low', why: `AI ${Math.round(r.word.confidence * 100)}%`, waited: 'the word reader decides' });
+        wakeWordReader();
+      } else if (r.word && tag(r.word.confidence)) {
         const study = win ? wordStudyCue(win.latest, r.word.id) : { ok: true };
         // no word study in what he said ("in the context of the Hebrews…" is the book, not the language): it stays
         // off screen, and a word from the wrong testament (a Hebrew word for a verse of Hebrews) isn't shown at all
@@ -1057,12 +1105,20 @@ function meaningCheck(text, { final = false } = {}) {
     || ((!b || a.score >= b.score * NAMED_CLEAR) && clear && a.score >= NAMED_AT && QUOTE.test(spoken))) item = { ref: refOfId(a.id), confidence: 'high', heard: `meaning ${Math.round(a.score)}` };
   else if (clear && a.score >= MEANING_LIST_AT) item = { ref: refOfId(a.id), confidence: 'low', heard: `meaning ${Math.round(a.score)}` };
   if (!item) return;
-  if (namedHold(total) && item.confidence === 'high' && !insideLive(item.ref)) item.confidence = 'low';
   item.ref = fixJohn(item.ref, spoken);
-  ingest([{ kind: 'verse', ...item }], { onProject: () => { ai.lastProjectedSeq = ai.seq + 1; thinkAhead({ soon: true }); } });
+  // A matching score says his words are close to a verse's words; whether he is quoting it ("the Bible says so many
+  // glorious things about Job" is not Psalm 87:3) takes reading him, which is the AI's job (it is offered these same
+  // matches). So the meaning check never puts a verse up itself: a clear match goes to Detected for the operator and
+  // asks the AI to read his words now, instead of waiting for the next check.
+  const strong = item.confidence === 'high';
+  record.event('meaning', { verse: refLabel(item.ref), score: Math.round((readyHit || a).score), expected: readyHit ? true : undefined, did: strong ? 'listed, AI asked now' : 'listed' });
+  ingest([{ kind: 'verse', ...item, confidence: 'low' }]);
+  if (strong && total > ai.checkedAt) { ai.checkedAt = total; scheduleAI(aiWindow(final ? '' : text), { final: true }); }
 }
 
 function project(it, { auto = false } = {}) {
+  const why = auto ? { by: it.by || (/^AI /.test(it.heard || '') ? 'AI' : /meaning/.test(it.heard || '') ? 'meaning check' : 'he named it'),
+    engine: it.engine, confidence: it.aiConfidence ?? it.confidence, heard: it.heard || it.why, evidence: it.evidence } : { by: 'operator', did: 'picked from Detected' };
   // telemetry: a verse that went up by itself without the AI (a reference he named, the meaning check, "next verse")
   if (auto && !/^AI /.test(it.heard || '')) verseShown(lastHeard, { 'pneuma.verse': it.kind === 'verse' ? refLabel(it.ref) : it.id || '', 'pneuma.session': currentRecord()?.id || '',
     'pneuma.by': /meaning/.test(it.heard || '') ? 'meaning check' : /next|previous/i.test(it.heard || '') ? 'next verse' : 'reference he named' });
@@ -1079,10 +1135,12 @@ function project(it, { auto = false } = {}) {
     if (Date.now() - version.askedAt <= 8000) version.home = { book: it.ref.book, ch: it.ref.ch };
     else if (!same || Date.now() - version.askedAt > TEMP_VERSION_MS) setVersion(version.base, { reshow: false });
   }
+  // the word study already on screen: nothing changes (rebuilding it would drop the English he gave the word)
+  if (it.kind === 'strongs' && state.live?.type === 'wordverse' && state.word?.id === it.id && !it.asCard) return true;
   if (it.kind === 'strongs' && wordMode.inVerse && !it.asCard) {
     const base = liveVerse();
     if (base && verseHas(base, it.id)) {
-      const r = showWord(base, it.id, { said: it.said || ai.finals.slice(-2).join(' ') });
+      const r = showWord(base, it.id, { said: it.said || ai.finals.slice(-2).join(' '), why });
       addProjectLine(it, auto, '');
       return r;
     }
@@ -1093,7 +1151,7 @@ function project(it, { auto = false } = {}) {
   // operator put up. A verse he quoted from memory or the AI/meaning search recognised (1 John 3:5 recalled in the
   // middle of Hebrews 10) is a reference, not where his Bible is open: "verse 10" after it is still Hebrews 10:10.
   const anchor = !auto || 'again' in it || it.anchor === true;
-  show(it.kind === 'verse' ? versePayload(it.ref) : strongsPayload(it.id), anchor);
+  show(it.kind === 'verse' ? versePayload(it.ref) : strongsPayload(it.id), anchor, why);
   if (auto && it.kind === 'verse') biblePane?.follow(it.ref); // "next verse" and the like: the Bible keeps up
   // Whatever goes up — said, quoted, "next", or the operator's click — an AI answer about the words before it
   // must not pull the screen back to an older verse (that's the "it showed the right verse, then switched back").
@@ -1497,7 +1555,7 @@ function translationCheck(text = '') {
     placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(label)} (${esc(best.abbr)})</b> · the translation that says “${esc(shown)}”`, 'proj-line');
     noteOperator(`showed ${label} in ${best.abbr}: he quoted another translation`);
     if (best.key !== version.key) setVersion(best.key, { temp: true, reshow: state.live?.type === 'verse' });
-    if (state.live?.type !== 'verse') show(versePayload(base), false); // a word study goes back to the verse, now in that version
+    if (state.live?.type !== 'verse') show(versePayload(base), false, { by: 'he quoted another translation', heard: best.abbr }); // a word study goes back to the verse, now in that version
   }).catch(() => {});
 }
 function setVersion(key, { temp = false, reshow = true } = {}) {
@@ -2138,7 +2196,7 @@ function markService(id) {
 const slidePayload = (s) => ({ type: 'slide', label: s.label, slide: s, giving: (s.layout === 'giving' && service.profile.giving) || undefined });
 function showSlide(s, { quiet = false } = {}) {
   if (!quiet) noteOperator(`put up the ${s.label || s.title} slide`);
-  show(slidePayload(s));
+  show(slidePayload(s), true, { by: quiet ? 'service order' : 'operator' });
   markService(s.id);
 }
 const isLiveSlide = (s) => !state.blank && state.live?.type === 'slide' && state.live.slide?.id === s.id;
@@ -2205,11 +2263,11 @@ addEventListener('pneuma-sec', (e) => { if (e.detail.id === 'bible' && e.detail.
 $('addSlideBtn').onclick = (e) => { e.stopPropagation(); studio.newSlide(); };
 $('editSlidesBtn').onclick = (e) => { e.stopPropagation(); studio.openSlides(state.live?.type === 'slide' ? state.live.slide?.id : null); };
 $('nudgeBtn').onclick = () => studio.openSetup(!service.profile.name ? 'church' : !service.profile.logo ? 'logo' : 'colours');
-initSessions({ church: () => service.profile.name || '', reshow: (p) => { noteOperator(`put ${p.label} back up from a past session`); show(p, false); },
+initSessions({ church: () => service.profile.name || '', reshow: (p) => { noteOperator(`put ${p.label} back up from a past session`); show(p, false, { by: 'operator', did: 'from a past session' }); },
   summarise: (s, save) => openSummary(s, save) });
 // the sermon summary: title, key points and references by the AI, a slide, and a QR code to the sermon page
 initSummary({
-  show: (p) => { noteOperator(`put the ${p.label.toLowerCase()} on screen`); show(p, false); },
+  show: (p) => { noteOperator(`put the ${p.label.toLowerCase()} on screen`); show(p, false, { by: 'operator', did: 'sermon summary' }); },
   church: () => service.profile.name || acct.church?.name || '',
   accent: () => service.profile.colors?.dark?.accent || '',
   hasKey: () => ai.hasKey,
@@ -2240,7 +2298,7 @@ function showSong(si, pi = 0, { auto = false } = {}) {
   if (auto) placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(song.name)}</b> · ${esc(part.group || `part ${pi + 1}`)} · being sung`, 'proj-line');
   if (!auto && (state.live?.type !== 'song' || state.live?.title !== song.name)) noteOperator(`put up the song ${song.name}`);
   service.song = { si, pi };
-  show(songPayload(song, pi));
+  show(songPayload(song, pi), true, { by: auto ? 'song being sung' : 'operator' });
   markService('song');
   document.querySelectorAll('#songList .song').forEach((c) => c.classList.toggle('live', +c.dataset.si === si));
   renderParts();
@@ -2553,7 +2611,7 @@ async function importSongs(incoming, { replace = false } = {}) {
 mediaCtl = initMedia({
   service, store, esc, icon, ask, notify, showProblem, noteOperator,
   live: () => (!state.blank && state.live?.type === 'media' ? state.live : null),
-  putUp: (p) => { ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS; show(p); markService('media'); },
+  putUp: (p) => { ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS; show(p, true, { by: 'operator', did: 'media' }); markService('media'); },
   update: (p) => { state.live = p; broadcast(); },
   clear: () => $('clearScreenBtn').click(),
   openImport: (files) => importer.open(files),
@@ -2578,7 +2636,8 @@ $('blankBtn').onclick = () => {
   ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS;
   const paused = mediaCtl?.blankChanged(!state.blank, state.live); // a video pauses while the screen is blank
   if (paused) state.live = paused;
-  state.blank = !state.blank; noteOperator(state.blank ? 'blanked the screen' : `unblanked (${liveName()})`); broadcast(); renderQueue(); };
+  state.blank = !state.blank; noteOperator(state.blank ? 'blanked the screen' : `unblanked (${liveName()})`);
+  record.event('screen', { did: state.blank ? 'blanked' : 'unblanked', by: 'operator' }); broadcast(); renderQueue(); };
 $('prevBtn').onclick = () => step(-1);
 $('wordViewBtn').onclick = toggleWordView;
 $('nextBtn').onclick = () => step(1);
