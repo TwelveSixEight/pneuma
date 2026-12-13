@@ -2,13 +2,16 @@
   "name": "pneuma",
   "private": true,
   "version": "1.0.0",
-  "description": "Pneuma — scripture projection that follows the sermon.",
+  "description": "Pneuma \u2014 scripture projection that follows the sermon.",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy --var RELEASE:$(git rev-parse --short HEAD)"
   },
   "devDependencies": {
     "wrangler": "^4.158.0"
+  },
+  "dependencies": {
+    "@sentry/cloudflare": "^11.27.0"
   }
 }

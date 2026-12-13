@@ -9,6 +9,7 @@ import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverSta
 import { obChurch, obLook, obReady, obDone, ACCENTS } from './onboard.js';
 import { notify, dismiss, showProblem } from './notify.js';
 import { startMeaningSearch } from './meaning.js';
+import { initTelemetry, tagTelemetry, heardMark, newCheck, step as traceStep, endCheck, verseShown } from './telemetry.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
 import { ProListener, DeepgramListener, AssemblyAIListener, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
@@ -26,6 +27,7 @@ import { startTour, maybeTour } from './tour.js';
 import { initMedia, droppedFiles } from './media.js';
 import { initImporter } from './importer.js';
 import { openSec } from './layout.js'; // resizable / collapsible panels
+initTelemetry(); // errors and timings to Sentry (js/telemetry.js), as soon as the code has loaded
 
 const $ = (id) => document.getElementById(id);
 paintIcons();
@@ -414,11 +416,15 @@ function queueInterim(text) {
   }, 0);
 }
 // Live listeners that say themselves which words are finished (AssemblyAI): no guessing by word count
+// when he said the words that just arrived (telemetry: the listener says how far behind him it is)
+let lastHeard = null;
 function liveInterim(text) {
+  lastHeard = heardMark(pro?.lagMs);
   setInterim(text);
   if (text) queueInterim(text);
 }
 function liveFinal(text, { soft = false } = {}) {
+  lastHeard = heardMark(pro?.lagMs);
   clearTimeout(interimTimer);
   dropQueuedInterim();
   setInterim('');
@@ -674,7 +680,7 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
       project(it, { auto: true });
       if (it.pos != null) Object.assign(spokenProj, { pos: it.pos, at: Date.now() });
       rec.shown = true;
-      onProject();
+      onProject(it);
     }
   }
   const freshKeys = new Set(fresh.map((x) => x.key));
@@ -774,13 +780,18 @@ function setAIStatus(text, isError = false) {
 // Every finished sentence gets checked (never dropped); mid-sentence checks are extras, skipped when busy.
 function scheduleAI(win, { final = false } = {}) {
   if ($('engine').value === 'off' || !aiOn()) return;
-  const job = { win, seq: ++ai.seq };
+  const job = { win, seq: ++ai.seq, heard: lastHeard || heardMark(null) };
   if (ai.inFlight < AI_MAX_PARALLEL) runAI(job);
   else if (final) { ai.queue.push(job); ai.queue = ai.queue.slice(-3); } // never fall far behind the pastor
 }
-async function runAI({ win, seq }) {
+async function runAI({ win, seq, heard }) {
   ai.inFlight++;
   const engineKey = $('engine').value;
+  tagTelemetry({ church: acct.church?.id, listener: $('listener')?.value, engine: engineKey });
+  // one trace per check, from when he said it to the verse on screen (js/telemetry.js)
+  const check = newCheck(heard || heardMark(null), { 'pneuma.engine': engineKey, 'pneuma.words': countWords(win.latest), 'pneuma.session': currentRecord()?.id || '' });
+  if (heard) traceStep(check, 'pneuma.queue', 'waiting for a free check', heard.at, Date.now());
+  const outcome = { 'pneuma.shown': false, 'pneuma.asked': false };
   // "Jev + Gemini": both look at the same words at once; the first confident answer goes on screen
   const engines = engineKey === 'both' ? ['jev', 'gemini'] : [engineKey];
   const onScreen = liveLabel(), ctx = state.ctx;
@@ -789,16 +800,25 @@ async function runAI({ win, seq }) {
   const named = cue?.ch ? { book: cue.book, ch: cue.ch, said: true } : ctx?.ch ? { book: ctx.book, ch: ctx.ch, said: false } : null;
   try {
     await Promise.all(engines.map(async (k) => {
-      try { handleAIResult(await decide(k, win, onScreen, ctx, { fallback: engines.length === 1, named }), seq, k, win); }
-      catch (err) { setAIStatus(`AI error (${k}): ${err.message.slice(0, 110)}`, true); showProblem(err, 'The AI didn’t answer', { key: 'ai', kind: 'warn' }); }
+      try {
+        const r = await decide(k, win, onScreen, ctx, { fallback: engines.length === 1, named, check });
+        if (r && !r.skipped) Object.assign(outcome, { 'pneuma.asked': true, [`pneuma.${k}.engine`]: r.engine, [`pneuma.${k}.ms`]: r.ms ?? null,
+          [`pneuma.${k}.verse`]: r.verses?.[0] ? refLabel(r.verses[0].ref) : '', [`pneuma.${k}.confidence`]: r.verses?.[0]?.confidence ?? 0 });
+        const shown = handleAIResult(r, seq, k, win, check);
+        if (shown) Object.assign(outcome, { 'pneuma.shown': true, 'pneuma.verse': shown, 'pneuma.by': k });
+      }
+      catch (err) { outcome['pneuma.error'] = String(err.message || err).slice(0, 80); setAIStatus(`AI error (${k}): ${err.message.slice(0, 110)}`, true); showProblem(err, 'The AI didn’t answer', { key: 'ai', kind: 'warn' }); }
     }));
   } finally {
+    endCheck(check, outcome);
     ai.inFlight--;
     if (ai.queue.length) runAI(ai.queue.shift());
   }
 }
 
-function handleAIResult(r, seq, engineKey, win = null) {
+/** returns the label of the verse it put on screen, if it did */
+function handleAIResult(r, seq, engineKey, win = null, check = null) {
+    let shown = null;
     if (r && !r.skipped) {
       const tag = (c) => (c >= AUTO_AT ? 'high' : c >= LIST_AT ? 'low' : null);
       const items = [];
@@ -845,7 +865,11 @@ function handleAIResult(r, seq, engineKey, win = null) {
       // a late answer about older speech must not replace something newer on screen — but Jev and Gemini
       // share the same seq (they're answering the same utterance), so a tie must still be allowed to project,
       // or whichever of the two happens to resolve first permanently locks out the other's answer.
-      const fresh = ingest(items, { allowAuto: seq >= ai.lastProjectedSeq && Date.now() >= (ai.holdUntil || 0), onProject: () => { ai.lastProjectedSeq = Math.max(ai.lastProjectedSeq, seq); } });
+      const fresh = ingest(items, { allowAuto: seq >= ai.lastProjectedSeq && Date.now() >= (ai.holdUntil || 0), onProject: (it) => {
+        ai.lastProjectedSeq = Math.max(ai.lastProjectedSeq, seq);
+        shown = it?.kind === 'verse' ? refLabel(it.ref) : it?.id || 'word';
+        traceStep(check, 'pneuma.screen', `on screen: ${shown}`, Date.now(), Date.now());
+      } });
       if (fresh.length) addAILine(r.meant, fresh);
       setAIStatus(`${r.engine} · ${(r.ms / 1000).toFixed(1)}s${fresh.length ? ' · found ' + fresh.map(itemKey).join(', ') : ''}`);
       if (r.fallbackReason && !ai.warnedFallback) {
@@ -853,6 +877,7 @@ function handleAIResult(r, seq, engineKey, win = null) {
         notify('warn', 'Jev isn’t answering', `Using ${r.engine} instead for now.`, { key: 'jev', detail: r.fallbackReason });
       }
     }
+    return shown;
 }
 
 // A finished sentence: rules first (instant), then the AI on the last ~30 words
@@ -1038,6 +1063,9 @@ function meaningCheck(text, { final = false } = {}) {
 }
 
 function project(it, { auto = false } = {}) {
+  // telemetry: a verse that went up by itself without the AI (a reference he named, the meaning check, "next verse")
+  if (auto && !/^AI /.test(it.heard || '')) verseShown(lastHeard, { 'pneuma.verse': it.kind === 'verse' ? refLabel(it.ref) : it.id || '', 'pneuma.session': currentRecord()?.id || '',
+    'pneuma.by': /meaning/.test(it.heard || '') ? 'meaning check' : /next|previous/i.test(it.heard || '') ? 'next verse' : 'reference he named' });
   // the operator chose something: give them the screen for a while, even if the system thinks it heard better
   if (!auto) ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS;
   // whatever goes up (by him, the AI, or the operator's click) counts as shown: heard again later it never comes back

@@ -587,6 +587,8 @@ export class DeepgramListener {
   message(m) {
     if (m.type === 'UtteranceEnd') return this.flush();
     if (m.type !== 'Results') return;
+    // how far behind him the words are: audio sent since the end of the audio these words are from (telemetry)
+    if (this.sentMs != null && m.duration != null) this.lagMs = Math.max(0, Math.round(this.sentMs - (m.start + m.duration) * 1000));
     let words = (m.channel?.alternatives?.[0]?.transcript || '').trim().split(/\s+/).filter(Boolean);
     if (words.length) { this.voicedBlank = 0; this.lastTextAt = clock(); this.blankMs = BLANK_MS; }
     // first words after a reconnect: the resent audio starts a little before where the words stopped, so the
@@ -694,6 +696,7 @@ export class DeepgramListener {
     if (c.buffered > 64000 && now - (this.queuedLogAt || 0) > 2000) { this.queuedLogAt = now; logListen('queued', { bytes: c.buffered, sec: +(c.buffered / (RATE * 2)).toFixed(1) }); }
     if (!c.sent && now - (this.droppedLogAt || 0) > 1000) { this.droppedLogAt = now; logListen('audio-held', { connecting: !!this.connecting }); }
     this.buffered = c.buffered;
+    if (c.sent) this.sentMs = c.sentMs;
     // only speech-level audio that has actually left counts towards "Deepgram went blank"
     if (c.sent && c.buffered < 8000 && c.rms > VOICED_RMS && now > (this.graceUntil || 0)) this.voicedBlank += c.ms;
   }
@@ -801,7 +804,7 @@ export class AssemblyAIListener {
     if (m.turn_order !== this.turn) { if (this.turn != null) this.finishTurn(this.lastWords || []); this.turn = m.turn_order; this.done = []; this.doneEnd = -1; }
     this.lastWords = words;
     const newest = words.length ? words[words.length - 1].end : 0;
-    if (newest) this.newest = newest;
+    if (newest) { this.newest = newest; this.lagMs = Math.max(0, Math.round(this.sentMs - newest)); }
     logListen('as', { type: m.type, turn: m.turn_order, eot: !!m.end_of_turn, words: words.length, newest: Math.round(newest), sentMs: Math.round(this.sentMs), buffered: this.buffered, text: (m.transcript || '').slice(-80) });
     if (m.end_of_turn) { this.finishTurn(words); this.closed = m.turn_order; this.turn = null; return; }
     this.settle(words);
@@ -839,6 +842,8 @@ export class AssemblyAIListener {
     if (!list.length) return;
     this.done.push(...list.map((w) => norm(w.text)));
     this.doneEnd = list[list.length - 1].end;
+    // how far behind him these words are as they turn white: audio sent since he said the last of them (telemetry)
+    this.lagMs = Math.max(0, Math.round(this.sentMs - this.doneEnd));
     this.onFinal?.(list.map((w) => w.text).join(' '), { soft });
   }
 

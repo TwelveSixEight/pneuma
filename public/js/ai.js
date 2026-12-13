@@ -6,6 +6,7 @@ import { refLabel, verseText, strongsEntry, allStrongs, verseWords } from './bib
 import { searchVerses, spokenTokens, searchMeaningText, meaningOf, searchChapter } from './search.js';
 import { detectReferences, detectStrongs, phon } from './detect.js';
 import { searchByMeaning } from './meaning.js';
+import { step, request } from './telemetry.js';
 
 export const ENGINES = {
   both: { label: 'Jev + Gemini (fastest)', kind: 'both' },
@@ -113,15 +114,20 @@ export function onScreenWords(ref, said) {
   return [...found].sort((a, b) => a[1] - b[1]).map(([id]) => id);
 }
 
-export async function post(path, body) {
-  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
-  return data;
+/** check: the verse check this call belongs to (telemetry: the request joins its trace, and the worker's joins it) */
+export async function post(path, body, check = null) {
+  const req = request(check, `POST ${path}`, { 'pneuma.model': body?.model || '' });
+  try {
+    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...req.headers }, body: JSON.stringify(body) });
+    const data = await r.json().catch(() => ({}));
+    req.end({ 'http.response.status_code': r.status, 'pneuma.server_ms': data.ms ?? null });
+    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    return data;
+  } catch (err) { req.end({ 'pneuma.error': String(err.message || err).slice(0, 80) }); throw err; }
 }
 
 /* ---------------- Jev: Choice over candidates + companion Noul ---------------- */
-async function askJev(engine, win, onScreen, cands) {
+async function askJev(engine, win, onScreen, cands, check = null) {
   const questions = {};
   if (cands.verses.length) {
     questions.verse = {
@@ -157,7 +163,7 @@ async function askJev(engine, win, onScreen, cands) {
     model: engine.model,
     state: { earlier_in_sermon: win.context || '(start)', just_said: win.latest, currently_on_screen: onScreen || 'nothing' },
     questions,
-  });
+  }, check);
   const a = res.answers || {};
   const out = { ms: res.ms, served: res.model, verse: null, word: null };
   if (a.verse) {
@@ -209,7 +215,7 @@ const SCHEMA = {
   },
 };
 
-async function askChat(engine, win, onScreen, cands) {
+async function askChat(engine, win, onScreen, cands, check = null) {
   const sys = `You help a church projection operator during a live sermon. The text comes from speech recognition, which
 often mishears Bible words ("brethren" → "brain drill", "law" → "Lord", "staff" → "stuff", "wine" → "money",
 "chesed" → "cassette", "Ephesians" → "efficients", "Isaiah" → "Hazard", "verse six" → "the best sex",
@@ -268,7 +274,7 @@ Verses he is likely to bring up (from following the whole sermon): ${win.ready}`
 What the operator did by hand: ${win.operator}` : ''}
 Strong's hints: ${cands.words.map((w) => `${w.key} ${w.e.x}`).join(', ') || '(none)'}${win.liveWords ? `
 Original words in the verse on screen: ${win.liveWords}` : ''}`;
-  const res = await post('/api/ai', { model: engine.model, max_tokens: 300, response_format: SCHEMA, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] });
+  const res = await post('/api/ai', { model: engine.model, max_tokens: 300, response_format: SCHEMA, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }] }, check);
   let j;
   try { j = JSON.parse(res.content.replace(/^```(json)?|```$/g, '').trim()); } catch { j = {}; }
   const out = { ms: res.ms, served: res.model, verse: null, word: null, meant: j.meant || "", raw: j, swap: (j.swap_word || '').trim().slice(0, 30) };
@@ -375,20 +381,24 @@ export async function meaningHits(said, named = null) {
 }
 
 /** Runs one AI decision. Falls back to Gemini if Jev is unavailable. */
-export async function decide(engineKey, win, onScreen, ctx, { fallback = true, named = null } = {}) {
+export async function decide(engineKey, win, onScreen, ctx, { fallback = true, named = null, check = null } = {}) {
   const engine = ENGINES[engineKey];
   if (!engine || engine.kind === 'off') return null;
   if (win.latest.split(/\s+/).length < 3) return { skipped: true }; // "amen", "hallelujah"
+  let t = Date.now();
   const [hits, inCh] = await meaningHits(win.latest, named);
+  step(check, 'pneuma.meaning', 'meaning search', t, Date.now(), { 'pneuma.top': hits[0] ? refLabel({ book: hits[0].book, ch: hits[0].ch, v1: hits[0].v }) : '', 'pneuma.top_sim': hits[0]?.sim ?? 0, 'pneuma.in_chapter': !!named?.ch });
+  t = Date.now();
   const cands = buildCandidates(win, ctx, onScreen, named, { hits, inCh });
+  step(check, 'pneuma.search', 'word search + options', t, Date.now(), { 'pneuma.options': cands.verses.length, 'pneuma.strong': cands.strong });
   if (engine.kind === 'jev' && !cands.strong) return { skipped: true }; // Jev needs good search results
   try {
-    const r = engine.kind === 'jev' ? await askJev(engine, win, onScreen, cands) : await askChat(engine, win, onScreen, cands);
+    const r = engine.kind === 'jev' ? await askJev(engine, win, onScreen, cands, check) : await askChat(engine, win, onScreen, cands, check);
     return { ...r, engine: engine.label };
   } catch (err) {
     if (engine.kind === 'jev' && fallback) {
       const fb = ENGINES[FALLBACK];
-      const r = await askChat(fb, win, onScreen, cands);
+      const r = await askChat(fb, win, onScreen, cands, check);
       return { ...r, engine: fb.label, fallbackReason: err.message };
     }
     throw err;

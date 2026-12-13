@@ -27,6 +27,7 @@
  * gate protects everything and there is one shared projector channel.
  */
 
+import * as Sentry from "@sentry/cloudflare";
 import { billingRoute, requireLease, dailyBilling } from "./billing.js";
 import { handleSummary, handleSermonSave, handleSermonPage, SermonStore } from "./sermon.js";
 
@@ -460,7 +461,22 @@ async function handleNlt(request, env, url) {
 
 /* ---------------- entry ---------------- */
 
-export default {
+// Errors and timings to Sentry (project "pneuma-worker"). The console sends a trace with each AI request
+// (public/js/telemetry.js), so the worker's part (and its call to OpenRouter) shows inside the console's check.
+// Only requests the console traced are kept, plus 1 in 5 of the other API calls; never the static files or the
+// projector's hour-long streams.
+const sentryOptions = (env) => ({
+  dsn: env.SENTRY_DSN,
+  environment: env.ENVIRONMENT || "production",
+  release: env.RELEASE ? `pneuma@${env.RELEASE}` : undefined,
+  sendDefaultPii: false,
+  tracesSampler: ({ name, parentSampled }) => {
+    if (parentSampled !== undefined) return parentSampled ? 1 : 0;
+    return /^POST \/api\/(ai|jev|stt|summary|sermon)\b/.test(name || "") ? 0.2 : 0;
+  },
+});
+
+export default Sentry.withSentry(sentryOptions, {
   // daily at 08:00 UTC (wrangler.toml): plan renewals and reminder emails
   async scheduled(event, env, ctx) {
     ctx.waitUntil(dailyBilling(env).catch((err) => console.error("daily billing", err.message)));
@@ -516,6 +532,7 @@ export default {
         hasYouVersion: !!env.YOUVERSION_API_KEY,
         projectorUrl: `${url.origin}/display.html`,
         supabase: accounts ? { url: env.SUPABASE_URL, key: env.SUPABASE_PUBLISHABLE_KEY } : null,
+        release: env.RELEASE || "", // which deploy (npm run deploy stamps it): tags the console's telemetry
       });
     }
     if (path === "/api/deepgram-token" && request.method === "GET") return handleDeepgramToken(env);
@@ -560,7 +577,7 @@ export default {
     if (assetUrl.pathname.endsWith("/")) assetUrl.pathname += "index.html";
     return env.ASSETS.fetch(new Request(assetUrl, request));
   },
-};
+});
 
 /* ---------------- signed-in people (Supabase access tokens) ---------------- */
 // The console sends "Authorization: Bearer <access token>". It's checked here, without calling Supabase each time:

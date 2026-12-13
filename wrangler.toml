@@ -4,6 +4,8 @@
 name = "pneuma"
 main = "src/worker.js"
 compatibility_date = "2026-11-01"
+# Sentry (src/worker.js) needs AsyncLocalStorage
+compatibility_flags = ["nodejs_als"]
 account_id = "ca795889132f835f2bddc3c7c592ff6f"
 
 # Public hostname under the brand domain.
@@ -33,6 +35,8 @@ SUPABASE_PUBLISHABLE_KEY = "sb_publishable_G2FMiIF7wjbKhITJELpGCw_my-7ZC6l"
 # Secrets for payments: SUPABASE_SECRET_KEY and PAYSTACK_SECRET_KEY
 # (npx wrangler secret put NAME). Without them, live hours are still enforced; buying a plan says "opens soon".
 EMAIL_FROM = "billing@mail.twelvesixeight.com"
+# Errors and timings (Sentry project "pneuma-worker"; a DSN is public, it only lets events in)
+SENTRY_DSN = "https://d6657e94e50d8386a8b415f9ca657b2c@o4512284250013696.ingest.de.sentry.io/4512591977119824"
 
 # Projector relay: one Durable Object holds the SSE subscribers and broadcasts each slide.
 [[durable_objects.bindings]]
