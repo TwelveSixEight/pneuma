@@ -284,7 +284,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.session_post()
         if self.path == "/api/listen-log":
             return self.listen_log_post()
-        if self.path not in ("/api/ai", "/api/jev", "/api/stt"):
+        if self.path not in ("/api/ai", "/api/jev", "/api/stt", "/api/name"):
             return self.send_json(404, {"error": "not found"})
         key = read_key()
         if not key:
@@ -303,6 +303,8 @@ class Handler(SimpleHTTPRequestHandler):
             if req.get("prompt"):
                 body["prompt"] = str(req["prompt"])[:600]  # previous words, so names and Bible words stay consistent
             return self.relay(STT_URL, body, key, lambda d: {"text": d.get("text", ""), "usage": d.get("usage")})
+        if self.path == "/api/name":
+            return self.name_post(req, key)
         if self.path == "/api/jev":
             # Jev is a System One "decisions" model: state + typed questions in, typed answers out
             body = {"model": req.get("model") or "typesafe/jev-1.14", "state": req.get("state"), "questions": req.get("questions")}
@@ -319,6 +321,29 @@ class Handler(SimpleHTTPRequestHandler):
         def shape(data):
             choice = (data.get("choices") or [{}])[0]
             return {"content": (choice.get("message") or {}).get("content") or "", "model": data.get("model"), "usage": data.get("usage")}
+        return self.relay(OPENROUTER_URL, payload, key, shape)
+
+    def name_post(self, req, key):
+        """A short name for a service in the Sessions list, from what was preached (same prompt as src/sermon.js)."""
+        t = " ".join(str(req.get("transcript") or "").split())
+        if len(t) > 24000:  # its start, middle and end: the sermon is usually in the middle
+            k, mid = 8000, len(t) // 2 - 4000
+            t = f"{t[:k]} … {t[mid:mid + k]} … {t[-k:]}"
+        if len(t.split()) < 60:
+            return self.send_json(400, {"error": "Not enough was heard to name it yet."})
+        shown = "; ".join(str(x)[:60] for x in (req.get("shown") or [])[:40] if x) or "(none)"
+        payload = {"model": "anthropic/claude-haiku-5.5", "temperature": 0.2, "max_tokens": 300, "response_format": {"type": "json_object"},
+                   "reasoning": {"enabled": False},  # a name needs no thinking (some providers think by default and spend the tokens)
+                   "messages": [{"role": "system", "content": NAME_PROMPT}, {"role": "user", "content": f"ON SCREEN: {shown}\nTRANSCRIPT:\n{t}"}]}
+
+        def shape(data):
+            content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            try:
+                name = str(json.loads(content[content.index("{"):content.rindex("}") + 1]).get("name") or "")
+            except ValueError:
+                name = ""
+            name = " ".join(name.split()).strip("\"“”'‘’").rstrip(".")
+            return {"name": " ".join(name.split()[:8])[:80]}
         return self.relay(OPENROUTER_URL, payload, key, shape)
 
     def library_get(self):
@@ -628,6 +653,11 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:  # network down, timeout
             return self.send_json(502, {"error": f"Could not reach OpenRouter: {e}"})
         return self.send_json(200, {**shape(data), "ms": int((time.time() - t0) * 1000)})
+
+
+NAME_PROMPT = """You name church services for the church's list of past services, the way a chat app titles a conversation. You get the live transcript (speech-to-text: misheard words, no punctuation, with worship, prayers and announcements mixed in) and the Bible references that were put on screen.
+Reply with JSON only: {"name": "..."}
+The name: 2 to 6 words, sentence case, no quotes, no full stop, no date, no church or preacher name. Name the message that was preached: its main point, in the preacher's own key words where they fit (the phrase he kept coming back to), specific enough to tell this sermon apart from others on the same subject; not a Bible reference on its own and not a generic label like "Sunday sermon". If no sermon was preached, name what the service was (worship, prayer, testimonies, a meeting). Never name something that is not in the transcript."""
 
 
 PIN_PAGE = r"""<!doctype html>

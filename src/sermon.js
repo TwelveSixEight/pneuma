@@ -49,6 +49,51 @@ function allowedLabel(label, allowed) {
   return null;
 }
 
+/* ---------------- POST /api/name ---------------- */
+// A short name for a service in the Sessions list, from what was preached (js/sessions.js asks as the sermon grows
+// and when it ends). One small answer from a small model: no live lease needed, only a signed-in person.
+const NAME_PROMPT = `You name church services for the church's list of past services, the way a chat app titles a conversation. You get the live transcript (speech-to-text: misheard words, no punctuation, with worship, prayers and announcements mixed in) and the Bible references that were put on screen.
+Reply with JSON only: {"name": "..."}
+The name: 2 to 6 words, sentence case, no quotes, no full stop, no date, no church or preacher name. Name the message that was preached: its main point, in the preacher's own key words where they fit (the phrase he kept coming back to), specific enough to tell this sermon apart from others on the same subject; not a Bible reference on its own and not a generic label like "Sunday sermon". If no sermon was preached, name what the service was (worship, prayer, testimonies, a meeting). Never name something that is not in the transcript.`;
+// a long service: its start, middle and end (the sermon is usually in the middle, worship either side)
+export function sampleTranscript(t, n = 24_000) {
+  t = String(t || "").replace(/\s+/g, " ").trim();
+  if (t.length <= n) return t;
+  const k = Math.floor(n / 3), mid = Math.floor(t.length / 2 - k / 2);
+  return `${t.slice(0, k)} … ${t.slice(mid, mid + k)} … ${t.slice(-k)}`;
+}
+export async function handleName(request, env) {
+  const key = env.OPENROUTER_API_KEY;
+  if (!key) return json({ error: "No OpenRouter key is configured." }, 400);
+  const req = await request.json().catch(() => null);
+  if (!req || typeof req.transcript !== "string") return json({ error: "bad request" }, 400);
+  const transcript = sampleTranscript(req.transcript);
+  if (transcript.split(" ").length < 60) return json({ error: "Not enough was heard to name it yet." }, 400);
+  const shown = (Array.isArray(req.shown) ? req.shown : []).map((x) => clip(x, 60)).filter(Boolean).slice(0, 40);
+  const user = `ON SCREEN: ${shown.join("; ") || "(none)"}\nTRANSCRIPT:\n${transcript}`;
+  let lastErr = "";
+  for (const model of MODELS) {
+    try {
+      const res = await fetch(OPENROUTER_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "HTTP-Referer": "https://pneuma.twelvesixeight.com", "X-Title": "Pneuma" },
+        body: JSON.stringify({ model, messages: [{ role: "system", content: NAME_PROMPT }, { role: "user", content: user }], temperature: 0.2, max_tokens: 300, response_format: { type: "json_object" }, reasoning: { enabled: false } }), // a name needs no thinking
+      });
+      const text = await res.text();
+      if (!res.ok) { lastErr = `OpenRouter ${res.status}: ${text.slice(0, 200)}`; continue; }
+      const content = (JSON.parse(text).choices || [{}])[0].message?.content || "";
+      const name = tidyName(JSON.parse(content.slice(content.indexOf("{"), content.lastIndexOf("}") + 1)).name);
+      if (name) return json({ name, model });
+      lastErr = "The AI gave no name.";
+    } catch (e) {
+      lastErr = e.message;
+    }
+  }
+  return json({ error: lastErr || "Couldn't name it." }, 502);
+}
+// one line, no quotes or full stop, at most 8 words
+const tidyName = (n) => clip(n, 80).replace(/^["“'‘]+|["”'’]+$/g, "").replace(/\.$/, "").split(" ").slice(0, 8).join(" ");
+
 /* ---------------- POST /api/summary ---------------- */
 export async function handleSummary(request, env) {
   const key = env.OPENROUTER_API_KEY;

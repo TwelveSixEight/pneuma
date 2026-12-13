@@ -14,6 +14,7 @@
  *   /api/display           POST the current slide
  *   /api/display/stream    SSE stream of slides (Durable Object relay)
  *   /api/summary           AI sermon summary (title, key points, references)
+ *   /api/name              a short AI name for a service in the Sessions list
  *   /api/sermon            publish the sermon page the QR code opens (/s/<id>, src/sermon.js)
  *   /api/media/*           upload a church's videos to R2 (start, put, part, finish, abort, delete)
  *   /m/<church>/<file>     play them back (public, like the pictures in Supabase: TVs don't sign in)
@@ -29,7 +30,7 @@
 
 import * as Sentry from "@sentry/cloudflare";
 import { billingRoute, requireLease, dailyBilling } from "./billing.js";
-import { handleSummary, handleSermonSave, handleSermonPage, SermonStore } from "./sermon.js";
+import { handleSummary, handleName, handleSermonSave, handleSermonPage, SermonStore } from "./sermon.js";
 
 export { SermonStore };
 
@@ -555,6 +556,7 @@ export default Sentry.withSentry(sentryOptions, {
       if (path === "/api/stt") return handleSTT(request, env);
       if (path === "/api/display") return handleDisplay(request, env, channelOf(url, accounts));
       if (path === "/api/summary") return handleSummary(request, env);
+      if (path === "/api/name") return handleName(request, env);
       if (path === "/api/sermon") return handleSermonSave(request, env, url, user);
       return json({ error: "not found" }, 404);
     }

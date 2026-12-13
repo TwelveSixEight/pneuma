@@ -26,7 +26,10 @@ function begin() {
   cur = { id: newId(), startedAt: Date.now(), endedAt: Date.now(), title: '', church: opts.church?.() || '', listenedMs: 0, lines: [], shown: [], v: 1 };
 }
 function touch() {
-  if (!cur || Date.now() - cur.endedAt > GAP) { if (cur) flush(true); begin(); }
+  if (!cur || Date.now() - cur.endedAt > GAP) {
+    if (cur) { const old = cur; flush(true).then(() => nameSaved(old)); } // closed by the gap: named from all of it
+    begin();
+  }
   cur.endedAt = Date.now();
   dirty = true;
   return cur;
@@ -35,14 +38,81 @@ function touch() {
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ''));
 function keepLocal() { try { localStorage.setItem(CUR, JSON.stringify(cur)); } catch {} }
 
-// the main text: the verse put up most (ties: the first one)
+// What a service is called: the name the operator typed, else the AI's name for what was preached, else the
+// summary's title, else (no AI yet, or too little heard) the verse put up most, else the first words heard.
 function titleOf(s) {
   if (s.title) return s.title;
+  if (s.name) return s.name;
+  if (s.summary?.title) return s.summary.title;
   const n = new Map();
   for (const x of s.shown || []) if (x.type === 'verse' || x.type === 'wordverse') n.set(x.label, (n.get(x.label) || 0) + 1);
   let best = '', most = 0;
   for (const [k, v] of n) if (v > most) { best = k; most = v; }
   return best || (s.lines?.[0]?.text ? `“${s.lines[0].text.split(/\s+/).slice(0, 7).join(' ')}…”` : 'Service');
+}
+
+/* ---------------- naming (the AI, from what was preached) ---------------- */
+// Like a chat app titling a conversation: a short name once enough has been heard, named again as the sermon grows
+// (each time the transcript has doubled), and a last time from the whole service when it ends. The words go to
+// /api/name (server.py or the Worker, src/sermon.js), which holds the prompt.
+const NAME_FROM = 250;  // words heard before there's a message to name
+const wordsOf = (s) => (s.lines || []).reduce((n, l) => n + String(l.text || '').split(/\s+/).filter(Boolean).length, 0);
+const transcriptOf = (s) => (s.lines || []).map((l) => l.text).join(' ');
+const versesOf = (s) => [...new Set((s.shown || []).filter((x) => x.type === 'verse' || x.type === 'wordverse').map((x) => x.label))].slice(0, 40);
+async function askName(s) {
+  const r = await fetch('/api/name', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ transcript: transcriptOf(s), shown: versesOf(s), church: s.church || '' }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+  return String(d.name || '').trim();
+}
+// name s if it has grown enough since it was last named (always, with final); true when the name changed
+async function nameIt(s, { final = false } = {}) {
+  const words = wordsOf(s);
+  if (s.title || words < NAME_FROM / 3 || (!final && (words < NAME_FROM || words < 2 * (s.namedWords || 0))) || (final && words === s.namedWords)) return false;
+  s.namedWords = words; // set first: a slow answer mustn't let the next line ask again
+  try {
+    const name = await askName(s);
+    if (!name || name === s.name) return false;
+    s.name = name;
+    if (s === cur) record.event('named', { name, words, by: 'ai' });
+    return true;
+  } catch (err) {
+    console.warn('session not named:', err.message);
+    return false;
+  }
+}
+let naming = null;
+function nameLive() {
+  if (naming || !cur) return;
+  const s = cur;
+  naming = nameIt(s).then((changed) => { if (changed && s === cur) { dirty = true; keepLocal(); flush(); } }).finally(() => { naming = null; });
+}
+// a closed service (saved already): name it from all of it and save it again
+async function nameSaved(s) {
+  if (await nameIt(s, { final: true })) {
+    try { await store.putSession({ ...s, auto: titleOf(s) }); } catch {}
+    const row = list.find((x) => x.id === s.id);
+    if (row) { row.name = s.name; row.auto = titleOf(s); renderRows(); }
+  }
+}
+// services saved before they had names (or closed while offline): named one at a time in the background
+const tried = new Set();
+let backfilling = false;
+async function backfill() {
+  if (backfilling) return;
+  backfilling = true;
+  try {
+    for (const row of list) {
+      if (row.title || row.name || tried.has(row.id) || (cur && row.id === cur.id)) continue;
+      tried.add(row.id);
+      let s;
+      try { s = await store.getSession(row.id); } catch { continue; }
+      if (wordsOf(s) < NAME_FROM / 3) continue; // too little was heard: the verse or first words name it
+      await nameSaved(s);
+      if (open === row.id && !s.title) { const t = $('sdTitle'); if (t && document.activeElement !== t) t.value = titleOf(s); }
+    }
+  } finally { backfilling = false; }
 }
 
 async function flush(final = false) {
@@ -75,6 +145,7 @@ export const record = {
     if (!t) return;
     touch().lines.push({ t: Date.now(), text: t });
     keepLocal();
+    nameLive();
   },
   paused: false,
   // Every change of the screen, with why it happened (`why`: who or what put it up: the operator, a reference he
@@ -118,6 +189,8 @@ export const record = {
   async end() {
     const had = cur && (cur.lines.length || cur.shown.length);
     if (micAt) { cur.listenedMs += Date.now() - micAt; micAt = Date.now(); }
+    // its last name, from the whole service (a few seconds at most; the old name stays if the AI is slow or away)
+    if (had) await Promise.race([nameIt(cur, { final: true }), new Promise((r) => setTimeout(r, 8000))]);
     dirty = true;
     await flush(true);
     const title = had ? titleOf(cur) : '';
@@ -143,6 +216,7 @@ export async function refreshList() {
   renderRows();
   if (!open && list.length) openSession(list[0].id);
   if (!list.length) renderEmpty();
+  backfill();
 }
 export const sessionsThisMonth = async () => {
   const from = new Date(); from.setDate(1); from.setHours(0, 0, 0, 0);
