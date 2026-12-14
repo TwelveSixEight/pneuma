@@ -238,6 +238,14 @@ const STOP = new Set(('the a an of for in is was it this that word words here us
   'language original greek hebrew aramaic and to be we our you your he she they what which as at on by from with ' +
   'there their its strongs strong\'s number say says said literally actually really very so one two').split(' '));
 
+// Closed-class English words: they can sit before "in the Greek" but are never the word being studied.
+const GRAMMAR = new Set(('not no nor never are were be been being am has have had do does did can could will would shall ' +
+  'should may might must also only just even still all any some every each both either neither none him her them me us ' +
+  'his hers theirs mine ours yours if but or than then when where why how who whom whose not isnt arent wasnt werent dont ' +
+  'doesnt didnt cant wont nowhere nothing anything something found appear appears appeared exist exists existed occur ' +
+  'occurs occurred written there').split(' '));
+const NEGATED = /\b(?:not|no|never|nowhere|(?:isn|aren|wasn|weren|don|doesn|didn)['\s]?t)\b(?:\s+\w+){0,3}\s+in\s+the\s+(?:greek|hebrew|aramaic|original)\b/;
+
 // Phonetic key so "hesed", "chesed" and Strong's "chêçêd" all collide.
 export function phon(s) {
   return s.toLowerCase().replace(/ç/g, 's').normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -359,7 +367,13 @@ export function detectStrongs(text, ctx = null) {
     /\b([a-z]+)\s+in\s+the\s+(?:greek|hebrew|aramaic|original)/g,
     /\b(?:translated|rendered)\s+(?:as\s+)?([a-z]+)/g,
   ];
-  for (const re of pats) for (const m of t.matchAll(re)) if (!STOP.has(m[1])) concepts.add(m[1]);
+  for (const re of pats) for (const m of t.matchAll(re)) {
+    if (STOP.has(m[1]) || GRAMMAR.has(m[1])) continue; // "only in the Greek", "are in the Hebrew": no word is named
+    // "…is not (found) in the original", "isn't in the Hebrew", "never appears in the Greek": he is saying words are
+    // absent from the original (the translators added them), which names no word to study
+    if (NEGATED.test(t.slice(Math.max(0, m.index - 24), m.index + m[0].length))) continue;
+    concepts.add(m[1]);
+  }
   for (const c of concepts) {
     (CONCEPT_BOOST[c] || CONCEPT_BOOST[stem(c)] || []).filter((id) => langFilter(id, lang))
       .forEach((id, i) => push(id, 7.5 - i * 0.3, `word for "${c}"`));
