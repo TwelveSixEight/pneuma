@@ -25,12 +25,13 @@ export const meaningSearchReady = () => ready;
  * Verses nearest in meaning to each of `texts` (what he said, cut a few ways): for each text [anywhere, inChapter],
  * each a list of { book, ch, v, sim } best first (sim: cosine similarity 0-1). chapter ({ book, ch }) is one he named;
  * without it inChapter is []. Never throws; empty lists when not ready,
- * when this laptop is still busy with earlier words (stale by now), or after 2 s.
+ * when this laptop is still busy with earlier words (stale by now; not for a search typed in the search bar), or after 2 s.
  */
-export function searchByMeaning(texts, { limit = 6, chapter = null, chapterLimit = 3 } = {}) {
-  texts = texts.filter((t) => t && t.split(/\s+/).length >= 3);
+export function searchByMeaning(texts, { limit = 6, chapter = null, chapterLimit = 3, minWords = 3, typed = false } = {}) {
+  texts = texts.filter((t) => t && t.split(/\s+/).length >= minWords);
   const none = texts.map(() => [[], []]);
-  if (!ready || !texts.length || waiting.size >= 2) return Promise.resolve(none);
+  // typed in the search bar: the operator is waiting for it, so it queues behind the live checks instead of dropping
+  if (!ready || !texts.length || (!typed && waiting.size >= 2)) return Promise.resolve(none);
   const key = `${texts.join('|')}|${limit}|${chapter ? `${chapter.book}.${chapter.ch}.${chapterLimit}` : ''}`;
   if (memo.has(key)) return memo.get(key);
   const scopes = [{ limit }];

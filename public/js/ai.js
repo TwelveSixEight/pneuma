@@ -16,6 +16,9 @@ export const ENGINES = {
   off: { label: 'Off (rules only)', kind: 'off' },
 };
 const FALLBACK = 'gemini';
+// he is pointing at a verse, not just talking: "there's a verse that…", "the Bible says", "Jesus said", "that verse",
+// "the scripture says", "it is written", "can you put it up / project it"
+const ASKS_FOR_VERSE = /\b(?:(?:a|the|that|this|one|another) (?:verse|scripture)s?|(?:bible|scripture|word of god|jesus|paul|it) (?:says?|said|tells us)|it is written|(?:put|project|bring) (?:it|that|the verse) (?:up|on)|project it)\b/i;
 const MIN_SEARCH_SCORE = 8.5; // below this nothing in the KJV really matches what was said
 // meaning-vector similarity (0-1, from replaying the 6 Dec 2026 sermon: see tools/build_embeddings.mjs)
 // bge-small: his ordinary talk's best match is ~0.74 (median), 0.80 one check in ten; at 0.82 and clearly ahead, 8 in 10
@@ -115,15 +118,24 @@ export function onScreenWords(ref, said) {
 }
 
 /** check: the verse check this call belongs to (telemetry: the request joins its trace, and the worker's joins it) */
-export async function post(path, body, check = null) {
+// A live answer is only worth having while he is still on those words. On a bad line a request can hang for
+// minutes without failing; three hung checks filled every slot and the AI went quiet for the rest of the service
+// (Dec 13, from 62 minutes in: "there's a verse that Jesus spoke… you are my friend", John 15:15, never asked).
+// So every request has a deadline, and the slot is freed whether the answer came or not.
+const DEADLINE_MS = { '/api/jev': 8000, '/api/ai': 12000 };
+export async function post(path, body, check = null, { deadline = DEADLINE_MS[path] } = {}) {
   const req = request(check, `POST ${path}`, { 'pneuma.model': body?.model || '' });
+  const stop = deadline ? AbortSignal.timeout(deadline) : undefined;
   try {
-    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...req.headers }, body: JSON.stringify(body) });
+    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...req.headers }, body: JSON.stringify(body), signal: stop });
     const data = await r.json().catch(() => ({}));
     req.end({ 'http.response.status_code': r.status, 'pneuma.server_ms': data.ms ?? null });
     if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
     return data;
-  } catch (err) { req.end({ 'pneuma.error': String(err.message || err).slice(0, 80) }); throw err; }
+  } catch (err) {
+    if (err?.name === 'TimeoutError') err = new Error(`no answer in ${deadline / 1000}s`);
+    req.end({ 'pneuma.error': String(err.message || err).slice(0, 80) }); throw err;
+  }
 }
 
 /* ---------------- Jev: Choice over candidates + companion Noul ---------------- */
@@ -387,9 +399,21 @@ export async function decide(engineKey, win, onScreen, ctx, { fallback = true, n
   t = Date.now();
   const cands = buildCandidates(win, ctx, onScreen, named, { hits, inCh });
   step(check, 'pneuma.search', 'word search + options', t, Date.now(), { 'pneuma.options': cands.verses.length, 'pneuma.strong': cands.strong });
-  if (engine.kind === 'jev' && !cands.strong) return { skipped: true }; // Jev needs good search results
+  // Jev can only choose among the verses the searches offer. When none fits well it is not asked, except when he is
+  // plainly calling for a verse ("there's a verse that Jesus spoke…", "you know that verse?"): then the model that
+  // knows the whole Bible is asked, since his words may share nothing with the KJV's ("now all that I know I've told
+  // you… you are my friend" is John 15:15, "all things that I have heard of my Father I have made known unto you").
+  const asking = engine.kind === 'jev' && fallback && ASKS_FOR_VERSE.test(win.latest);
+  const wholeBible = async () => {
+    const fb = ENGINES[FALLBACK];
+    const r = await askChat(fb, win, onScreen, cands, check);
+    return { ...r, engine: fb.label, fallbackReason: 'he called for a verse the searches did not offer' };
+  };
+  if (engine.kind === 'jev' && !cands.strong) return asking ? wholeBible() : { skipped: true };
   try {
     const r = engine.kind === 'jev' ? await askJev(engine, win, onScreen, cands, check) : await askChat(engine, win, onScreen, cands, check);
+    // Jev found nothing among the options, but he is calling for a verse: the one he means wasn't offered
+    if (asking && !r.verses?.length && !r.verse) return wholeBible();
     return { ...r, engine: engine.label };
   } catch (err) {
     if (engine.kind === 'jev' && fallback) {

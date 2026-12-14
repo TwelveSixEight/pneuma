@@ -8,7 +8,7 @@ import { ask } from './confirm.js';
 import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus, lease, startLease, stopLease, currentRoom, setRoom, addRoom, removeRoom } from './account.js';
 import { obChurch, obLook, obReady, obDone, ACCENTS } from './onboard.js';
 import { notify, dismiss, showProblem } from './notify.js';
-import { startMeaningSearch } from './meaning.js';
+import { startMeaningSearch, searchByMeaning, meaningSearchReady } from './meaning.js';
 import { initTelemetry, tagTelemetry, heardMark, newCheck, step as traceStep, endCheck, verseShown } from './telemetry.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
@@ -552,7 +552,7 @@ function handleInterim(text) {
   quickQuote(text);
   meaningCheck(text);
   songFollow(text);
-  nextCommand(text, ai.words);
+  nextCommand(text, ai.words, { interim: true });
   wordSwapCheck(text);
   translationCheck(text);
 }
@@ -562,7 +562,12 @@ function handleInterim(text) {
 // "next"s on 1 John 1:9 ended on verse 14). Each spoken "next" counts once, though the listener reports it twice
 // (while he speaks, then as the finished sentence); "next… next… next" said while he waits is one step.
 const NEXT_WORD = /\b(?:next(?:\s+(?:verse|slide|one|please|quickly|again))*(?=\s*(?:[.,!?;:]|$|next\b|please\b|quickly\b|verse\b|slide\b|one\b))|following verse|verse after that|(?:turn|move|go|push) (?:the verse |it |the slide )?forward)/gi;
-const NEXT_REPEAT_MS = 2500;
+// a "next" said again this soon, before he has read anything of the verse it went to, asks for the same step
+// (Dec 13: "See the next verse. Behold, I— oh no, the next verse." is one step, not two)
+const NEXT_SAME_MS = 8000;
+// the operator stepped (or undid a step) this recently: they already did what he asked, before the listener heard it
+// (Dec 13: the operator went 5:2 → 5:3 on "The next verse", then Pneuma went on to 5:4)
+const NEXT_OPERATOR_MS = 4000;
 const SPOKEN_HOLD_MS = 6000;
 // after the operator picks/steps/blanks, the system may still list what it hears but must not change the screen
 const OPERATOR_HOLD_MS = 12000;
@@ -572,19 +577,43 @@ const MOVE_CUE = /\b(?:turn|go|come|look|open|flip|move|back|let'?s go|now to)\b
 // this man is preached unto you", which is Acts 13:38): for this many words a quote or meaning match only lists
 const NAMED_HOLD_WORDS = 35;
 const namedHold = (words) => words - (ai.namedAt ?? -1e9) < NAMED_HOLD_WORDS;
-const nextSaid = { pos: -1, at: 0 };
-function nextCommand(text, startWord) {
-  const live = liveVerse();
-  if (!live || !$('auto').checked || state.live?.whole) return;
+const nextSaid = { pos: -1, at: 0, ref: null };
+// "Next verse" is the next verse of the passage he is reading. A verse the AI or the meaning search recognised
+// elsewhere (Revelation 3:20 while he preaches Song of Solomon 5:3) is a reference, not where his Bible is open:
+// "See the next verse" there is Song of Solomon 5:4. A verse of his chapter on screen (read on, put up by anyone) is.
+function nextBase() {
+  const live = liveVerse(), ctx = state.ctx;
+  if (!live) return null;
+  return ctx?.v1 && (live.book !== ctx.book || live.ch !== ctx.ch) ? ctx : live;
+}
+function nextCommand(text, startWord, { interim = false } = {}) {
+  if (!$('auto').checked || state.live?.whole) return;
+  const base = nextBase();
+  if (!base?.v1) return;
+  const all = (interim ? [...ai.finals, text] : ai.finals).join(' ').split(/\s+/).filter(Boolean);
+  const endPos = startWord + countWords(text);
+  const between = (a, b) => all.slice(Math.max(0, all.length - (endPos - a)), Math.max(0, all.length - (endPos - b))).join(' ');
+  const note = (did, ref) => record.event('next', { verse: ref ? refLabel(ref) : undefined, did });
   for (const m of text.matchAll(NEXT_WORD)) {
+    // the last word heard so far may still become another: "going to next…" was "next semester", "why. Next…" was
+    // "Exodus" (both stepped on Dec 13). It waits for the word after it, or the finished sentence.
+    if (interim && !text.slice(m.index + m[0].length).trim()) continue;
     const pos = startWord + countWords(text.slice(0, m.index)); // where in the sermon this "next" was said
     if (pos <= nextSaid.pos + 1) continue; // the same "next" again (the finished sentence repeats what we heard)
     nextSaid.pos = pos;
-    if (Date.now() - nextSaid.at < NEXT_REPEAT_MS) continue; // still asking for the same step
-    const end = live.v2 || live.v1;
-    if (end >= verseCount(live.book, live.ch)) return;
-    nextSaid.at = Date.now();
-    const ref = { book: live.book, ch: live.ch, v1: end + 1, v2: null };
+    const now = Date.now();
+    if (now - (ai.operatorHoldUntil - OPERATOR_HOLD_MS) < NEXT_OPERATOR_MS) { note('nothing: the operator stepped just before'); continue; }
+    if (nextSaid.ref && now - nextSaid.at < NEXT_SAME_MS) {
+      const said = spokenTokens(between(nextSaid.wordAt, pos));
+      let read = 0;
+      for (const w of spokenTokens(verseText(nextSaid.ref.book, nextSaid.ref.ch, nextSaid.ref.v1))) if (said.has(w)) read++;
+      if (read < 2) { note(`nothing: same step as the "next" ${Math.round((now - nextSaid.at) / 1000)}s ago`, nextSaid.ref); continue; }
+    }
+    const end = base.v2 || base.v1;
+    if (end >= verseCount(base.book, base.ch)) return;
+    const ref = { book: base.book, ch: base.ch, v1: end + 1, v2: null };
+    Object.assign(nextSaid, { at: now, ref, wordAt: pos });
+    note(base === state.ctx && base !== liveVerse() ? `stepped from ${refLabel(base)}, the passage he is reading` : 'stepped', ref);
     state.recent.set(refLabel(ref), { at: Date.now(), confidence: 'high' }); // the AI saying "next verse" late adds nothing
     ai.lastProjectedSeq = ai.seq + 1; // nor may a late answer pull the screen back
     project({ kind: 'verse', ref, confidence: 'high', heard: 'next' }, { auto: true });
@@ -651,7 +680,11 @@ function handleText(text, { interim = false, fresh = text, settled = true, ahead
     // verse 1" is Hebrews 10:1 at once. The chapter waits in the list in case the operator wants it up.
     if (!r.ref.v1 && r.confidence !== 'low') {
       if (!interim) r.ref = fixSoundAlike(r.ref, fresh, r.heard);
-      if (!interim) state.cue = { book: r.ref.book, ch: r.ref.ch, at: Date.now() };
+      // "He told you in chapter 4, right, that thou hast ravished my heart": a chapter of the book he is preaching,
+      // named without sending them there, looks back; his Bible stays open where it was. (Dec 13: it became where
+      // bare verses pointed, so "verse 3" in Song of Solomon 5 went up as 4:3.)
+      const lookBack = r.ref.book === state.ctx?.book && r.ref.ch !== state.ctx?.ch && !MOVE_CUE.test(fresh);
+      if (!interim && !lookBack) state.cue = { book: r.ref.book, ch: r.ref.ch, at: Date.now() };
       items.push({ kind: 'verse', ...r, confidence: 'low', heard: `${r.heard} (chapter)` });
       continue;
     }
@@ -767,8 +800,12 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
     // Auto-project the first confident hit (verses win over word studies said in the same breath)
     const holding = ['song', 'offering', 'logo', 'slide'].includes(state.live?.type) && !state.blank; // operator's slide stays up
     // a confident pick that stays in the list says why, so the operator (and we) can see which rule held it back
+    // A verse he names himself ("Verse 4.") is him moving the screen, not the system guessing better than the operator:
+    // the operator's hands-off time doesn't hold it back. (Dec 13: "Verse 4", "Verse 9", "Verse 11" each said
+    // seconds after the operator stepped, and each waited in the list while he read it.)
+    const his = it.kind === 'verse' && 'again' in it && it.confidence === 'high' && !state.blank;
     if ($('auto').checked && confident && !(it.kind === 'verse' && insideLive(it.ref))) {
-      const opLeft = Math.ceil((ai.operatorHoldUntil - Date.now()) / 1000);
+      const opLeft = his ? 0 : Math.ceil((ai.operatorHoldUntil - Date.now()) / 1000);
       const why = holding ? `${state.live.type} is on screen`
         : opLeft > 0 ? `you chose something, hands off ${opLeft}s more`
         : !allowAuto ? (Date.now() < (ai.holdUntil || 0) ? 'he just named a verse' : 'a newer verse went up first')
@@ -776,7 +813,7 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
       if (why) it.waited = why;
       else if (it.older) it.waited = 'said before the verse now up';
     }
-    if ($('auto').checked && allowAuto && !autoDone && confident && !holding && !it.older && Date.now() >= ai.operatorHoldUntil) {
+    if ($('auto').checked && allowAuto && !autoDone && confident && !holding && !it.older && (his || Date.now() >= ai.operatorHoldUntil)) {
       // "42 to 45" is up and he says "42" again: keep the range. Verses come newest first (the last one he said),
       // so when that one is already up, nothing older from the same breath may replace it ("chapter 3… verse 9…
       // go to verse 5": with 3:5 up, the 3:9 he mentioned before it stays in the list).
@@ -2083,8 +2120,47 @@ function doSearch() {
   const r = searchAll(omni.q, { ctx: state.ctx, songs: service.songs, slides: searchSlidesList(), filter: omni.filter });
   omni.groups = r.groups;
   omni.sel = 0;
+  byMeaning(omni.q);
   renderSearch();
   $('searchResults').scrollTop = 0;
+}
+// Verses by what they mean, typed in the search bar: "God is not a man that he should lie", "joy comes in the morning",
+// "they that wait on the Lord get new strength". The word search finds only verses that hold the words typed; this finds
+// the ones that say the same thing in the KJV's words. Two sources: each verse's plain meaning searched by its words
+// (instant), and the meaning vectors on this laptop (a moment later, once the model has loaded).
+let meaningTimer = null;
+function byMeaning(q) {
+  clearTimeout(meaningTimer);
+  const text = q.trim();
+  const words = text.split(/\s+/).filter((w) => /[a-z]/i.test(w));
+  if (!['all', 'verse'].includes(omni.filter) || words.length < 2 || omni.groups.some((g) => g.key === 'ref')) return;
+  const item = (h) => ({ kind: 'verse', ref: { book: h.book, ch: h.ch, v1: h.v, v2: null }, marks: [] });
+  const key = (h) => `${h.book}.${h.ch}.${h.v}`;
+  const place = (items, note) => {
+    omni.groups = omni.groups.filter((g) => g.key !== 'meaning');
+    if (!items.length) return;
+    // when the words typed are in no verse (or only some of them are), what they mean is the better answer
+    const text = omni.groups.find((g) => g.key === 'text');
+    const first = !text || /closest/.test(text.note || '');
+    const at = first ? omni.groups.findIndex((g) => g.key !== 'ref') : omni.groups.indexOf(text) + 1;
+    omni.groups.splice(at < 0 ? omni.groups.length : at, 0, { key: 'meaning', label: 'By meaning', items, note });
+  };
+  const lexical = searchMeaningText(text, 12);
+  place(lexical.map(item), meaningSearchReady() ? '' : 'meaning model still loading');
+  if (!meaningSearchReady()) return;
+  meaningTimer = setTimeout(async () => {
+    const [[near] = [[]]] = await searchByMeaning([text], { limit: 12, minWords: 2, typed: true });
+    if (omni.q !== q || !near.length) return;
+    const seen = new Set(), items = [];
+    // vectors first (they read the whole sentence), then plain-meaning word matches they missed
+    for (const h of [...near, ...lexical]) if (!seen.has(key(h))) { seen.add(key(h)); items.push(item(h)); }
+    const sel = omni.flat[omni.sel];
+    place(items.slice(0, 15), '');
+    renderSearch();
+    // keep the operator's highlighted result where it was
+    const i = sel ? omni.flat.findIndex((x) => x === sel || (x.kind === sel.kind && x.ref && sel.ref && refLabel(x.ref) === refLabel(sel.ref))) : -1;
+    if (i >= 0 && i !== omni.sel) moveSel(i - omni.sel);
+  }, 180);
 }
 function isLiveItem(it) {
   const l = state.live;
