@@ -9,6 +9,7 @@ Each post is an HTML fragment that starts with a comment holding its details:
     dek: One line under the title.
     description: For search results and link previews.
     kicker: How it works
+    order: 1          (optional: on the same day, higher comes first)
     -->
     <p>The post…</p>
 
@@ -40,9 +41,8 @@ LEGAL_PAGES = ("privacy", "terms", "credits")  # in the order the pages list eac
 PUBLIC = os.path.join(ROOT, "public")
 SITE = "https://pneuma.twelvesixeight.com"
 GITHUB = "https://github.com/TwelveSixEight/pneuma"
-FONTS = ("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700"
-         "&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,300;1,6..72,400"
-         "&family=Inter+Tight:wght@400;500;600&family=GFS+Didot&family=JetBrains+Mono:wght@500&display=swap")
+FONTS = ("https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;0,6..96,500;1,6..96,400;1,6..96,500"
+         "&family=Hanken+Grotesk:wght@400;500;600&family=GFS+Didot&family=Frank+Ruhl+Libre:wght@400;500&family=JetBrains+Mono:wght@500&display=swap")
 
 MARK = ('<svg class="mark" viewBox="0 0 76 52" aria-hidden="true"><rect x="5" y="5" width="66" height="42" fill="none" stroke="#0d99ff" stroke-width="2.6"/>'
         '<text x="38" y="37.5" text-anchor="middle" font-family="\'GFS Didot\', Didot, Georgia, serif" font-size="31" fill="var(--bar, #b47a1f)">πα</text>'
@@ -75,7 +75,8 @@ def read_posts():
         words = len(re.sub(r"<[^>]+>", " ", meta["body"]).split())
         meta["minutes"] = max(1, round(words / 230))
         posts.append(meta)
-    return sorted(posts, key=lambda p: (p["date"], p["title"]), reverse=True)
+    # newest first; on the same day, a higher "order:" comes first (an announcement above the posts it introduces)
+    return sorted(posts, key=lambda p: (p["date"], int(p.get("order", 0)), p["title"]), reverse=True)
 
 
 def read_legal():
@@ -156,7 +157,7 @@ def head(title, description, url, image, kind="website", extra="", here="blog"):
 <meta name="twitter:title" content="{e(title)}">
 <meta name="twitter:description" content="{e(description)}">
 <meta name="twitter:image" content="{image}">
-<meta name="theme-color" content="#f5f2ea">
+<meta name="theme-color" content="#101c3a">
 {extra}<link rel="icon" href="{FAVICON}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -168,11 +169,11 @@ def head(title, description, url, image, kind="website", extra="", here="blog"):
   <div class="wrap row">
     <a class="brand" href="/" aria-label="Pneuma home">{MARK}Pneuma</a>
     <div class="links">
-      <a href="/#how">How it works</a>
-      <a href="/#features">Features</a>
+      <a href="/#hears">How it hears</a>
+      <a href="/#scripture">Scripture</a>
+      <a href="/#browser">Why the browser</a>
       <a href="/#pricing">Pricing</a>
       <a href="/blog/"{' aria-current="page"' if here == "blog" else ''}>Blog</a>
-      <a href="{GITHUB}">GitHub</a>
     </div>
     <a class="btn solid" href="/app/">Open Pneuma</a>
   </div>
@@ -191,7 +192,7 @@ FOOT = f"""<footer>
     <div class="row legal-links">
       <nav aria-label="Legal"><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a><a href="/credits/">Credits</a><a href="mailto:support@twelvesixeight.com">support@twelvesixeight.com</a></nav>
     </div>
-    <p class="credits">© {dt.date.today().year} TwelveSixEight · Pneuma is free and open source. Bible text: KJV, BSB and WEB, all in the public domain. Hebrew and Greek from Strong’s, with brief definitions from STEPBible.org (CC&nbsp;BY&nbsp;4.0).</p>
+    <p class="credits">© {dt.date.today().year} TwelveSixEight · Pneuma is free and open source. Bible text: KJV, BSB and WEB, all in the public domain; other translations where licensed. Hebrew and Greek from Strong’s, with brief definitions from STEPBible.org (CC&nbsp;BY&nbsp;4.0).</p>
   </div>
 </footer>
 </body>
@@ -220,7 +221,7 @@ def post_page(p, posts):
     <article class="prose">
 {p['body']}
     </article>
-    <aside class="p-end"><div><b>Try it on Sunday.</b><span>Free to start, runs in the browser on the laptop you already have.</span></div><a class="btn solid" href="/app/">Open Pneuma →</a></aside>
+    <aside class="p-end"><div><b>Try it this Sunday.</b><span>Free to start, in any country. It runs in the browser on the laptop you already have.</span></div><a class="btn solid" href="/app/">Open Pneuma →</a></aside>
     {f'<section class="more"><h3 class="label">More from the blog</h3><ul class="posts">{more}</ul></section>' if more else ''}
   </div>
 </main>
@@ -238,12 +239,12 @@ def row(p):
 
 
 def index_page(posts):
-    desc = "Notes from building Pneuma: how it follows a sermon, the hard cases, and what churches have taught us."
+    desc = "Notes from building Pneuma, scripture projection that follows the sermon: how it hears, the hard cases, and what churches around the world are teaching us."
     return (head("Blog · Pneuma", desc, f"{SITE}/blog/", f"{SITE}/og/blog.png")
             + f"""<main class="wrap">
   <header class="b-head">
     <span class="label">The Pneuma blog</span>
-    <h1>Notes from the <em>media desk.</em></h1>
+    <h1>Notes from the media desk.</h1>
     <p>{e(desc)}</p>
     <a class="feed" href="/blog/feed.xml">RSS feed →</a>
   </header>

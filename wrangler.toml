@@ -32,7 +32,7 @@ ENVIRONMENT = "production"
 SUPABASE_URL = "https://cwfspgalschufizuqvud.supabase.co"
 SUPABASE_PUBLISHABLE_KEY = "sb_publishable_G2FMiIF7wjbKhITJELpGCw_my-7ZC6l"
 # Billing emails come from this address (via Resend, on the domain verified there: RESEND_API_KEY secret).
-# Secrets for payments: SUPABASE_SECRET_KEY and PAYSTACK_SECRET_KEY
+# Secrets for payments (Polar, US dollars): SUPABASE_SECRET_KEY, POLAR_ACCESS_TOKEN and POLAR_WEBHOOK_SECRET
 # (npx wrangler secret put NAME). Without them, live hours are still enforced; buying a plan says "opens soon".
 EMAIL_FROM = "billing@mail.twelvesixeight.com"
 # Errors and timings (Sentry project "pneuma-worker"; a DSN is public, it only lets events in)

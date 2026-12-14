@@ -30,7 +30,7 @@ from urllib.parse import urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PUBLIC = os.path.join(ROOT, "public")  # the web app itself (also what Cloudflare serves)
-SITE = os.path.join(ROOT, "site", "index.html")  # the landing page, served at /
+SITE = os.path.join(PUBLIC, "landing.html")  # the landing page, served at / (the same file the Worker serves)
 # The church's own things: setup (name, logo, colours, giving), slides, songs and uploaded images. Outside public/, so
 # they are never deployed or put in the open-source code. One file each, so a database can replace them later.
 LIBRARY = os.path.join(ROOT, "library")

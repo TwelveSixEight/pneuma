@@ -62,7 +62,7 @@ const escapeHtml = (s) =>
 const PUBLIC_FILES = new Set(["/", "/robots.txt", "/sitemap.xml", "/app/demo.html", "/app/display.html", "/app/css/console.css", "/app/js/icons.js", "/app/js/fonts.js"]);
 const LEGAL = /^\/(privacy|terms|credits)\/?$/;  // privacy policy, terms of service, credits
 const SERMON_PAGE = /^\/s\/[a-z0-9]{10}(\.pdf|\.txt)?\/?$/; // a sermon page the congregation opens from the QR code
-const isPublicPage = (path) => PUBLIC_FILES.has(path) || SERMON_PAGE.test(path) || path === "/blog" || path.startsWith("/blog/") || path.startsWith("/og/") || LEGAL.test(path);
+const isPublicPage = (path) => PUBLIC_FILES.has(path) || SERMON_PAGE.test(path) || path === "/blog" || path.startsWith("/blog/") || path.startsWith("/og/") || path.startsWith("/shots/") || LEGAL.test(path);
 
 async function pinToken(pin) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -504,12 +504,12 @@ export default Sentry.withSentry(sentryOptions, {
     let user = null;
     if (accounts) {
       if (path === "/pin") return redirect("/app", 302);
-      const open = path === "/api/status" || path === "/api/display/stream" || path === "/api/paystack/webhook";
+      const open = path === "/api/status" || path === "/api/display/stream" || path === "/api/polar/webhook";
       if (path.startsWith("/api/") && !open && !(user = await signedInUser(request, env))) {
         return json({ error: "Sign in again (your session ended)." }, 401);
       }
       // plans, live hours and payments
-      if (path.startsWith("/api/listen/") || path.startsWith("/api/billing/") || path === "/api/paystack/webhook") {
+      if (path.startsWith("/api/listen/") || path.startsWith("/api/billing/") || path === "/api/polar/webhook") {
         return (await billingRoute(request, env, url, user, ctx)) || json({ error: "not found" }, 404);
       }
       // speech and AI cost money: only while listening live, within the church's hours

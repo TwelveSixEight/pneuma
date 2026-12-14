@@ -162,11 +162,14 @@ export async function checkout(body) {
   if (!r.ok) throw new Error(d.error || 'Payment couldn’t start');
   return d;
 }
-export async function verifyPayment(ref) {
-  const r = await fetch(`/api/billing/verify?ref=${encodeURIComponent(ref)}`);
+export async function verifyPayment(checkoutId) {
+  const r = await fetch(`/api/billing/verify?checkout=${encodeURIComponent(checkoutId)}`);
   return r.json().catch(() => ({}));
 }
-export async function setAutoRenew(on) {
-  const r = await fetch('/api/billing/renew', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ church: acct.church.id, on }) });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Couldn’t save');
+// Polar's customer portal: cancel or resume, change card or plan, invoices
+export async function billingPortal() {
+  const r = await fetch('/api/billing/portal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ church: acct.church.id }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Couldn’t open billing');
+  return d;
 }

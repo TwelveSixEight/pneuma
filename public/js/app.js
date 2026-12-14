@@ -2566,7 +2566,7 @@ async function loadService() {
   mediaCtl.render();
   renderSetupNudge();
   renderAccount();
-  paymentReturn(); // back from Paystack (?paid=…)
+  paymentReturn(); // back from Polar’s checkout (?paid=<checkout id>)
   setTheme(service.theme);
   $('churchName').textContent = service.profile.name || 'Pneuma';
   $('avatar').textContent = (acct.on ? acct.session.user.email : service.profile.name || 'P').trim()[0].toUpperCase();
