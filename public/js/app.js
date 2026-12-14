@@ -2848,14 +2848,17 @@ $('version').onchange = () => { showError(''); setVersion($('version').value); }
 enhanceSelects();
 $('tourBtn').onclick = () => { go('live'); setTimeout(() => startTour(), 250); };
 
-// Defaults: AssemblyAI 3.6 Pro listening and Jev alone deciding (Dec 2026). Applied once to computers that had
-// other choices saved; after that, whatever the operator picks in Settings is remembered.
-const DEFAULT_ENGINE = 'jev', DEFAULT_LISTENER = 'assembly36';
+// Defaults: AssemblyAI 3.6 Pro listening, and Jev and Gemini both deciding (14 Dec 2026): Jev answers in ~0.75s when
+// the searches offer the verse, Gemini knows the verses they don't ("now all that I know I've told you… you are my
+// friend", John 15:15); the first confident answer goes up. On 14 of Dec 13's moments Jev alone got 12, Gemini 13,
+// each missing one the other had. Applied once to computers that had other choices saved; after that, whatever the
+// operator picks in Settings is remembered.
+const DEFAULT_ENGINE = 'both', DEFAULT_LISTENER = 'assembly36';
 try {
-  if (localStorage.getItem('pneuma-defaults') !== '2026-12') {
-    localStorage.setItem('pneuma-engine', DEFAULT_ENGINE);
-    localStorage.setItem('pneuma-listener4', DEFAULT_LISTENER);
-    localStorage.setItem('pneuma-defaults', '2026-12');
+  if (!/^2026-12/.test(localStorage.getItem('pneuma-defaults') || '')) localStorage.setItem('pneuma-listener4', DEFAULT_LISTENER);
+  if (localStorage.getItem('pneuma-defaults') !== '2026-12-14') {
+    localStorage.setItem('pneuma-engine', DEFAULT_ENGINE); // the listener the operator chose since stays
+    localStorage.setItem('pneuma-defaults', '2026-12-14');
   }
 } catch {}
 // AI engine picker (remembered per computer)
