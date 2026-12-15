@@ -41,8 +41,9 @@ LEGAL_PAGES = ("privacy", "terms", "credits")  # in the order the pages list eac
 PUBLIC = os.path.join(ROOT, "public")
 SITE = "https://pneuma.twelvesixeight.com"
 GITHUB = "https://github.com/TwelveSixEight/pneuma"
-FONTS = ("https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400;0,6..96,500;1,6..96,400;1,6..96,500"
-         "&family=Hanken+Grotesk:wght@400;500;600&family=GFS+Didot&family=Frank+Ruhl+Libre:wght@400;500&family=JetBrains+Mono:wght@500&display=swap")
+FONTS = ("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700"
+         "&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,300;1,6..72,400"
+         "&family=Inter+Tight:wght@400;500;600&family=GFS+Didot&family=JetBrains+Mono:wght@500&display=swap")
 
 MARK = ('<svg class="mark" viewBox="0 0 76 52" aria-hidden="true"><rect x="5" y="5" width="66" height="42" fill="none" stroke="#0d99ff" stroke-width="2.6"/>'
         '<text x="38" y="37.5" text-anchor="middle" font-family="\'GFS Didot\', Didot, Georgia, serif" font-size="31" fill="var(--bar, #b47a1f)">πα</text>'
@@ -157,7 +158,7 @@ def head(title, description, url, image, kind="website", extra="", here="blog"):
 <meta name="twitter:title" content="{e(title)}">
 <meta name="twitter:description" content="{e(description)}">
 <meta name="twitter:image" content="{image}">
-<meta name="theme-color" content="#101c3a">
+<meta name="theme-color" content="#f5f2ea">
 {extra}<link rel="icon" href="{FAVICON}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -169,11 +170,11 @@ def head(title, description, url, image, kind="website", extra="", here="blog"):
   <div class="wrap row">
     <a class="brand" href="/" aria-label="Pneuma home">{MARK}Pneuma</a>
     <div class="links">
-      <a href="/#hears">How it hears</a>
-      <a href="/#scripture">Scripture</a>
-      <a href="/#browser">Why the browser</a>
+      <a href="/#how">How it works</a>
+      <a href="/#features">Features</a>
       <a href="/#pricing">Pricing</a>
       <a href="/blog/"{' aria-current="page"' if here == "blog" else ''}>Blog</a>
+      <a href="{GITHUB}">GitHub</a>
     </div>
     <a class="btn solid" href="/app/">Open Pneuma</a>
   </div>
@@ -244,7 +245,7 @@ def index_page(posts):
             + f"""<main class="wrap">
   <header class="b-head">
     <span class="label">The Pneuma blog</span>
-    <h1>Notes from the media desk.</h1>
+    <h1>Notes from the <em>media desk.</em></h1>
     <p>{e(desc)}</p>
     <a class="feed" href="/blog/feed.xml">RSS feed →</a>
   </header>
