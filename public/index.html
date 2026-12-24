@@ -3,20 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
 <title>Pneuma</title>
 <meta name="description" content="The Pneuma console: listens to the sermon and puts the verse on the screen on its own.">
 <meta property="og:title" content="Pneuma — scripture that follows the sermon">
 <meta property="og:description" content="Listens to the sermon and projects the verse on its own. Free and open source.">
 <meta property="og:image" content="https://pneuma.twelvesixeight.com/og/pneuma.png">
 <meta name="twitter:card" content="summary_large_image">
-<!-- dark from the very first frame, before any stylesheet arrives (Safari shows a blank frame between pages otherwise) -->
-<style>html{background:#0f0f10;color-scheme:dark}</style>
+<!-- the right background from the very first frame, before any stylesheet arrives: dark, or light if this computer chose it (js/look.js) -->
+<script>try{document.documentElement.dataset.look=localStorage.getItem('pneuma-look')==='light'?'light':'dark'}catch(e){document.documentElement.dataset.look='dark'}</script>
+<style>html{background:#120b0c;color-scheme:dark}html[data-look=light]{background:#f5efee;color-scheme:light}</style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 76 52'%3E%3Crect x='5' y='5' width='66' height='42' fill='%230f0f10' stroke='%230d99ff' stroke-width='3'/%3E%3Ctext x='38' y='37' text-anchor='middle' font-family='GFS Didot,Didot,Georgia,serif' font-size='30' fill='%23e8c07a'%3E%CF%80%CE%B1%3C/text%3E%3Cg fill='%23fff' stroke='%230d99ff' stroke-width='1.5'%3E%3Crect x='1' y='1' width='9' height='9'/%3E%3Crect x='66' y='1' width='9' height='9'/%3E%3Crect x='1' y='42' width='9' height='9'/%3E%3Crect x='66' y='42' width='9' height='9'/%3E%3C/g%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&family=Sora:wght@600;700&family=PT+Serif:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=GFS+Didot&family=Frank+Ruhl+Libre:wght@500&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..700&family=Marcellus&family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&family=Sora:wght@600;700&family=PT+Serif:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=GFS+Didot&family=Frank+Ruhl+Libre:wght@500&family=JetBrains+Mono:wght@500&display=swap">
 <link rel="stylesheet" href="css/console.css">
+<link rel="stylesheet" href="css/look.css">
 </head>
 <body>
 <!-- Shown at first paint, before any script: the console stays hidden until we know who's signed in and which
@@ -61,7 +62,7 @@
     <div class="omni" id="omni">
     <form id="searchForm" class="omni-box" autocomplete="off">
       <i data-icon="search"></i>
-      <input id="searchInput" placeholder="Search verses, words, Hebrew & Greek, songs…" spellcheck="false" aria-label="Search">
+      <input id="searchInput" placeholder="Search verses, songs, slides, media…" spellcheck="false" autocomplete="off" aria-label="Search everything: verses, words, songs, slides, media and past services">
       <button type="button" id="searchClear" class="omni-clear" title="Clear" hidden><i data-icon="close" data-size="14"></i></button>
       <kbd>/</kbd>
     </form>
@@ -70,7 +71,9 @@
         <button type="button" data-f="all" class="on">All</button>
         <button type="button" data-f="verse"><i data-icon="book" data-size="14"></i>Verses</button>
         <button type="button" data-f="word"><i data-icon="translate" data-size="14"></i>Hebrew & Greek</button>
-        <button type="button" data-f="song"><i data-icon="music" data-size="14"></i>Songs & slides</button>
+        <button type="button" data-f="song"><i data-icon="music" data-size="14"></i>Songs</button>
+        <button type="button" data-f="media"><i data-icon="image" data-size="14"></i>Slides & media</button>
+        <button type="button" data-f="session"><i data-icon="clock" data-size="14"></i>Sessions</button>
       </div>
       <div id="searchResults" class="omni-results"></div>
       <div class="omni-foot">
@@ -94,6 +97,7 @@
     <button id="openDisplay" class="icon-btn" title="Show on TVs: pick which screens show the slides" aria-expanded="false"><i data-icon="tv" data-size="17"></i></button>
     <button id="blankBtn" class="icon-btn" title="Blank the screen (B)"><i data-icon="blank" data-size="17"></i></button>
     <button id="clearLiveBtn" class="icon-btn" title="Clear everything — transcript, detected list and screen — without saving to Sessions"><i data-icon="trash" data-size="17"></i></button>
+    <button type="button" id="lookBtn" class="icon-btn" title="Light screen"><svg class="hi lk-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.6 8.6 0 0 1 9.8 3.5a8.6 8.6 0 1 0 10.7 10.7z"/></svg><svg class="hi lk-sun" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4"/></svg></button>
     <button id="quickBtn" class="icon-btn" title="Quick settings: listener, AI model, audio input" aria-expanded="false"><i data-icon="settings" data-size="17"></i></button>
   </div>
 
@@ -157,7 +161,7 @@
 
     <div class="sec" data-sec="songs">
       <div class="ph sub"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span id="songCount" class="ph-aside"></span><button id="importSongsBtn" class="chip-btn" title="Bring songs from EasyWorship, ProPresenter, OpenLP, OpenSong, FreeShow or SongSelect"><i data-icon="download" data-size="13"></i>Import</button><button id="addSongBtn" class="chip-btn" title="Add a song"><i data-icon="plus" data-size="13"></i>Add song</button></div>
-      <label class="filter"><i data-icon="search" data-size="15"></i><input id="songSearch" placeholder="Filter songs or lyrics" autocomplete="off" spellcheck="false"></label>
+      <label class="filter"><i data-icon="search" data-size="15"></i><input id="songSearch" placeholder="Search your songs, or find one online" autocomplete="off" spellcheck="false"></label>
       <div id="songParts" class="parts"></div>
       <div id="songList" class="songs"></div>
     </div>
@@ -213,6 +217,8 @@
         <div class="field"><select id="audioIn" aria-label="Audio input"><option value="">System default</option></select></div></div>
       <div class="set-row"><div><b>Voice focus</b><p>Cleans Pneuma’s copy of the audio (keyboard bass, hiss, hum and room noise). Your recording isn’t affected. Turn off if words start getting dropped.</p></div>
         <label class="switch"><input type="checkbox" id="voiceFocus" checked><span class="track"></span></label></div>
+      <div class="set-row"><div><b>Find songs online</b><p>When the church sings a song you don’t have, Pneuma looks up its words on LRCLIB and puts them up. Needs Auto and the AI on.</p></div>
+        <label class="switch"><input type="checkbox" id="songOnline" checked aria-label="Find songs online"><span class="track"></span></label></div>
     </div>
 
     <div class="box" data-pane-box="hearing" hidden>
@@ -230,6 +236,8 @@
 
     <div class="box" data-pane-box="screens" hidden>
       <div class="box-head"><span class="dot c-green"><i data-icon="screen" data-size="13"></i></span><div class="grow"><h2>Display</h2></div></div>
+      <div class="set-row"><div><b>Appearance</b><p>Dark is easier on the eyes at the back of a dim church. The projector isn’t affected.</p></div>
+        <div class="ui-seg" id="lookSeg" role="radiogroup" aria-label="Appearance"><button type="button" role="radio" data-v="dark">Dark</button><button type="button" role="radio" data-v="light">Light</button></div></div>
       <div class="set-row"><div><b>Interface size</b><p>How big the console looks on this screen. Auto shrinks it to fit the whole console on the screen. The projector isn’t affected.</p></div>
         <div class="ui-seg" id="uiScale" role="radiogroup" aria-label="Interface size">
           <button type="button" data-v="auto">Auto</button><button type="button" data-v="0.7">70%</button><button type="button" data-v="0.8">80%</button><button type="button" data-v="0.9">90%</button><button type="button" data-v="1">100%</button></div></div>
@@ -271,6 +279,7 @@
 <script src="vendor/sentry/bundle.tracing.min.js"></script> <!-- errors and timings (js/telemetry.js) -->
 <script src="js/fonts.js"></script>
 <script src="js/qr.js"></script>
+<script type="module" src="js/look.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

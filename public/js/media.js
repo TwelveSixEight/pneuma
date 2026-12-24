@@ -292,6 +292,6 @@ export function initMedia(d) {
     if (tile !== mark.tile) { mark.tile = tile; mark.key = key; render(); return; }
     if (key !== mark.key) { mark.key = key; renderNow(); }
   }
-  const ctl = { render, renderNow, mark, addFiles, blankChanged, busy: () => !!pumping, onProgress: null };
+  const ctl = { putUp, render, renderNow, mark, addFiles, blankChanged, busy: () => !!pumping, onProgress: null };
   return ctl;
 }

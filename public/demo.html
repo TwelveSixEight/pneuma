@@ -1,25 +1,29 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-look="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=1440">
 <meta name="robots" content="noindex">
-<meta name="color-scheme" content="dark">
+
 <title>Pneuma demo console</title>
 <!-- The landing page's live demo. It is the real console: the same stylesheet, the same markup as index.html and the
      same projector page (display.html?demo), played by a short script instead of a sermon. Nothing here talks to a
      real console, projector or the API. -->
-<style>html{background:#0f0f10;color-scheme:dark}</style>
+<style>html{background:#120b0c;color-scheme:dark}</style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=GFS+Didot&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..700&family=Marcellus&family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=GFS+Didot&family=JetBrains+Mono:wght@500&display=swap">
 <link rel="stylesheet" href="css/console.css">
+<link rel="stylesheet" href="css/look.css">
 <style>
   /* a demo, not a tool: nothing to click, select or scroll by hand */
   body { pointer-events: none; user-select: none; }
   .transcript, .queue { scrollbar-width: none; }
   .transcript::-webkit-scrollbar, .queue::-webkit-scrollbar { display: none; }
   /* the level meter moves with transform (cheap) instead of width; it looks the same */
+  /* on a phone: the three things that matter, with room to read them */
+  @media (max-width: 700px) { .side .sec { display: none; } main.resizable, main { display: grid !important; grid-template: 226px 270px auto / minmax(0, 1fr) !important; } main .gutter { display: none !important; } }
+  html { --grow: 1 !important; --trim: 0px !important; } /* the picture on the website is already scaled to its place */
   #meterBar { width: 100%; transform-origin: 0 50%; transform: scaleX(0); transition: transform .06s linear; }
 </style>
 </head>
