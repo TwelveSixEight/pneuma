@@ -3,7 +3,7 @@ import { detectReferences, detectStrongs, NEXT_RE, normalize, bookCue } from './
 import { decide, ENGINES, onScreenWords, anticipate, askWord, WORD_CUE, setPreachingNotes } from './ai.js';
 import * as store from './store.js';
 import { initStudio, LAYOUTS } from './studio.js';
-import { bibleBrowser } from './biblepane.js';
+import { bibleBrowser, assistRef, offering, settle } from './biblepane.js';
 import { ask } from './confirm.js';
 import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus, lease, startLease, stopLease, currentRoom, setRoom, addRoom, removeRoom } from './account.js';
 import { obChurch, obLook, obReady, obDone, ACCENTS } from './onboard.js';
@@ -13,12 +13,13 @@ import { initTelemetry, tagTelemetry, heardMark, newCheck, step as traceStep, en
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
 import { ProListener, DeepgramListener, AssemblyAIListener, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
-import { searchAll, searchSongs, warmUp } from './lookup.js';
+import { searchAll, searchSongs, searchSlides, warmUp } from './lookup.js';
+import { findSongs, nameSong, songHeard, matches, songsOnline, setSongsOnline } from './lyrics.js';
 import { icon, paintIcons } from './icons.js';
 import { enhanceSelects } from './dropdown.js';
 import { focusVoice } from './voice.js';
 import { initScreens } from './screens.js';
-import { record, initSessions, sessionsReady, currentRecord } from './sessions.js';
+import { record, initSessions, sessionsReady, currentRecord, findSessions, showSession } from './sessions.js';
 import { initSummary, openSummary } from './summary.js';
 import { initPages, renderChurch, go, paymentReturn } from './pages.js';
 import { initQuick } from './quick.js';
@@ -798,7 +799,9 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
     it.at = new Date();
     fresh.push(it);
     // Auto-project the first confident hit (verses win over word studies said in the same breath)
-    const holding = ['song', 'offering', 'logo', 'slide'].includes(state.live?.type) && !state.blank; // operator's slide stays up
+    // the operator's slide stays up; a song only while it's being sung (singingHolds)
+    const songOn = state.live?.type === 'song' && !state.blank;
+    const holding = songOn ? singingHolds(it) : ['offering', 'logo', 'slide'].includes(state.live?.type) && !state.blank;
     // a confident pick that stays in the list says why, so the operator (and we) can see which rule held it back
     // A verse he names himself ("Verse 4.") is him moving the screen, not the system guessing better than the operator:
     // the operator's hands-off time doesn't hold it back. (Dec 13: "Verse 4", "Verse 9", "Verse 11" each said
@@ -806,7 +809,7 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
     const his = it.kind === 'verse' && 'again' in it && it.confidence === 'high' && !state.blank;
     if ($('auto').checked && confident && !(it.kind === 'verse' && insideLive(it.ref))) {
       const opLeft = his ? 0 : Math.ceil((ai.operatorHoldUntil - Date.now()) / 1000);
-      const why = holding ? `${state.live.type} is on screen`
+      const why = holding ? (songOn ? 'the song is still being sung' : `${state.live.type} is on screen`)
         : opLeft > 0 ? `you chose something, hands off ${opLeft}s more`
         : !allowAuto ? (Date.now() < (ai.holdUntil || 0) ? 'he just named a verse' : 'a newer verse went up first')
         : autoDone ? 'another verse from the same words went up' : '';
@@ -824,6 +827,7 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
         autoDone = true; continue;
       }
       autoDone = true;
+      if (songOn && service.song) songAside = { song: service.songs[service.song.si], at: Date.now() };
       project(it, { auto: true });
       if (it.pos != null) Object.assign(spokenProj, { pos: it.pos, at: Date.now() });
       rec.shown = true;
@@ -1065,6 +1069,7 @@ function onFinal(text, { soft = false } = {}) {
   followSermon(text);
   meaningCheck('', { final: true });
   songFollow('');
+  songHunt();
   // the end of the piece: check whatever the mid-speech checks haven't covered yet
   // a real end of sentence is checked once 4+ new words are in; a piece cut mid-speech (soft) on the usual ~10-word step
   if (ai.words - ai.checkedAt >= (soft ? AI_STEP : 4) || ai.words < AI_STEP) { ai.checkedAt = ai.words; scheduleAI(aiWindow(), { final: true }); }
@@ -1930,6 +1935,8 @@ async function fillInputs() {
   sel.value = opts.some(([v]) => v === saved) ? saved : '';
 }
 try { $('voiceFocus').checked = localStorage.getItem('pneuma-voice-focus') !== 'off'; } catch {}
+$('songOnline').checked = songsOnline();
+$('songOnline').onchange = () => setSongsOnline($('songOnline').checked);
 $('voiceFocus').onchange = () => {
   try { localStorage.setItem('pneuma-voice-focus', $('voiceFocus').checked ? 'on' : 'off'); } catch {}
   if (listening) { stopListening(); startListening(); }
@@ -2078,9 +2085,10 @@ $('listener').onchange = () => {
 };
 
 /* ---------------- search bar ---------------- */
-// One box for everything: references, Bible text, Hebrew/Greek words, songs, service slides (see js/lookup.js).
-const omni = { q: '', filter: 'all', groups: [], flat: [], sel: 0, expanded: new Set(), timer: 0 };
-const FILTERS = ['all', 'verse', 'word', 'song'];
+// One box for everything: references (with the Bible box's typing help and a look at the verses around), Bible text,
+// Hebrew/Greek words, songs (the church's own, then online), slides, pictures and videos, past services.
+const omni = { q: '', filter: 'all', groups: [], flat: [], sel: 0, expanded: new Set(), timer: 0, sessions: [], online: { q: '', status: '', items: [], by: '' }, run: 0, onlineTimer: 0, open: null };
+const FILTERS = ['all', 'verse', 'word', 'song', 'media', 'session'];
 const SVC_ICON = { welcome: 'wave', praise: 'clap', worship: 'sparkles', prayer: 'prayer', testimony: 'megaphone', offering: 'wallet', logo: 'image' };
 const TIPS = [
   ['jn 3 16', 'a reference, any abbreviation'],
@@ -2091,6 +2099,7 @@ const TIPS = [
   ['agape', 'a Hebrew or Greek word'],
   ['G26', "a Strong's number"],
   [':18', 'a verse in the chapter on screen'],
+  ['way maker by sinach', 'a song: yours, or its words from online'],
 ];
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function markRe(marks) {
@@ -2114,15 +2123,102 @@ function clip(text, marks) {
 function searchSlidesList() {
   return [...service.slides.map((s) => ({ ...s, title: s.title || s.label })), { id: 'logo', label: 'Logo', title: service.profile.name || 'Church logo' }];
 }
+// what was really typed: not the letters of a book's name being offered, nor a colon waiting for its verse
+function omniText() { const i = $('searchInput'); return settle(offering(i) ? i.value.slice(0, i.selectionStart) : i.value); }
 function doSearch() {
-  omni.q = $('searchInput').value;
-  $('searchClear').hidden = !omni.q;
-  const r = searchAll(omni.q, { ctx: state.ctx, songs: service.songs, slides: searchSlidesList(), filter: omni.filter });
+  const f = omni.filter;
+  omni.q = omniText();
+  $('searchClear').hidden = !$('searchInput').value;
+  const r = searchAll(omni.q, { ctx: state.ctx, songs: service.songs, slides: [], filter: f });
   omni.groups = r.groups;
+  const refs = omni.groups.find((g) => g.key === 'ref');
+  if (refs && offering($('searchInput'))) { // the book being offered comes first, so Enter opens that one
+    const at = refs.items.findIndex((x) => x.book && BOOKS[x.ref.book] === $('searchInput').value);
+    if (at > 0) refs.items.unshift(...refs.items.splice(at, 1));
+  }
+  if (refs?.items[0]?.ref.v1) omni.groups.splice(1, 0, ...around(refs.items[0].ref));
   omni.sel = 0;
+  omni.open = null;
   byMeaning(omni.q);
+  lookOnlineSoon();
+  loadSessions();
   renderSearch();
   $('searchResults').scrollTop = 0;
+}
+// the verses either side of the one typed, to check it's the right place before it goes up (and to click a neighbour)
+function around({ book, ch, v1, v2 }) {
+  const items = [];
+  for (let v = Math.max(1, v1 - 1); v <= Math.min(verseCount(book, ch), (v2 || v1) + 3); v++) {
+    if (v !== v1 || v2) items.push({ kind: 'verse', ref: { book, ch, v1: v, v2: null }, inside: v >= v1 && v <= (v2 || v1), marks: [] });
+  }
+  return items.length ? [{ key: 'around', label: `In ${BOOKS[book]} ${ch}`, items }] : [];
+}
+const omniWants = (k) => omni.filter === 'all' || omni.filter === k;
+async function loadSessions() {
+  const q = omni.q.trim(), run = omni.run = omni.run + 1;
+  if (!omniWants('session') || (omni.filter === 'all' && q.length < 3)) { omni.sessions = []; return; }
+  let found = [];
+  try { found = await findSessions(q); } catch {}
+  if (run !== omni.run) return;
+  omni.sessions = found;
+  keepSel(renderSearch);
+}
+// songs online: looked up by itself when what's typed is neither a reference nor words of the Bible; otherwise one press away
+const refTyped = () => omni.groups.some((g) => g.key === 'ref' && g.items.some((x) => !x.book));
+function lookOnlineSoon() {
+  clearTimeout(omni.onlineTimer);
+  const q = omni.q.trim(), text = omni.groups.find((g) => g.key === 'text');
+  if (!omniWants('song') || q.length < 4 || !/[a-z]{3}/i.test(q) || refTyped() || omni.online.q === q) return;
+  const own = omni.groups.some((g) => g.key === 'song');
+  if (omni.filter === 'song' ? own : own || (text && !/closest/.test(text.note || ''))) return;
+  omni.onlineTimer = setTimeout(lookOnline, 900);
+}
+async function lookOnline({ focus = false } = {}) {
+  clearTimeout(omni.onlineTimer);
+  const q = omni.q.trim(), on = omni.online = { q, status: 'busy', items: [], by: '' };
+  keepSel(renderSearch);
+  try { const r = await songsFor(q, () => omni.online === on); Object.assign(on, { status: 'done', items: r.items, by: r.by }); } catch { on.status = 'failed'; }
+  if (omni.online !== on || omni.q.trim() !== q) return;
+  const none = !omni.flat.length || omni.flat.every((x) => x.kind === 'find' || x.kind === 'session');
+  keepSel(renderSearch);
+  const i = omni.flat.findIndex((x) => x.kind === 'online');
+  if ((focus || none) && i >= 0) moveSel(i - omni.sel);
+}
+// draw again with the operator's highlighted result kept highlighted, so Enter never does something they didn't see
+const resultKey = (x) => [x.kind, x.kind === 'verse' ? refLabel(x.ref) : x.id ?? x.si ?? x.hit?.id ?? x.q].join('|');
+function keepSel(draw) {
+  const sel = omni.flat[omni.sel];
+  draw();
+  const i = sel ? omni.flat.findIndex((x) => x === sel || resultKey(x) === resultKey(sel)) : -1;
+  if (i >= 0 && i !== omni.sel) { omni.sel = i; $('searchResults').querySelectorAll('[data-r]').forEach((el) => el.classList.toggle('sel', +el.dataset.r === i)); }
+}
+/** everything to list, in order: what js/lookup.js found, then slides, media and past services, with online songs beside them */
+function omniGroups() {
+  const q = omni.q.trim(), f = omni.filter, out = omni.groups.filter((g) => f !== 'song' || g.key !== 'slide');
+  const words = lyricWords(q), add = (key, label, items, at = out.length, note = '') => { if (items.length || note) out.splice(at, 0, { key, label, items, note }); };
+  if (f === 'song' && !q) add('song', 'Your songs', service.songs.map((s, si) => ({ kind: 'song', si, pi: 0, name: s.name, snippet: s.parts[0]?.lines.slice(0, 2).join(' / ') || '', marks: [] }))
+    .filter((x) => service.songs[x.si].category !== 'presentation' && service.songs[x.si].parts.length).sort((a, b) => a.name.localeCompare(b.name)));
+  if (omniWants('media') && !refTyped()) {
+    const slides = searchSlidesList();
+    const sl = q ? searchSlides(q, slides) : f === 'media' ? slides.map((s) => ({ kind: 'slide', id: s.id, label: s.label, sub: s.title })) : [];
+    const first = sl.length && lyricWords(sl[0].label).join(' ').startsWith(words.join(' ')) && words.length;
+    add('slide', 'Service slides', sl, first && f === 'all' ? 0 : out.length);
+    const md = (service.media || []).filter((m) => (q.length > 1 ? q.toLowerCase().split(/\s+/).every((w) => m.name.toLowerCase().includes(w)) : f === 'media' && !q));
+    add('media', 'Pictures and videos', md.slice().sort((a, b) => (b.added || 0) - (a.added || 0)).map((m) => ({ kind: 'media', id: m.id, m })));
+  }
+  if (omniWants('song') && q.length > 1 && /[a-z]{2}/i.test(q) && !refTyped()) {
+    const on = omni.online.q === q ? omni.online : null, find = { kind: 'find', q };
+    if (!on) add('online', 'Songs online', [find], out[0]?.key === 'ref' ? out.length : Math.min(1, out.length));
+    else if (on.status === 'busy') add('online', 'Songs online', [], Math.min(1, out.length), 'looking…');
+    else if (on.status === 'failed') add('online', 'Songs online', [{ ...find, again: true }], Math.min(1, out.length), 'couldn’t reach the online lyrics');
+    else if (!on.items.length) add('online', 'Songs online', [], out.length, 'none by that title or singer');
+    else { // the song's own title was typed: it comes first
+      const exact = sameName(on.items[0].name, q.replace(/\s+by\s.+$/i, '')) || sameName(on.items[0].name, q);
+      add('online', 'Songs online', on.items.map((hit) => ({ kind: 'online', hit })), exact && !out.some((g) => g.key === 'song') ? 0 : Math.min(1, out.length), on.by ? `closest to those words: “${on.by}”` : 'read the words first');
+    }
+  }
+  if (omniWants('session')) add('session', 'Past services', omni.sessions);
+  return out;
 }
 // Verses by what they mean, typed in the search bar: "God is not a man that he should lie", "joy comes in the morning",
 // "they that wait on the Lord get new strength". The word search finds only verses that hold the words typed; this finds
@@ -2154,12 +2250,8 @@ function byMeaning(q) {
     const seen = new Set(), items = [];
     // vectors first (they read the whole sentence), then plain-meaning word matches they missed
     for (const h of [...near, ...lexical]) if (!seen.has(key(h))) { seen.add(key(h)); items.push(item(h)); }
-    const sel = omni.flat[omni.sel];
     place(items.slice(0, 15), '');
-    renderSearch();
-    // keep the operator's highlighted result where it was
-    const i = sel ? omni.flat.findIndex((x) => x === sel || (x.kind === sel.kind && x.ref && sel.ref && refLabel(x.ref) === refLabel(sel.ref))) : -1;
-    if (i >= 0 && i !== omni.sel) moveSel(i - omni.sel);
+    keepSel(renderSearch);
   }, 180);
 }
 function isLiveItem(it) {
@@ -2168,11 +2260,13 @@ function isLiveItem(it) {
   if (it.kind === 'verse') return isVerseLike(l) && refLabel(versePayload(it.ref).ref) === refLabel(l.ref);
   if (it.kind === 'strongs') return (l.type === 'strongs' || l.type === 'wordverse') && l.id === it.id;
   if (it.kind === 'song') return l.type === 'song' && service.song?.si === it.si;
+  if (it.kind === 'online') return l.type === 'song' && !!service.song && service.songs[service.song.si]?.source?.id === it.hit.id;
+  if (it.kind === 'media') return l.type === 'media' && l.id === it.id;
   if (it.kind === 'slide') return document.querySelector(`#svcBtns button.active`)?.dataset.id === it.id;
   return false;
 }
 function resultHTML(it, i) {
-  let title, body, sans = true;
+  let title, body, sans = true, go_ = 'project', acts = '', more = '';
   if (it.kind === 'verse') {
     const p = versePayload(it.ref);
     if (it.book) title = `${esc(BOOKS[it.ref.book])} <small>${chapterCount(it.ref.book)} chapters · opens chapter 1</small>`;
@@ -2187,37 +2281,57 @@ function resultHTML(it, i) {
   } else if (it.kind === 'song') {
     title = `${highlight(it.name, it.marks)} <small>song · ${service.songs[it.si].parts.length} parts</small>`;
     body = highlight(it.snippet, it.marks);
+  } else if (it.kind === 'online') {
+    const have = service.songs.some((sg) => sg.source?.id === it.hit.id), open = omni.open === it.hit.id;
+    title = `${esc(it.hit.name)} <small>${esc(it.hit.artist)}</small>`;
+    body = esc(it.hit.lyrics.replace(/^\[Chorus\]\n/, '').split('\n').slice(0, 2).join(' / '));
+    acts = `<span class="res-acts"><button type="button" data-oread="${i}" aria-expanded="${open}">${open ? 'Close' : 'Read'}</button>${have ? '<em>In your songs</em>' : `<button type="button" data-oadd="${i}">${icon('plus', 14)}Add</button>`}</span>`;
+    if (open) more = `<div class="on-words" data-words>${esc(it.hit.lyrics)}</div>`;
+  } else if (it.kind === 'find') {
+    title = it.again ? 'Try again' : `Find “${esc(it.q.slice(0, 40))}” online`;
+    body = it.again ? 'Check the internet first' : 'Look up a song’s words by its title or singer';
+    go_ = 'search';
+  } else if (it.kind === 'media') {
+    title = `${esc(it.m.name.replace(/\.[a-z0-9]{2,4}$/i, ''))} <small>${it.m.kind === 'video' ? 'video' : 'picture'}</small>`;
+    body = '';
+    if (it.m.thumb || it.m.kind === 'image') acts = `<span class="res-thumb" style="background-image:url('${esc(String(it.m.thumb || it.m.url).replace(/'/g, '%27'))}')"></span>`;
+  } else if (it.kind === 'session') {
+    title = `${esc(it.title)} <small>${esc(it.when)}</small>`;
+    body = `${it.shown} on screen`;
+    go_ = 'open';
   } else {
     title = `${esc(it.label)} <small>service slide</small>`;
     body = esc(it.sub || '');
   }
-  const ic = { verse: 'book', strongs: 'translate', song: 'music', slide: 'screen' }[it.kind];
-  return `<div class="res k-${it.kind} ${i === omni.sel ? 'sel' : ''} ${isLiveItem(it) ? 'live' : ''}" data-r="${i}">
+  const ic = { verse: 'book', strongs: 'translate', song: 'music', slide: 'screen', online: 'music', find: 'search', media: 'image', session: 'clock' }[it.kind];
+  return `<div class="res k-${it.kind} ${it.inside ? 'inside' : ''} ${i === omni.sel ? 'sel' : ''} ${isLiveItem(it) ? 'live' : ''}" data-r="${i}">
     <span class="chip">${icon(ic, 13)}</span><span class="t">${title}</span>
-    <span class="go">${icon('enter', 14)}project</span>
-    <span class="s ${sans ? 'sans' : ''}">${body}</span></div>`;
+    <span class="go">${icon('enter', 14)}${go_}</span>
+    ${body ? `<span class="s ${sans ? 'sans' : ''}">${body}</span>` : ''}${acts}${more}</div>`;
 }
 function renderSearch() {
   const box = $('searchResults');
   if (!box || $('omniPanel').hidden) return;
   omni.flat = [];
   document.querySelectorAll('#omniTabs button').forEach((b) => b.classList.toggle('on', b.dataset.f === omni.filter));
-  if (!omni.q.trim()) {
+  if (!omni.q.trim() && !['song', 'media', 'session'].includes(omni.filter)) {
     omni.flat = TIPS.map(([q]) => ({ kind: 'tip', q }));
     box.innerHTML = `<div class="g-head">Try</div><div class="tips">${TIPS.map(([q, what], i) =>
       `<div class="tip ${i === omni.sel ? 'sel' : ''}" data-r="${i}"><span class="chip k-verse">${icon('search', 12)}</span><code>${esc(q)}</code><span>${esc(what)}</span></div>`).join('')}</div>`;
     return;
   }
-  if (!omni.groups.length) {
+  const groups = omniGroups();
+  if (!groups.length) {
+    if (!omni.q.trim()) { box.innerHTML = `<div class="omni-empty">${{ song: 'No songs yet. Type a title to find one online.', media: 'No slides, pictures or videos yet.', session: 'No past services yet.' }[omni.filter]}</div>`; return; }
     box.innerHTML = `<div class="omni-empty">Nothing found for <b>${esc(omni.q.trim())}</b>${omni.filter !== 'all' ? ' in this filter. Try <b>All</b>.' : '.<br>Check the spelling, or try fewer words.'}</div>`;
     return;
   }
   let html = '';
   const cap = omni.filter === 'all' ? 6 : 80;
-  for (const g of omni.groups) {
+  for (const g of groups) {
     const lim = omni.expanded.has(g.key) || g.items.length <= cap + 2 ? g.items.length : cap;
     const total = g.total ?? g.items.length;
-    html += `<div class="g-head">${esc(g.label)} <span class="n">${total}</span>${g.note ? `<span class="note">${esc(g.note)}</span>` : ''}</div>`;
+    html += `<div class="g-head">${esc(g.label)} ${total && g.items[0].kind !== 'find' ? `<span class="n">${total}</span>` : ''}${g.note ? `<span class="note">${esc(g.note)}</span>` : ''}</div>`;
     for (const it of g.items.slice(0, lim)) { const i = omni.flat.push(it) - 1; html += resultHTML(it, i); }
     if (lim < g.items.length) html += `<button type="button" class="more" data-more="${esc(g.key)}">Show ${g.items.length - lim} more</button>`;
     else if (total > g.items.length) html += `<div class="g-head" style="position:static"><span class="note" style="color:var(--muted)">top ${g.items.length} of ${total} · add a word to narrow it</span></div>`;
@@ -2233,11 +2347,15 @@ function moveSel(d) {
 }
 function activate(it) {
   if (!it) return;
+  if (it.kind === 'find') { lookOnline({ focus: true }); return; }
   if (it.kind === 'tip') { $('searchInput').value = it.q; doSearch(); $('searchInput').focus(); return; }
   if (it.kind === 'verse' || it.kind === 'strongs') noteOperator(`searched and put up ${it.kind === 'verse' ? refLabel(it.ref) : it.id} (screen had ${liveName()})`);
-  if (it.kind === 'verse') project({ kind: 'verse', ref: it.ref, anchor: true });
+  if (it.kind === 'verse') { project({ kind: 'verse', ref: it.ref, anchor: true }); biblePane?.goTo(it.ref); } // the Bible tab opens there too
   else if (it.kind === 'strongs') project({ kind: 'strongs', id: it.id });
   else if (it.kind === 'song') showSong(it.si, it.pi || 0);
+  else if (it.kind === 'online') takeOnline(it.hit, true);
+  else if (it.kind === 'media') mediaCtl?.putUp(it.m);
+  else if (it.kind === 'session') { go('sessions'); showSession(it.id); }
   else if (it.kind === 'slide') { if (it.id === 'logo') showLogo(); else { const s = service.slides.find((x) => x.id === it.id); if (s) showSlide(s); } }
   closeOmni(true);
 }
@@ -2245,7 +2363,8 @@ function openOmni() { $('omniPanel').hidden = false; renderSearch(); }
 function closeOmni(blur = false) { $('omniPanel').hidden = true; if (blur) $('searchInput').blur(); }
 
 $('searchInput').addEventListener('focus', openOmni);
-$('searchInput').addEventListener('input', () => {
+$('searchInput').addEventListener('input', (e) => {
+  if (['all', 'verse'].includes(omni.filter)) assistRef(e.target, e, { loose: true }); // the Bible box's typing help
   omni.expanded.clear();
   $('omniPanel').hidden = false;
   clearTimeout(omni.timer);
@@ -2254,7 +2373,12 @@ $('searchInput').addEventListener('input', () => {
 $('searchInput').addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') { e.preventDefault(); moveSel(1); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); moveSel(-1); }
-  else if (e.key === 'Tab' && !$('omniPanel').hidden) {
+  else if (e.key === 'Tab' && !e.shiftKey && offering(e.target)) { // take the book being offered, ready for the chapter
+    e.preventDefault();
+    e.target.value += ' ';
+    e.target.setSelectionRange(e.target.value.length, e.target.value.length);
+    doSearch();
+  } else if (e.key === 'Tab' && !$('omniPanel').hidden) {
     e.preventDefault();
     omni.filter = FILTERS[(FILTERS.indexOf(omni.filter) + (e.shiftKey ? -1 : 1) + FILTERS.length) % FILTERS.length];
     doSearch();
@@ -2266,7 +2390,7 @@ $('searchInput').addEventListener('keydown', (e) => {
 $('searchForm').addEventListener('submit', (e) => {
   e.preventDefault();
   clearTimeout(omni.timer);
-  if ($('searchInput').value !== omni.q) doSearch();
+  if (omniText() !== omni.q) doSearch();
   activate(omni.flat[omni.sel]);
 });
 $('searchClear').onclick = () => { $('searchInput').value = ''; doSearch(); $('searchInput').focus(); };
@@ -2285,6 +2409,10 @@ $('searchResults').addEventListener('mousedown', (e) => e.preventDefault()); // 
 $('searchResults').addEventListener('click', (e) => {
   const more = e.target.closest('[data-more]');
   if (more) { omni.expanded.add(more.dataset.more); renderSearch(); return; }
+  const read = e.target.closest('[data-oread]'), add = e.target.closest('[data-oadd]');
+  if (read) { const id = omni.flat[+read.dataset.oread].hit.id; omni.open = omni.open === id ? null : id; keepSel(renderSearch); return; }
+  if (add) { add.disabled = true; takeOnline(omni.flat[+add.dataset.oadd].hit, false).then(() => keepSel(renderSearch)); return; }
+  if (e.target.closest('[data-words]')) return;
   const r = e.target.closest('[data-r]');
   if (r) activate(omni.flat[+r.dataset.r]);
 });
@@ -2451,7 +2579,10 @@ function showSong(si, pi = 0, { auto = false } = {}) {
   if (!part) return;
   if (auto) placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(song.name)}</b> · ${esc(part.group || `part ${pi + 1}`)} · being sung`, 'proj-line');
   if (!auto && (state.live?.type !== 'song' || state.live?.title !== song.name)) noteOperator(`put up the song ${song.name}`);
-  service.song = { si, pi };
+  // by: who put this song up. One Pneuma heard may give way to the next song it hears; the operator's own never does
+  const same = state.live?.type === 'song' && service.song?.si === si;
+  service.song = { ...(same ? service.song : { sungAt: ai.words, followed: false }), si, pi, by: !auto ? 'operator' : same ? service.song.by : 'heard' };
+  songAside = null;
   show(songPayload(song, pi), true, { by: auto ? 'song being sung' : 'operator' });
   markService('song');
   document.querySelectorAll('#songList .song').forEach((c) => c.classList.toggle('live', +c.dataset.si === si));
@@ -2466,7 +2597,10 @@ let songIndex = null;
 const lyricWords = (t) => t.toLowerCase().replace(/[’']/g, '').replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
 const pairsOf = (w) => { const p = new Set(); for (let i = 1; i < w.length; i++) p.add(`${w[i - 1]} ${w[i]}`); return p; };
 function songFollow(text) {
-  if (!$('auto').checked || !service.songs.length) return;
+  if (!service.songs.length) return;
+  noteSinging(text);
+  if (!$('auto').checked) return;
+  if (backToSong(text)) return;
   const live = state.blank ? null : state.live;
   const songUp = live?.type === 'song' && service.song;
   if (live && !songUp && !['logo', 'service', 'offering', 'slide'].includes(live.type)) return;
@@ -2489,6 +2623,107 @@ function songFollow(text) {
   songIndex.parts.forEach((parts, si) => parts.forEach((_, pi) => { const n = score(si, pi); if (n >= SONG_PAIRS_TO_START && (!top || n > top.n)) top = { si, pi, n }; }));
   if (top) showSong(top.si, top.pi, { auto: true });
 }
+// A song that isn't in the church's list: when singing is heard that matches none of it, the AI names the song, its
+// words come from LRCLIB (js/lyrics.js), and they go up only if they really are the words being sung. Same rules as
+// above: only with Auto on, never over a verse or word study, never over a song the operator chose.
+const HUNT_WORDS = 14, HUNT_GAP_MS = 8000, HUNT_GAP_MAX_MS = 60000;
+const hunt = { busy: false, at: 0, words: 0, gap: HUNT_GAP_MS, told: new Set(), refused: new Set() };
+const lastWords = (n) => ai.finals.join(' ').split(/\s+/).filter(Boolean).slice(-n).join(' ');
+const songWords = (sg) => sg.parts.map((p) => p.lines.join(' ')).join('\n');
+const sameName = (a, b) => lyricWords(a).join(' ') === lyricWords(b).join(' ');
+const reallySung = (m) => m.n >= SONG_PAIRS_TO_START && m.share >= 0.4;
+// After worship the last song is often still on the screen. Lyrics are full of scripture, so a verse must not replace a
+// song that's being sung; but once the words in the room have left the song behind, verses go up as in the sermon.
+//   he names the verse ("turn to John 3:16"): at once, unless the song itself says that reference
+//   he quotes it, or the AI finds it:         once SONG_OVER_WORDS have gone by without a word of the song
+const SONG_OVER_WORDS = 25;
+let songAside = null; // the song a verse just replaced: if they sing on, it comes back
+function noteSinging(text) {
+  const s = service.song;
+  if (!s || state.blank || state.live?.type !== 'song') return;
+  const heard = [...ai.finals.slice(-2), text].join(' ').split(/\s+/).filter(Boolean).slice(-12).join(' ');
+  const m = matches(heard, songWords(service.songs[s.si]));
+  if (m.n >= SONG_PAIRS_TO_SWITCH && m.share >= 0.3) Object.assign(s, { sungAt: ai.words + countWords(text), followed: true });
+}
+function singingHolds(it) {
+  const s = service.song;
+  if (!s) return true;
+  if (it.kind === 'verse' && 'again' in it && it.confidence === 'high') {
+    return detectReferences(songWords(service.songs[s.si])).some((r) => r.ref.book === it.ref.book && r.ref.ch === it.ref.ch && r.ref.v1 === it.ref.v1);
+  }
+  // a song the listener never made out (another language, loud music) gives no sign of ending: only a named verse replaces it
+  return !s.followed || Math.max(ai.words, ai.heardWords) - s.sungAt < SONG_OVER_WORDS;
+}
+// a verse was read between two choruses and they sing on: the song returns (only that song, and only for a short while)
+function backToSong(text) {
+  if (!songAside || !isVerseLike(state.live) || state.blank) return false;
+  if (Date.now() - songAside.at > 90000) { songAside = null; return false; }
+  const si = service.songs.indexOf(songAside.song);
+  if (si < 0 || Date.now() < ai.operatorHoldUntil) return false;
+  const heard = [...ai.finals.slice(-1), text].join(' ').split(/\s+/).filter(Boolean).slice(-10).join(' ');
+  let best = -1, top = 0;
+  service.songs[si].parts.forEach((p, i) => { const m = matches(heard, p.lines.join(' ')); if (m.share >= 0.5 && m.n > top) { top = m.n; best = i; } });
+  if (top < SONG_PAIRS_TO_START) return false;
+  showSong(si, best, { auto: true });
+  return true;
+}
+function songMayStart() {
+  if (!$('auto').checked) return false;
+  const live = state.blank ? null : state.live;
+  if (!live || ['logo', 'service', 'offering', 'slide'].includes(live.type)) return true;
+  if (live.type !== 'song' || service.song?.by !== 'heard') return false;
+  return matches(lastWords(20), songWords(service.songs[service.song.si])).share < 0.2; // they've gone on to another song
+}
+// the part being sung now, from the last words heard
+function partSung(song) {
+  const heard = lastWords(12);
+  let best = 0, top = 0;
+  song.parts.forEach((p, i) => { const { n } = matches(heard, p.lines.join(' ')); if (n > top) { top = n; best = i; } });
+  return best;
+}
+async function songHunt() {
+  if (hunt.busy || ai.words - hunt.words < HUNT_WORDS || countWords(lastWords(24)) < HUNT_WORDS || !songMayStart()) return;
+  if (state.live?.type === 'song' && !state.blank) { // from one song straight into another of the church's own
+    const si = service.songs.findIndex((sg, i) => i !== service.song?.si && sg.category !== 'presentation' && reallySung(matches(lastWords(12), songWords(sg))));
+    if (si >= 0) { hunt.words = ai.words; return showSong(si, partSung(service.songs[si]), { auto: true }); }
+  }
+  if (!songsOnline() || !aiOn() || navigator.onLine === false || Date.now() - hunt.at < hunt.gap) return;
+  Object.assign(hunt, { busy: true, at: Date.now(), words: ai.words });
+  try {
+    const heard = lastWords(24);
+    const named = await nameSong(lastWords(45));
+    // ordinary talk: ask less and less often, until singing is heard again
+    if (!named.singing || !named.title || named.confidence < 0.4) { hunt.gap = Math.min(hunt.gap * 1.6, HUNT_GAP_MAX_MS); return; }
+    hunt.gap = HUNT_GAP_MS;
+    const mayShow = () => songMayStart() && Date.now() >= ai.operatorHoldUntil;
+    // the church's own copy of the song comes first, even when it was heard too badly to match by itself
+    const own = service.songs.findIndex((sg) => sameName(sg.name, named.title) && matches(heard, songWords(sg)).n >= SONG_PAIRS_TO_SWITCH);
+    if (own >= 0) { if (mayShow()) showSong(own, partSung(service.songs[own]), { auto: true }); return; }
+    const hit = await songHeard(named, heard, reallySung);
+    if (hit && hunt.refused.has(hit.id)) return;
+    if (hit) {
+      const song = await addOnlineSong(hit);
+      if (!song) return;
+      if (mayShow()) showSong(service.songs.indexOf(song), partSung(song), { auto: true });
+      notify('ok', `Found “${song.name}” online`, `${hit.artist}. The words are in your songs now. Check them against what’s being sung.`, { key: 'song-found', ms: 9000,
+        actions: [{ label: 'Remove it', run: () => { hunt.refused.add(hit.id); if (state.live?.type === 'song' && service.songs[service.song?.si] === song) $('clearScreenBtn').click(); deleteSong(song); } }] });
+    } else if (named.confidence >= 0.75 && !hunt.told.has(named.title)) {
+      hunt.told.add(named.title);
+      notify('info', `This may be “${named.title}”`, 'The words heard don’t match closely enough to put it up by itself.', { key: 'song-maybe',
+        actions: [{ label: 'Look it up', run: () => { openSec('songs'); $('songSearch').value = named.title; searchOnline(); } }] });
+    }
+  } catch (err) { console.warn('song search', err); hunt.gap = Math.min(hunt.gap * 2, HUNT_GAP_MAX_MS); } // no internet, or LRCLIB is busy: try again later, quietly
+  finally { hunt.busy = false; }
+}
+// a song found online joins the church's own list, so it's there next Sunday, offline too, and can be edited
+async function addOnlineSong(hit) {
+  const have = service.songs.find((sg) => sg.source?.id === hit.id);
+  if (have) return have;
+  const taken = service.songs.some((sg) => sameName(sg.name, hit.name));
+  const song = { name: taken ? `${hit.name} (${hit.artist.split(/,|&|\bfeat/)[0].trim()})` : hit.name, category: 'song', author: '', copyright: '', ccli: '', artist: hit.artist,
+    source: { from: 'LRCLIB', id: hit.id }, lyrics: hit.lyrics, linesPer: 2, parts: parseLyrics(hit.lyrics, 2), hideParts: true, style: {} };
+  return (await saveSong(song)) ? song : null;
+}
 function stepSong(dir) {
   const s = service.song;
   if (!s) return;
@@ -2501,6 +2736,59 @@ function renderParts() {
     title="${esc(p.lines.join(' / '))}">${esc(p.group || 'Part')} ${i + 1}</button>`).join('') : '';
 }
 $('songParts').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b && service.song) showSong(service.song.si, +b.dataset.p); };
+// "Find online": what the search box says, looked up on LRCLIB, listed under the church's own songs
+const online = { q: '', status: '', items: [], open: null, by: '' };
+let onlineRun = 0, onlineTimer = 0;
+/** songs online for what was typed (the Songs tab and the box in the top bar): { items, by } */
+async function songsFor(q, still) {
+  let items = await findSongs(q), by = '';
+  // LRCLIB only knows titles and singers: for a line out of the song, the AI names it first
+  if (!items.length && q.split(/\s+/).length >= 4 && aiOn() && still()) {
+    const named = await nameSong(q, { typed: true }).catch(() => null);
+    if (named?.title) {
+      items = await findSongs(named.artist ? `${named.title} by ${named.artist}` : named.title);
+      if (!items.length && named.artist) items = await findSongs(named.title);
+      by = named.title;
+    }
+  }
+  return { items, by };
+}
+async function searchOnline() {
+  const q = $('songSearch').value.trim(), run = ++onlineRun;
+  clearTimeout(onlineTimer);
+  if (q.length < 2) return;
+  Object.assign(online, { q, status: 'busy', items: [], open: null, by: '' });
+  renderSongs();
+  try {
+    const r = await songsFor(q, () => run === onlineRun);
+    if (run !== onlineRun) return;
+    Object.assign(online, { status: 'done', items: r.items, by: r.by });
+  } catch (err) {
+    if (run !== onlineRun) return;
+    online.status = 'failed';
+  }
+  renderSongs();
+}
+function onlineHTML(q) {
+  if (!q) return '';
+  const head = (t) => `<div class="on-head"><b>Online</b><span>${t}</span></div>`;
+  if (online.q !== q) return `<button type="button" class="on-find" data-online>${icon('search', 16)}<span>Find “${esc(q.slice(0, 40))}” online</span><kbd>↵</kbd></button>`;
+  if (online.status === 'busy') return `${head('')}<p class="on-note" role="status">Looking for “${esc(q.slice(0, 40))}”…</p>`;
+  if (online.status === 'failed') return `${head('')}<p class="on-note" role="status">Couldn’t reach the online lyrics. Check the internet, then try again. <button type="button" class="link-btn" data-online>Try again</button></p>`;
+  if (!online.items.length) return `${head('')}<p class="on-note" role="status">Nothing online for “${esc(q.slice(0, 40))}”. Try the song’s title and singer, like “Way Maker by Sinach”.</p>`;
+  return `${head(online.by ? `closest to those words: “${esc(online.by)}”` : 'words added by the public, so read them first')}${online.items.map((x, i) => {
+    const have = service.songs.some((sg) => sg.source?.id === x.id), open = online.open === i;
+    return `<div class="song on-song ${open ? 'open' : ''}" data-on="${i}"><button type="button" class="on-name" data-onopen="${i}" aria-expanded="${open}"><span class="name">${esc(x.name)}</span><span class="snippet">${esc(x.artist)} · ${esc(x.lyrics.replace(/^\[Chorus\]\n/, '').split('\n')[0])}</span></button>
+      <span class="on-acts">${have ? '<em>In your songs</em>' : `<button type="button" data-onadd="${i}">${icon('plus', 14)}Add</button>`}<button type="button" class="primary" data-onshow="${i}" title="Add it to your songs and put it on the screen">Show</button></span>
+      ${open ? `<div class="on-words" tabindex="0" aria-label="Words of ${esc(x.name)}">${esc(x.lyrics)}</div>` : ''}</div>`; }).join('')}`;
+}
+const pickOnline = (i, show_) => takeOnline(online.items[i], show_);
+async function takeOnline(hit, show_) {
+  const song = hit && await addOnlineSong(hit);
+  if (!song) return;
+  if (show_) { ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS; showSong(service.songs.indexOf(song), 0); }
+  else notify('ok', `Added “${song.name}”`, 'It’s in your songs now.', { key: 'song-added' });
+}
 function renderSongs() {
   const q = $('songSearch').value.trim();
   const all = service.songs.map((s, si) => ({ kind: 'song', si, pi: 0, name: s.name, snippet: s.parts[0]?.lines.slice(0, 2).join(' / ') || '' }))
@@ -2508,23 +2796,33 @@ function renderSongs() {
   const list = q ? searchSongs(q, service.songs, 200) : all.sort((a, b) => a.name.localeCompare(b.name));
   $('songCount').textContent = q ? `${list.length} of ${all.length}` : `${all.length}`;
   const live = service.song?.si;
-  $('songList').innerHTML = list.length ? list.map((x) => `<div class="song ${x.si === live ? 'live' : ''}" data-si="${x.si}" data-pi="${x.pi || 0}">
+  $('songList').innerHTML = (list.length ? list.map((x) => `<div class="song ${x.si === live ? 'live' : ''}" data-si="${x.si}" data-pi="${x.pi || 0}">
     <span class="name">${highlight(x.name, x.marks)}</span><span class="n">${service.songs[x.si].parts.length} parts</span>
     <span class="snippet">${highlight(x.snippet, x.marks)}</span><button class="song-edit" data-edit="${x.si}" title="Edit the words">Edit</button></div>`).join('')
-    : all.length ? `<div class="song-empty small">
-        <p><b>No songs match “${esc(q)}”</b>Try part of a line from the chorus, or add it.</p>
-        <div class="se-acts"><button type="button" data-clear>Clear filter</button><button type="button" class="primary" data-addsong>${icon('plus', 14)}Add “${esc(q.slice(0, 24))}”</button></div></div>`
-    : `<div class="song-empty">
+    : q ? `<p class="on-own">${all.length ? 'None of your songs match. ' : ''}<button type="button" class="link-btn" data-addsong>Type the words in yourself</button></p>`
+    : all.length ? '' : `<div class="song-empty">
         <span class="song-empty-art" aria-hidden="true"><i></i><i></i><i></i>${icon('music', 22)}</span>
-        <p><b>Your songs live here</b>Paste the words once. During worship, click a song and step through it with ← and →.</p>
+        <p><b>Your songs live here</b>Search a title above to bring the words in, or paste them once. During worship, click a song and step through it with ← and →.</p>
         <div class="se-acts"><button type="button" class="primary" data-addsong>${icon('plus', 14)}Add your first song</button></div>
-        <small>Coming from EasyWorship, ProPresenter, OpenLP or FreeShow? <button type="button" class="link-btn" data-import>Bring your songs across</button></small></div>`;
-  $('songSearch').closest('.filter').hidden = !all.length;
+        <small>Coming from EasyWorship, ProPresenter, OpenLP or FreeShow? <button type="button" class="link-btn" data-import>Bring your songs across</button></small></div>`) + onlineHTML(q);
 }
-$('songSearch').oninput = renderSongs;
+$('songSearch').oninput = () => {
+  clearTimeout(onlineTimer);
+  renderSongs();
+  // nothing of the church's own fits: look online by itself once the typing stops
+  const q = $('songSearch').value.trim();
+  if (q.length >= 4 && q !== online.q && !$('songList').querySelector('[data-si]')) onlineTimer = setTimeout(searchOnline, 900);
+};
+$('songSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchOnline(); } });
 $('songList').onclick = (e) => {
   if (e.target.closest('[data-clear]')) { $('songSearch').value = ''; renderSongs(); $('songSearch').focus(); return; }
   if (e.target.closest('[data-import]')) { importer.open(); return; }
+  if (e.target.closest('[data-online]')) { searchOnline(); return; }
+  const on = e.target.closest('[data-onadd], [data-onshow]');
+  if (on) { on.disabled = true; pickOnline(+(on.dataset.onadd ?? on.dataset.onshow), on.dataset.onshow != null); return; }
+  if (e.target.closest('.on-words')) return;
+  const op = e.target.closest('[data-on]');
+  if (op) { const i = +op.dataset.on; online.open = online.open === i ? null : i; renderSongs(); $('songList').querySelector(`[data-onopen="${i}"]`)?.focus({ preventScroll: true }); return; }
   if (e.target.closest('[data-addsong]')) { const name = $('songSearch').value.trim(); studio.openSong(name ? { category: 'song', name, lyrics: '', linesPer: 2, parts: [], style: {} } : undefined); return; }
   const ed = e.target.closest('[data-edit]');
   if (ed) { studio.openSong(service.songs[+ed.dataset.edit]); return; }
@@ -2715,7 +3013,7 @@ async function commitSongs(songs, liveSong) {
   if (!(await saveLibrary({ songs }))) return false;
   service.songs = songs; // a new list: song search and singing-along rebuild their index from it
   const si = liveSong ? songs.indexOf(liveSong) : -1;
-  service.song = si >= 0 ? { si, pi: Math.min(service.song?.pi ?? 0, songs[si].parts.length - 1) } : null;
+  service.song = si >= 0 ? { ...service.song, si, pi: Math.min(service.song?.pi ?? 0, songs[si].parts.length - 1) } : null;
   renderParts();
   renderSongs();
   return true;

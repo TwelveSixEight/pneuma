@@ -12,6 +12,7 @@ export function initQuick({ go }) {
   pop.innerHTML = `<div class="pop-title">Quick settings</div>
     ${SELECTS.map(([id, label, ic]) => `<label class="field"><span>${icon(ic, 14)}${label}</span><select id="q-${id}" aria-label="${label}"></select></label>`).join('')}
     <label class="switch field-switch"><input type="checkbox" id="q-voiceFocus"><span class="track"></span>Voice focus (cut background noise)</label>
+    <label class="switch field-switch"><input type="checkbox" id="q-songOnline"><span class="track"></span>Find songs online while singing</label>
     <p id="q-aiStatus" class="ai-status"></p>
     <button type="button" class="pop-link" id="qAll">${icon('settings', 14)}All settings</button>`;
 
@@ -23,6 +24,7 @@ export function initQuick({ go }) {
       q.value = real.value;
     }
     $('q-voiceFocus').checked = $('voiceFocus').checked;
+    $('q-songOnline').checked = $('songOnline').checked;
     $('q-aiStatus').textContent = $('aiStatus').textContent;
     $('q-aiStatus').className = $('aiStatus').className;
   };
@@ -31,6 +33,7 @@ export function initQuick({ go }) {
     new MutationObserver(pull).observe($(id), { childList: true });
   }
   $('q-voiceFocus').onchange = (e) => { $('voiceFocus').checked = e.target.checked; $('voiceFocus').dispatchEvent(new Event('change')); };
+  $('q-songOnline').onchange = (e) => { $('songOnline').checked = e.target.checked; $('songOnline').dispatchEvent(new Event('change')); };
   pull();
   enhanceSelects(pop);
 

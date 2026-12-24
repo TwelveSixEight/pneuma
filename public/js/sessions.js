@@ -224,6 +224,16 @@ export const sessionsThisMonth = async () => {
   return all.filter((s) => s.startedAt >= +from);
 };
 
+/** past services for the search box in the top bar: the ones whose name or date has every word of q, newest first */
+let listedAt = 0;
+export async function findSessions(q) {
+  if (Date.now() - listedAt > 60000) { listedAt = Date.now(); list = await store.listSessions(); }
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  return list.filter((s) => { const hay = `${s.title || ''} ${s.auto || ''} ${fmtDate(s.startedAt)}`.toLowerCase(); return words.every((w) => hay.includes(w)); })
+    .map((s) => ({ kind: 'session', id: s.id, title: s.title || s.auto || 'Service', when: `${fmtDate(s.startedAt)} · ${fmtTime(s.startedAt)}`, shown: s.shown || 0 }));
+}
+export function showSession(id) { $('sesFilter').value = ''; return openSession(id); }
+
 function renderRows() {
   const q = ($('sesFilter').value || '').trim().toLowerCase();
   const rows = list.filter((s) => !q || `${s.title || ''} ${s.auto || ''} ${fmtDate(s.startedAt)}`.toLowerCase().includes(q));

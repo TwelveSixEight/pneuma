@@ -75,6 +75,13 @@ function buildBooks() {
     else for (const f of forms) add(f, b, f === base);
   });
 }
+/** the one book an abbreviation stands for ("jn", "mt", "1cor"), or -1 */
+export function abbreviated(text) {
+  if (!bookKeys) buildBooks();
+  const k = norm(text).replace(/\s+/g, '');
+  const books = new Set(bookKeys.filter((e) => e.key === k).map((e) => e.book));
+  return books.size === 1 ? [...books][0] : -1;
+}
 /** "1cor" / "first corinthians" / "revalation" / "phil" → [book indexes], best first */
 export function findBooks(text) {
   if (!bookKeys) buildBooks();
@@ -119,7 +126,10 @@ function parseRefs(q, ctx) {
     }
   }
   // spoken style the parser above doesn't cover ("john three sixteen", "romans chapter eight verse 28")
-  if (!out.length) for (const r of detectReferences(q, ctx)) out.push(ref(r.book, r.ch, r.v1, r.v2));
+  if (!out.length) for (const { ref: r } of detectReferences(q, ctx)) {
+    if (!r.ch) out.push({ kind: 'book', book: r.book });
+    else out.push(r.v1 ? ref(r.book, r.ch, r.v1, r.v2) : { kind: 'chapter', book: r.book, ch: r.ch });
+  }
   return out;
 }
 const ref = (book, ch, v1, v2 = null) => ({ kind: 'verse', ref: { book, ch, v1, v2 } });
