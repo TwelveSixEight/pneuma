@@ -1,8 +1,49 @@
+diff --git a/src/context.rs b/src/context.rs
+index b207410..8947672 100644
+--- a/src/context.rs
++++ b/src/context.rs
+@@ -83,6 +83,36 @@ impl ContextGraph {
+         Some(Self::from_token_seqs(&seqs, pieces.len(), score))
+     }
+ 
++    /// Build a context graph for the live single pass: `phrases` are runs of words he may be about to say (two or three
++    /// words of the verse he is reading) and single words the model spells in pieces. No limit on their number, and a
++    /// phrase counts when all of it is said. Returns `None` if nothing is left to expect.
++    pub fn from_hints(pieces: &[String], allowed_ids: &[u32], phrases: &[&str], score: f32) -> Option<Self> {
++        let bpe = BpeEncoder::new(pieces, allowed_ids);
++        let mut known: Vec<(String, Option<Vec<u32>>)> = Vec::new(); // the same words come back in phrase after phrase
++        let mut seqs: Vec<Vec<u32>> = Vec::new();
++        for &p in phrases {
++            let titled = title_case(p);
++            for v in [p, titled.as_str()] {
++                let mut ids = Vec::new();
++                let mut whole = !v.trim().is_empty();
++                for w in v.split_whitespace() {
++                    let k = known.iter().position(|(x, _)| x == w).unwrap_or_else(|| {
++                        known.push((String::from(w), bpe.encode_word(w)));
++                        known.len() - 1
++                    });
++                    match &known[k].1 {
++                        Some(e) => ids.extend_from_slice(e),
++                        None => whole = false,
++                    }
++                }
++                if whole && ids.len() >= 2 && ids.len() <= 24 {
++                    seqs.push(ids);
++                }
++            }
++        }
++        if seqs.is_empty() { None } else { Some(Self::from_token_seqs(&seqs, pieces.len(), score)) }
++    }
++
+     /// Build the Aho-Corasick automaton directly from token ID sequences (also used by unit tests).
+     pub(crate) fn from_token_seqs(seqs: &[Vec<u32>], vocab_size: usize, score: f32) -> Self {
+         let mut nodes = vec![Node { edges: Vec::new(), fail: 0, pending: 0.0, output: 0.0 }];
 diff --git a/src/ffi.rs b/src/ffi.rs
-index 4d4f8cc..677daf1 100644
+index 4d4f8cc..c7f4943 100644
 --- a/src/ffi.rs
 +++ b/src/ffi.rs
-@@ -486,6 +486,34 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
+@@ -486,6 +486,44 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
      s.s.set_context(&sources, score);
  }
  
@@ -25,6 +66,16 @@ index 4d4f8cc..677daf1 100644
 +    }
 +}
 +
++/// Single pass with a beam only: `phrases`, one a line, that he may be about to say (see `Session::set_hints`).
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_session_set_hints(s: *mut CSession, phrases: *const c_char, score: f32) {
++    // SAFETY: s is null or came from tinyasr_session_new; phrases is null or NUL-terminated UTF-8.
++    if let Some(s) = unsafe { s.as_mut() } {
++        let p: Vec<&str> = unsafe { text(phrases) }.lines().collect();
++        s.s.set_hints(&p, score);
++    }
++}
++
 +/// Single pass with a beam only: what a blank costs (0: nothing) after `after` silent frames of 40 ms, so that short phrases aren't left out.
 +#[unsafe(no_mangle)]
 +pub unsafe extern "C" fn tinyasr_session_set_quiet_cost(s: *mut CSession, cost: f32, after: i32) {
@@ -38,10 +89,30 @@ index 4d4f8cc..677daf1 100644
  pub unsafe extern "C" fn tinyasr_session_free(s: *mut CSession) {
      if !s.is_null() {
 diff --git a/src/model.rs b/src/model.rs
-index d9b2588..733243f 100644
+index d9b2588..3c2124b 100644
 --- a/src/model.rs
 +++ b/src/model.rs
-@@ -1306,6 +1306,7 @@ const TDT_MAX_SYM: usize = 5;
+@@ -1239,6 +1239,9 @@ impl Lstm {
+     }
+ }
+ 
++/// The decoder context before the first token: a zero row, as training pads it (tinyasr issue 165).
++const NO_TOKEN: u32 = u32::MAX;
++
+ /// The decoder's token embeddings (vocabulary x d): f32, or int8 rows with one scale each (as in the file).
+ enum Emb {
+     F32(Vec<f32>, usize),
+@@ -1258,6 +1261,9 @@ impl Emb {
+ 
+     /// Writes the embedding of token `id` into `out[..d]`.
+     fn row_into(&self, id: u32, out: &mut [f32]) {
++        if id == NO_TOKEN {
++            return out.fill(0.0);
++        }
+         let id = id as usize;
+         match self {
+             Emb::F32(v, d) => out[..*d].copy_from_slice(&v[id * d..(id + 1) * d]),
+@@ -1306,6 +1312,7 @@ const TDT_MAX_SYM: usize = 5;
  /// One beam-search hypothesis: decoder state, total log-probability, tokens, context graph state.
  #[derive(Clone)]
  pub struct Hyp {
@@ -49,7 +120,20 @@ index d9b2588..733243f 100644
      dec: Decoding,
      logp: f32,
      toks: Vec<Token>,
-@@ -2218,16 +2219,50 @@ impl Model {
+@@ -2133,6 +2140,12 @@ impl Model {
+         crate::context::ContextGraph::from_phrases(&self.pieces, ids, phrases, score)
+     }
+ 
++    /// Build a graph of what he may be about to say, for the live single pass (`Stream::set_hints`).
++    pub fn build_hints(&self, lang: usize, phrases: &[&str], score: f32) -> Option<crate::context::ContextGraph> {
++        let (_, ids) = self.joiner.out.get(lang)?;
++        crate::context::ContextGraph::from_hints(&self.pieces, ids, phrases, score)
++    }
++
+     /// modified_beam_search (icefall beam_search.py): per frame, every hypothesis is extended by its log-softmax over the
+     /// language's tokens; the `beam` best (hypothesis, token) pairs survive, blank keeping the text; at most one token
+     /// per frame; hypotheses with the same tokens are merged (log-add). Continues from `hyps`.
+@@ -2218,16 +2231,50 @@ impl Model {
          beam: usize,
          ctx: Option<&crate::context::ContextGraph>,
      ) -> Vec<Token> {
@@ -101,7 +185,7 @@ index d9b2588..733243f 100644
          // merge `hy` into `list` (log-add on equal text)
          let push = |list: &mut Vec<Hyp>, hy: Hyp| {
              if let Some(o) = list.iter_mut().find(|o| same(o, &hy)) {
-@@ -2240,14 +2275,23 @@ impl Model {
+@@ -2240,14 +2287,23 @@ impl Model {
          let mut buckets: Vec<Vec<Hyp>> = (0..t).map(|_| Vec::new()).collect();
          let mut done: Vec<Hyp> = Vec::new();
          if t == 0 {
@@ -127,7 +211,7 @@ index d9b2588..733243f 100644
          for i in 0..t {
              let mut cur = core::mem::take(&mut buckets[i]);
              for _round in 0..=TDT_MAX_SYM {
-@@ -2279,6 +2323,9 @@ impl Model {
+@@ -2279,6 +2335,9 @@ impl Model {
                  let (vn, dn) = (lgall.len() / nh, ldall.len() / nh);
                  for (hi, hy) in cur.iter().enumerate() {
                      lsm_into(&lgall[hi * vn..(hi + 1) * vn], &mut lt);
@@ -137,7 +221,7 @@ index d9b2588..733243f 100644
                      lsm_into(&ldall[hi * dn..(hi + 1) * dn], &mut ld);
                      // this hypothesis' best `beam` (token, duration) pairs
                      let kk = beam.min(lt.len());
-@@ -2322,12 +2369,16 @@ impl Model {
+@@ -2322,12 +2381,16 @@ impl Model {
                              if let Some(cg) = ctx {
                                  nh.ctx = cg.step(nh.ctx, id).0;
                              }
@@ -155,7 +239,7 @@ index d9b2588..733243f 100644
                              push(&mut done, nh);
                          } else {
                              push(&mut buckets[i + d], nh);
-@@ -2345,16 +2396,11 @@ impl Model {
+@@ -2345,16 +2408,11 @@ impl Model {
                  if i + 1 >= t { push(&mut done, hy) } else { push(&mut buckets[i + 1], hy) }
              }
          }
@@ -174,7 +258,19 @@ index d9b2588..733243f 100644
      }
  
      fn best(hyps: &[Hyp]) -> Vec<Token> {
-@@ -2547,6 +2593,10 @@ pub struct Stream<'m> {
+@@ -2513,7 +2571,10 @@ pub struct Decoding {
+ 
+ impl Decoding {
+     fn new(m: &Model, lang: usize) -> Decoding {
+-        let ctx = vec![0; m.context];
++        let mut ctx = vec![NO_TOKEN; m.context];
++        if let Some(last) = ctx.last_mut() {
++            *last = 0;
++        }
+         let n = m.lstm.as_ref().map_or(0, |l| l.hidden);
+         let (mut h, mut c) = (vec![0.0; n], vec![0.0; n]);
+         if let Some(l) = &m.lstm {  // training runs the LSTM over [blank] + labels: the start state has seen blank
+@@ -2547,6 +2608,11 @@ pub struct Stream<'m> {
      pub keep_enc: bool,
      pub enc: Vec<f32>,
      zap_feats: Vec<f32>, // sliding fbank window for Zapformer live streaming
@@ -182,19 +278,20 @@ index d9b2588..733243f 100644
 +    settle: u32,
 +    quiet_cost: (f32, u32),
 +    hyps: Vec<Hyp>,
++    hints: Option<crate::context::ContextGraph>,
  }
  
  impl<'m> Stream<'m> {
-@@ -2586,7 +2636,7 @@ impl<'m> Stream<'m> {
+@@ -2586,7 +2652,7 @@ impl<'m> Stream<'m> {
              finished: false,
              keep_enc: false,
              enc: Vec::new(),
 -            zap_feats: Vec::new(),
-+            beam: 0, settle: 0, quiet_cost: (0.0, 0), hyps: Vec::new(), zap_feats: Vec::new(),
++            beam: 0, settle: 0, quiet_cost: (0.0, 0), hyps: Vec::new(), hints: None, zap_feats: Vec::new(),
          }
      }
  
-@@ -2635,6 +2685,67 @@ impl<'m> Stream<'m> {
+@@ -2635,6 +2701,79 @@ impl<'m> Stream<'m> {
          out
      }
  
@@ -213,6 +310,18 @@ index d9b2588..733243f 100644
 +        self.quiet_cost = (cost, after);
 +    }
 +
++    /// Beam search only: the words he may be about to say (`Model::build_hints`); can change at any moment. A phrase
++    /// half said when they change gives back what it was granted so far.
++    pub fn set_hints(&mut self, hints: Option<crate::context::ContextGraph>) {
++        for h in &mut self.hyps {
++            if let Some(old) = &self.hints {
++                h.logp += old.finalize(h.ctx);
++            }
++            h.ctx = 0;
++        }
++        self.hints = hints;
++    }
++
 +    /// The likeliest wording of what isn't settled yet.
 +    pub fn unsettled(&self) -> &[Token] {
 +        self.best().map_or(&[], |k| &self.hyps[k].toks)
@@ -229,7 +338,7 @@ index d9b2588..733243f 100644
 +        }
 +        if let Some(dur) = &m.dur {
 +            let start = core::mem::take(&mut self.hyps);
-+            self.hyps = m.beam_tdt_from(dur, enc, te, self.lang, start, frame0, self.beam, None, true, self.quiet_cost);
++            self.hyps = m.beam_tdt_from(dur, enc, te, self.lang, start, frame0, self.beam, self.hints.as_ref(), true, self.quiet_cost);
 +            self.hyps.sort_by(|a, b| b.logp.total_cmp(&a.logp));
 +            self.hyps.truncate(self.beam);
 +            for h in self.hyps.iter_mut().filter(|h| h.pending) {
@@ -238,7 +347,7 @@ index d9b2588..733243f 100644
 +                h.pending = false;
 +            }
 +        } else {
-+            m.beam_rnnt(enc, te, self.lang, &mut self.hyps, frame0, self.beam, None);
++            m.beam_rnnt(enc, te, self.lang, &mut self.hyps, frame0, self.beam, self.hints.as_ref());
 +        }
 +        let Some(b) = self.best() else {
 +            return Vec::new();
@@ -262,7 +371,7 @@ index d9b2588..733243f 100644
      fn chunk(&mut self, feats: &[f32]) -> Vec<Token> {
          let m = self.m;
          let win = self.window();
-@@ -2665,7 +2776,8 @@ impl<'m> Stream<'m> {
+@@ -2665,7 +2804,8 @@ impl<'m> Stream<'m> {
                  self.enc.extend_from_slice(slice);
              }
              let frame0 = (self.chunks * out_step) as u32;
@@ -272,7 +381,7 @@ index d9b2588..733243f 100644
          }
          let Some(emb) = &m.embed else {
              return Vec::new();
-@@ -2689,7 +2801,7 @@ impl<'m> Stream<'m> {
+@@ -2689,7 +2829,7 @@ impl<'m> Stream<'m> {
              self.enc.extend_from_slice(&enc);
          }
          let frame0 = (self.chunks * t / 2) as u32;
@@ -282,7 +391,7 @@ index d9b2588..733243f 100644
  }
  
 diff --git a/src/session.rs b/src/session.rs
-index 21ba657..5ae2fde 100644
+index 21ba657..4eba17d 100644
 --- a/src/session.rs
 +++ b/src/session.rs
 @@ -88,6 +88,11 @@ pub struct Session<'m> {
@@ -297,7 +406,7 @@ index 21ba657..5ae2fde 100644
  }
  
  impl<'m> Session<'m> {
-@@ -140,9 +145,88 @@ impl<'m> Session<'m> {
+@@ -140,9 +145,95 @@ impl<'m> Session<'m> {
              last_frozen: Vec::new(),
              committed: Vec::new(),
              ctx_graph: None,
@@ -337,6 +446,13 @@ index 21ba657..5ae2fde 100644
 +    /// Single pass only: search with `beam` wordings kept alive, settled after `settle` frames of 40 ms at the latest.
 +    pub fn set_beam(&mut self, beam: usize, settle: u32) {
 +        self.stream.set_beam(beam, settle);
++    }
++
++    /// Single pass with a beam only: phrases he may be about to say, each piece of one worth `score` more once all of it
++    /// is said. Empty: none. Can change at any moment.
++    pub fn set_hints(&mut self, phrases: &[&str], score: f32) {
++        let g = if score > 0.0 { self.m.asr.build_hints(self.lang, phrases, score) } else { None };
++        self.stream.set_hints(g);
 +    }
 +
 +    /// Single pass with a beam only: what a blank costs after `after` silent frames of 40 ms, so that short phrases
@@ -386,7 +502,7 @@ index 21ba657..5ae2fde 100644
      /// Bias full-context re-decodes toward rare / OOV words automatically extracted from prioritized raw text sources
      /// `(text, weight)`. Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear.
      pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
-@@ -202,6 +286,11 @@ impl<'m> Session<'m> {
+@@ -202,6 +293,11 @@ impl<'m> Session<'m> {
              self.frame(&rest);
          }
          self.finished = true;
@@ -398,7 +514,7 @@ index 21ba657..5ae2fde 100644
          if !self.skip_stream {
              self.stream.finish();
          }
-@@ -517,6 +606,9 @@ impl<'m> Session<'m> {
+@@ -517,6 +613,9 @@ impl<'m> Session<'m> {
  
      /// One 40 ms frame (the last one of the audio may be shorter; it is zero padded).
      fn frame(&mut self, fr: &[f32]) {

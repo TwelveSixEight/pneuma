@@ -4,11 +4,12 @@
 // are in the browser's cache it needs no internet.
 const BASE = new URL('../vendor/listener/', import.meta.url).href;
 const CACHE = 'pneuma-listener-1'; // a new model: raise the number, the old files are dropped
-const ENGINE = '?3'; // a new engine: raise this one; the model, 34 of the 36 MB, stays
+const ENGINE = '?4'; // a new engine: raise this one; the model, 34 of the 36 MB, stays
 const now = () => performance.now() / 1000;
 
 let x = null, models = 0, loading = null; // the engine's exports, the loaded model
 let session = 0, heard = 0, base = Infinity;
+let hints = ''; // what he may be about to say, a phrase a line (setHints)
 let run = 0, from = null; // which start of the listener this is, and the port its audio comes through
 
 const mem = () => new Uint8Array(x.memory.buffer);
@@ -82,8 +83,19 @@ function begin(port, id) {
   // stop for seconds while he spoke. After 1.6 s (40 frames) of sound without a word, silence costs a little too: the
   // lost lines come back and as many words are right as before. At 0.7 it began to hear words in plain music.
   x.tinyasr_session_set_quiet_cost(session, 0.4, 40);
+  if (hints) setHints(hints);
   heard = 0; base = Infinity;
   port.onmessage = (e) => { if (session && from === port) chunk(e.data); };
+}
+// The words of the verse he is reading weigh a little more ("cleanses" over "clear sets"), as long as he says them: on a
+// 58-minute sermon, 7% fewer words wrong. At 1.6 it began to hear the verse where he said something else.
+const HINT = 1;
+function setHints(lines) {
+  hints = lines;
+  if (!session) return;
+  const p = cstr(lines);
+  x.tinyasr_session_set_hints(session, p[0], HINT);
+  free(p);
 }
 function chunk(pcm) {
   const n = pcm.length, p = x.tinyasr_alloc(n * 4), f = new Float32Array(x.memory.buffer, p, n);
@@ -117,5 +129,6 @@ onmessage = (e) => {
   const m = e.data;
   if (m.type === 'load') ready().catch(() => {});
   else if (m.type === 'init') ready().then(() => { if (m.run > stopped) begin(m.port, m.run); }).catch(() => {});
+  else if (m.type === 'hints') setHints(m.lines);
   else if (m.type === 'stop') { stopped = Math.max(stopped, m.run); if (m.run === run) end(); }
 };

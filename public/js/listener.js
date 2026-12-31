@@ -1,6 +1,6 @@
 // Listeners. PneumaListener hears on this computer; DeepgramListener and AssemblyAIListener stream to a service.
 import { hearOriginals } from './originals.js';
-import { readAlong } from './reading.js';
+import { readAlong, expected } from './reading.js';
 
 export const LISTENERS = {
   // Pneuma's own: a small speech model on this computer (js/listenworker.js). Tried on two stretches of a sermon (31 Dec
@@ -769,9 +769,11 @@ export class PneumaListener {
   }
   /** what to compare his words with by sound (js/originals.js): the Greek/Hebrew behind the verse on screen, and its English */
   setOriginals(expect, plain) { this.expect = expect; this.plain = plain; }
-  /** the verses he may be reading (js/reading.js passage()); new ones also go over what he has just said */
+  /** the verses he may be reading (js/reading.js passage()): what he says next is heard with them in mind, and what he
+   * has just said is gone over again */
   setReading(passages) {
     this.passages = passages;
+    ownWorker?.postMessage({ type: 'hints', lines: expected(passages).join('\n') }); // and the engine listens for their words
     if (!this.running || !this.past) return;
     let changed = false;
     for (let back = LOOK_BACK; back >= READ_WINDOW; back -= READ_WINDOW / 2) if (back - READ_WINDOW / 2 < this.past.length) changed = this.readAlong(back) || changed;

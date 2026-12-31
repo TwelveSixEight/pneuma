@@ -35,6 +35,20 @@ export const passage = (verses) => verses.filter(Boolean).flatMap((t) => {
   return w;
 });
 
+/**
+ * What the engine should expect while these verses are read: their words, and each two that follow one another. Small
+ * words only count next to a bigger one: "we have" and "is the" fit anywhere, and put the verse where it isn't said.
+ */
+export function expected(passages) {
+  const out = new Set();
+  for (const p of passages || []) p.forEach((w, i) => {
+    const next = w.end ? null : p[i + 1];
+    if (!SMALL.has(w.k)) out.add(w.text);
+    if (next && !(SMALL.has(w.k) && SMALL.has(next.k))) out.add(`${w.text} ${next.text}`);
+  });
+  return [...out];
+}
+
 /** lines the heard words up with the passage: for each heard word, the passage word it is (or -1) */
 function lineUp(said, verse) {
   const n = said.length, m = verse.length, W = m + 1;
