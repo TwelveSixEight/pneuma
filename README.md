@@ -107,14 +107,15 @@ Pick the version in the top bar. Detection always works from the KJV underneath;
 
 ## Service slides, songs and themes
 
-- **Service** buttons put up Welcome, Praise, Worship, Prayer, Testimony and Offering (with your mobile-money number) slides; **Logo** shows the church logo. Edit them under **Church** or **Edit slides**.
+- **Service** buttons put up Welcome, Praise, Worship, Prayer, Testimony and Offering (with your mobile-money number) slides; **Logo** shows the church logo. Edit them under **Customize** or **Edit slides**.
 - **Songs:** click one, then use ← → or the part buttons. Import from FreeShow with `python3 tools/import_freeshow.py ~/Downloads/FreeShow/Shows`.
 - While a song, the offering slide or the logo is up, detected verses wait in **Detected** instead of replacing it.
-- **Classic, Church dark or Church light** (or **T**) switches the look on the TVs. The slide font is under **Settings**.
+- **Classic, Church dark or Church light** (or **T**) switches the look on the TVs. The slide font is under **Customize → Look**.
+- **View** (top bar) changes what the console shows: **Everything**, **Sermon**, **Worship** or **Zen** (only the verse and his words). Text sizes, the light theme and the rest are under **Settings → View**.
 
 ## Keys and search
 
-← / → step through verses · **B** blank the screen · **T** theme · **W** word view · **/** or **Ctrl+K** search
+← / → step through verses · **B** blank the screen · **T** theme · **W** word view · **Z** Zen, **Esc** to leave it · **/** or **Ctrl+K** search
 
 One search box finds everything; ↑ ↓ pick a result, Enter puts it on screen, Tab switches between All / Verses / Hebrew & Greek / Songs.
 
@@ -152,7 +153,7 @@ One search box finds everything; ↑ ↓ pick a result, Enter puts it on screen,
 
 ## Sermon summary and QR code
 
-- At the end of the sermon press **Sermon summary** (above the transcript). The AI reads everything Pneuma heard and writes a title, a short summary and 3–5 key points, each with the scriptures behind it. It may only use verses that went on screen or that the preacher clearly named; any other reference is dropped by the server.
+- At the end of the sermon press **Summarise** (above the transcript). The AI reads everything Pneuma heard and writes a title, a short summary and 3–5 key points, each with the scriptures behind it. It may only use verses that went on screen or that the preacher clearly named; any other reference is dropped by the server.
 - Edit anything, then **Show summary on screen** (the key points slide) or **Show QR code**. The QR code opens a page for the congregation (`/s/<id>`) to read the summary, key points and verses (KJV), with the transcript if you tick it, and download it all as a PDF or a text file.
 - Past services can be summarised from **Sessions**. The summary is kept with its session, along with the key that lets the church change its published page later (nobody else can).
 - Hosted version only (the AI spends live hours like listening does; pages are kept by the Worker in the `SermonStore` Durable Object, `src/sermon.js`).

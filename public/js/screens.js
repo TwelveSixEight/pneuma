@@ -89,7 +89,7 @@ export function initScreens({ button, pop, notice }) {
         html += `<div class="scr${live(sc) ? ' live' : ''}" data-i="${i}">
           <label class="switch" title="Show slides on this screen"><input type="checkbox" ${isOn(sc) ? 'checked' : ''}><span class="track"></span></label>
           <div class="scr-info"><b>${esc(nameOf(sc, i))}</b><span>${sc.width}×${sc.height} · ${tag}${live(sc) ? ' · live' : ''}</span></div>
-          <button class="scr-id" title="Flash a number on this screen">Identify</button></div>`;
+          <button class="scr-id" title="Identify: flash a number on this screen">Identify</button></div>`;
       });
       const anyLive = list.some(live);
       const on = list.filter(isOn).length;

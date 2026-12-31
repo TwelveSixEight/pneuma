@@ -226,8 +226,9 @@ export async function putSession(s) {
 export async function deleteSession(id) {
   if (mode === 'local') return api(`/api/sessions/${id}`, { delete: true });
   if (mode === 'cloud') {
-    const { error } = await acct.sb.from('sessions').delete().eq('id', id);
+    const { data, error } = await acct.sb.from('sessions').delete().eq('id', id).select('id');
     if (error) throw new Error(error.message);
+    if (!data.length && (await acct.sb.from('sessions').select('id').eq('id', id)).data?.length) throw new Error('only an owner or admin of this church can delete sessions');
     return;
   }
   try { localStorage.setItem(SKEY, JSON.stringify(readLocalSessions().filter((x) => x.id !== id))); } catch {}

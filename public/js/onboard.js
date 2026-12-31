@@ -1,12 +1,15 @@
 // Onboarding: one full-screen page that is already there at first paint (index.html #boot), so the console never
 // shows before we know who's signed in and which church this is. It walks a new church through
 //   Sign in → Your church → Look (logo, colour) → Ready
-// and a returning one straight through the splash. The console only appears when obDone() fades it away.
-// Beside the form, a small projector shows the church's welcome slide and changes as they type.
+// and a returning one straight through the splash. The console only appears when obDone() sends the logo to its place.
+// Beside the form the wind of letters writes what the step is about, the church's name as they type it included, and
+// then clears for their own welcome slide.
 
 import { friendly } from './notify.js';
+import { icon } from './icons.js';
+import { startWind, word, envelope } from './wind.js';
 
-const STEPS = ['Sign in', 'Your church', 'Look', 'Ready'];
+const STEPS = ['Your church', 'Its look', 'Ready']; // signing in isn't one of them: most people signing in are done after it
 export const ACCENTS = [
   ['#e8c07a', 'Gold'], ['#f4f1ea', 'Ivory'], ['#7cc4ff', 'Sky'], ['#9fd8a8', 'Sage'], ['#f2a7a0', 'Rose'], ['#b9a2ff', 'Lilac'],
 ];
@@ -25,26 +28,52 @@ function root() {
   return el;
 }
 
-// the two-column page; built once, then only the form side changes
+// the page: the wind on one side, the form on the other; built once, then each step changes what they show
+let wind = null, wrote = '';
 function frame() {
   if ($('.ob-wrap')) return;
   root().classList.add('ob-open');
+  root().removeAttribute('role');
   root().innerHTML = `<div class="ob-wrap">
-    <aside class="ob-side">
+    <aside class="ob-air">
+      <canvas class="ob-wind" aria-hidden="true"></canvas>
       <div class="ob-brand">${MARK}<b>Pneuma</b></div>
-      <div class="ob-pitch"><h2>Scripture on the screen before the pastor finishes the sentence.</h2>
-        <p>Pneuma listens to the sermon and puts each verse up on its own. Set up your church once and every service after that just works.</p></div>
-      <figure class="ob-tv" aria-label="Preview of your welcome slide">
-        <div class="ob-tv-screen"><div class="ob-slide"><img class="ob-slide-logo" alt="" hidden><span class="ob-slide-kicker">Welcome to</span><b class="ob-slide-title"></b><span class="ob-slide-sub">We’re glad you’re here.</span></div></div>
-        <figcaption>Your welcome slide, as it will look on the TV</figcaption>
-      </figure>
+      <figure class="ob-tv" aria-label="Preview of your welcome slide"><div class="ob-slide"><img class="ob-slide-logo" alt="" hidden><span class="ob-slide-kicker">Welcome to</span><b class="ob-slide-title"></b><span class="ob-slide-sub">We’re glad you’re here.</span></div></figure>
+      <p class="ob-cap"></p>
     </aside>
-    <main class="ob-main">
-      <div class="ob-top"><div class="ob-brand ob-brand-sm">${MARK}<b>Pneuma</b></div><ol class="ob-steps" aria-label="Setup steps"></ol></div>
+    <div class="ob-main" role="main">
+      <ol class="ob-steps" aria-label="Setup steps"></ol>
       <section class="ob-panel" aria-live="polite"></section>
-    </main>
+    </div>
   </div>`;
-  paint();
+  preview();
+  wind = startWind($('.ob-wind'), () => el?.querySelector('.ob-cap')).catch((e) => { console.warn('wind unavailable:', e.message); return { write() {} }; });
+  wrote = '';
+}
+const AIR = {
+  email: ['πνεῦμα', () => word('πνεῦμα', "'GFS Didot', Didot, Georgia, serif"), '<b>Scripture on the screen before the pastor finishes the sentence.</b>'],
+  code: ['envelope', () => envelope, '<b>Your code is on its way.</b>'],
+  slide: ['', () => null, 'Your welcome slide, as it will look on the TV'],
+};
+function air(key, make, cap) {
+  if (cap != null) $('.ob-cap').innerHTML = cap;
+  if (key === wrote) return;
+  wrote = key;
+  wind?.then((w) => { if (wrote === key) w.write(make()); });
+}
+function scene(name) {
+  $('.ob-air').classList.toggle('tv', name === 'slide');
+  if (AIR[name]) { air(...AIR[name]); return; }
+  nameInAir(); // the church's name, as it's typed
+}
+let naming = 0;
+function nameInAir(wait = 0) {
+  clearTimeout(naming);
+  naming = setTimeout(() => {
+    if (!$('.ob-air') || $('.ob-air').classList.contains('tv')) return;
+    const n = look.name.trim().replace(/\s+/g, ' ').slice(0, 60);
+    air(`name ${n}`, () => (n ? word(n) : null), n ? '<b>Your name on the wind.</b>' : '<b>Type your church’s name and watch the wind write it.</b>');
+  }, wait);
 }
 
 /** live preview on the little TV */
@@ -59,19 +88,21 @@ export function preview(patch = {}) {
   img.hidden = !look.logo;
   if (look.logo && img.getAttribute('src') !== look.logo) img.src = look.logo;
 }
-const paint = () => preview();
 
 function stepper(i) {
-  $('.ob-steps').innerHTML = STEPS.map((s, k) => `<li class="${k < i ? 'done' : k === i ? 'now' : ''}" ${k === i ? 'aria-current="step"' : ''}><span>${k < i ? '✓' : k + 1}</span>${s}</li>`).join('');
+  const o = $('.ob-steps');
+  o.hidden = i < 0;
+  o.innerHTML = STEPS.map((s, k) => `<li class="${k < i ? 'done' : k === i ? 'now' : ''}" ${k === i ? 'aria-current="step"' : ''}>${s}</li>`).join('');
 }
 
-// swaps the form side, with a short slide-in
-function panel(step, html) {
+// swaps the form side, and what the wind is writing
+function panel(step, sc, html) {
   frame();
   stepper(step);
   const p = $('.ob-panel');
   p.classList.remove('in');
   p.innerHTML = html;
+  scene(sc);
   void p.offsetWidth;
   p.classList.add('in');
   return p;
@@ -83,9 +114,10 @@ const busy = (btn, on, label) => { btn.disabled = on; btn.classList.toggle('busy
 /** the brand splash while we find out who's here (already on screen from index.html) */
 export function obSplash() { root(); }
 
-/** fade the onboarding away and show the console */
+/** the logo goes to its place in the sidebar, the wind blows out, and the console is there underneath */
 export function obDone() {
   const r = root();
+  const from = r.isConnected && [...r.querySelectorAll('.ob-mark')].map((m) => [m, m.getBoundingClientRect()]).find(([, b]) => b.width);
   document.documentElement.classList.remove('booting');
   if (!r.isConnected) return;
   // let the console lay out and paint once underneath before the splash starts fading, so Safari never shows it half-drawn
@@ -94,11 +126,24 @@ export function obDone() {
   const leave = () => {
     if (left) return;
     left = true;
+    if (from && !document.hidden) fly(...from);
     r.classList.add('ob-leave');
-    setTimeout(() => r.remove(), 380);
+    setTimeout(() => r.remove(), 560);
   };
   requestAnimationFrame(() => requestAnimationFrame(leave));
   setTimeout(leave, 120);
+}
+function fly(mark, a) {
+  const home = document.querySelector('.rail-logo .logo'), b = home?.getBoundingClientRect();
+  if (!b?.width || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const m = mark.cloneNode(true);
+  m.setAttribute('class', 'logo ob-fly');
+  Object.assign(m.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` });
+  document.documentElement.append(m); // outside <body>, which is drawn scaled
+  mark.style.visibility = home.style.visibility = 'hidden';
+  const land = () => { m.remove(); home.style.visibility = ''; };
+  m.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width})` }, { transform: 'none' }],
+    { duration: 620, easing: 'cubic-bezier(.65, 0, .15, 1)' }).finished.then(land, land);
 }
 
 /* ---------------- 1. sign in: email, then the code (or the link) ---------------- */
@@ -109,15 +154,15 @@ export function obSignIn(sb) {
     sb.auth.onAuthStateChange((_e, session) => { if (session) done(session); }); // the link was opened in this browser
 
     const askEmail = () => {
-      const p = panel(0, `
+      const p = panel(-1, 'email', `
         <h1>Welcome to Pneuma</h1>
-        <p class="ob-sub">Sign in or create an account with your email. No password: we email you a sign-in code.</p>
+        <p class="ob-sub">Sign in or create your account. There’s no password: we email you a code.</p>
         <form class="ob-form" novalidate>
-          <label class="ob-field"><span>Email address</span><input id="obEmail" type="email" autocomplete="email" inputmode="email" required placeholder="you@yourchurch.org" value="${esc(email)}"></label>
-          <button class="primary ob-go" type="submit"><span>Continue</span><i class="ob-arrow">→</i></button>
+          <label class="ob-field"><span>Email</span><input id="obEmail" type="email" autocomplete="email" inputmode="email" required placeholder="you@yourchurch.org" value="${esc(email)}"></label>
+          <button class="primary ob-go" type="submit"><span>Continue</span></button>
           <p class="ob-msg" role="status"></p>
         </form>
-        <p class="ob-fine">New here? The same step creates your account. You’ll name your church next. By continuing you agree to the <a href="/terms/" target="_blank" rel="noopener">Terms</a> and <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</p>`);
+        <p class="ob-fine">By continuing you agree to the <a href="/terms/" target="_blank" rel="noopener">Terms</a> and <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</p>`);
       const input = p.querySelector('#obEmail');
       input.focus();
       p.querySelector('form').onsubmit = async (e) => {
@@ -135,19 +180,19 @@ export function obSignIn(sb) {
     };
 
     const askCode = () => {
-      const p = panel(0, `
-        <button type="button" class="ob-back" id="obBack">← Back</button>
+      const p = panel(-1, 'code', `
+        <button type="button" class="ob-back" id="obBack">${icon('prev', 16)}Another email</button>
         <h1>Check your email</h1>
-        <p class="ob-sub">We sent a code to <b>${esc(email)}</b>. Type it below, or click the link in the email.</p>
+        <p class="ob-sub">Type the six digits we sent to <b>${esc(email)}</b>, or click the link in that email.</p>
         <form class="ob-form" novalidate>
           <label class="ob-code" id="obCode">
             <span class="ob-slots" aria-hidden="true"></span>
             <input id="obCodeIn" type="text" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" aria-label="Code from the email">
           </label>
-          <button class="primary ob-go" type="submit"><span>Sign in</span><i class="ob-arrow">→</i></button>
+          <button class="primary ob-go" type="submit"><span>Sign in</span></button>
           <p class="ob-msg" role="status"></p>
         </form>
-        <p class="ob-fine"><button type="button" class="ob-link" id="obResend"></button> · Check spam if it isn’t there in a minute.</p>`);
+        <p class="ob-fine"><button type="button" class="ob-link" id="obResend"></button><span>Not there in a minute? Look in spam.</span></p>`);
       // One field for the whole code, drawn as six slots: Supabase's "Email OTP Length" (Authentication → Sign In /
       // Providers → Email) is 6. A pasted or autofilled code goes straight in, and the sixth digit submits.
       const CODE_LEN = 6;
@@ -221,17 +266,17 @@ export function obSignIn(sb) {
 // save(name) creates or names the church; email + onSignOut only when there are accounts
 export function obChurch({ email = '', onSignOut, save }) {
   return new Promise((resolve) => {
-    const p = panel(1, `
+    const p = panel(0, 'name', `
       <h1>What’s your church called?</h1>
-      <p class="ob-sub">It goes on your welcome slide and at the top of the console. You can change it any time.</p>
+      <p class="ob-sub">It goes on your welcome slide. You can change it any time.</p>
       <form class="ob-form" novalidate>
         <label class="ob-field"><span>Church name</span><input id="obName" required maxlength="120" autocomplete="organization" placeholder="e.g. Grace Chapel International"></label>
-        <button class="primary ob-go" type="submit"><span>Continue</span><i class="ob-arrow">→</i></button>
+        <button class="primary ob-go" type="submit"><span>Continue</span></button>
         <p class="ob-msg" role="status"></p>
       </form>
-      ${email ? `<p class="ob-fine">Signed in as <b>${esc(email)}</b> · <button type="button" class="ob-link" id="obOut">Not you?</button></p>` : ''}`);
+      ${email ? `<p class="ob-fine"><span>Signed in as <b>${esc(email)}</b></span><button type="button" class="ob-link" id="obOut">Not you?</button></p>` : ''}`);
     const input = p.querySelector('#obName');
-    input.oninput = () => preview({ name: input.value });
+    input.oninput = () => { preview({ name: input.value }); nameInAir(420); };
     input.focus();
     p.querySelector('#obOut')?.addEventListener('click', () => onSignOut?.());
     p.querySelector('form').onsubmit = async (e) => {
@@ -252,25 +297,25 @@ export function obChurch({ email = '', onSignOut, save }) {
 export function obLook({ name, logo = '', accent = ACCENTS[0][0], upload, save }) {
   preview({ name, logo, accent });
   return new Promise((resolve) => {
-    const p = panel(2, `
+    const p = panel(1, 'slide', `
       <h1>Make it look like ${esc(name)}</h1>
-      <p class="ob-sub">Add your logo and pick a colour for headings on the screen. Both are optional.</p>
+      <p class="ob-sub">Your logo, and a colour for the headings. Watch the slide change.</p>
       <form class="ob-form" novalidate>
         <div class="ob-field"><span>Logo</span>
           <label class="ob-drop" id="obDrop" tabindex="0">
             <input type="file" id="obFile" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif" hidden>
             <img id="obLogoImg" alt="" ${logo ? `src="${esc(logo)}"` : 'hidden'}>
-            <span class="ob-drop-text"><b>${logo ? 'Change logo' : 'Upload your logo'}</b><em>PNG with a clear background works best · drop it here or click</em></span>
+            <span class="ob-drop-text"><b>${logo ? 'Change logo' : 'Upload your logo'}</b><em>Drop it here or click. A PNG with a clear background looks best.</em></span>
           </label>
         </div>
         <div class="ob-field"><span>Heading colour</span>
           <div class="ob-swatches" role="radiogroup" aria-label="Heading colour">
             ${ACCENTS.map(([c, n]) => `<button type="button" role="radio" class="ob-sw" data-c="${c}" style="--c:${c}" aria-label="${n}" title="${n}"></button>`).join('')}
-            <label class="ob-sw ob-sw-custom" title="Your own colour"><input type="color" id="obCustom" value="${esc(accent)}" aria-label="Your own colour"><span>+</span></label>
+            <label class="ob-sw ob-sw-custom" title="Your own colour"><input type="color" id="obCustom" value="${esc(accent)}" aria-label="Your own colour">${icon('plus', 16)}</label>
           </div>
         </div>
         <div class="ob-row">
-          <button class="primary ob-go" type="submit"><span>Continue</span><i class="ob-arrow">→</i></button>
+          <button class="primary ob-go" type="submit"><span>Continue</span></button>
           <button type="button" class="ob-skip" id="obSkip">Skip for now</button>
         </div>
         <p class="ob-msg" role="status"></p>
@@ -279,7 +324,8 @@ export function obLook({ name, logo = '', accent = ACCENTS[0][0], upload, save }
     const pick = (c) => {
       cur.accent = c;
       p.querySelectorAll('.ob-sw[data-c]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.c.toLowerCase() === c.toLowerCase())));
-      p.querySelector('.ob-sw-custom').classList.toggle('on', !ACCENTS.some(([a]) => a.toLowerCase() === c.toLowerCase()));
+      const own = !ACCENTS.some(([a]) => a.toLowerCase() === c.toLowerCase()), box = p.querySelector('.ob-sw-custom');
+      box.classList.toggle('on', own); box.style.setProperty('--c', own ? c : 'transparent');
       preview({ accent: c });
     };
     pick(accent);
@@ -318,17 +364,17 @@ export function obLook({ name, logo = '', accent = ACCENTS[0][0], upload, save }
 /* ---------------- 4. ready: the projector link and how to start ---------------- */
 export function obReady({ name, projectorUrl }) {
   return new Promise((resolve) => {
-    const p = panel(3, `
+    const p = panel(2, 'slide', `
       <h1>${esc(name)} is ready</h1>
-      <p class="ob-sub">Three things before Sunday:</p>
-      <ol class="ob-todo">
-        <li><b>Open the projector screen on the TV computer</b>
+      <p class="ob-sub">Three things before the first service.</p>
+      <ul class="ob-todo">
+        <li>${icon('tv', 20)}<b>Open the projector screen on the TV computer</b>
           <span>Open this link there and press F11 for full screen. It shows whatever you put up.</span>
           <span class="ob-copy"><input readonly value="${esc(projectorUrl)}" aria-label="Projector link"><button type="button" id="obCopy">Copy</button></span></li>
-        <li><b>Plug in the sound desk</b><span>A cable from the mixer gives the cleanest sound. Choose it in Settings → Listening.</span></li>
-        <li><b>Press the mic button when the sermon starts</b><span>Verses go up as they’re read. You can always put up or take down anything yourself.</span></li>
-      </ol>
-      <div class="ob-row"><button class="primary ob-go" type="button" id="obOpen"><span>Open the console</span><i class="ob-arrow">→</i></button></div>`);
+        <li>${icon('settings', 20)}<b>Plug in the sound desk</b><span>A cable from the mixer gives the cleanest sound. Choose it in Settings → Listening.</span></li>
+        <li>${icon('mic', 20)}<b>Press Start when the sermon begins</b><span>Verses go up as they’re read. You can always put up or take down anything yourself.</span></li>
+      </ul>
+      <div class="ob-row"><button class="primary ob-go" type="button" id="obOpen"><span>Open the console</span></button></div>`);
     p.querySelector('#obCopy').onclick = async (e) => {
       const input = p.querySelector('.ob-copy input');
       try { await navigator.clipboard.writeText(input.value); } catch { input.select(); document.execCommand?.('copy'); }

@@ -61,8 +61,8 @@ export function initMedia(d) {
   const sec = document.querySelector('.deck [data-sec="media"]');
   sec.innerHTML = `
     <div class="ph sub"><span class="dot c-pink"><i data-icon="image" data-size="13"></i></span><h2>Media</h2><span id="mediaCount" class="ph-aside"></span>
-      <button id="mediaImportBtn" class="chip-btn" title="Bring songs, pictures and videos from EasyWorship, ProPresenter, OpenLP, FreeShow and others">${icon('download', 13)}Import</button>
-      <button id="mediaAddBtn" class="chip-btn" title="Add pictures or videos from this computer">${icon('plus', 13)}Add</button></div>
+      <button id="mediaImportBtn" class="chip-btn" title="Import: songs, pictures and videos from EasyWorship, ProPresenter, OpenLP, FreeShow and others">${icon('download', 13)}Import</button>
+      <button id="mediaAddBtn" class="chip-btn" title="Add pictures or videos">${icon('plus', 13)}Add</button></div>
     <label class="filter" id="mediaFilter" hidden>${icon('search', 15)}<input id="mediaSearch" placeholder="Filter pictures and videos" autocomplete="off" spellcheck="false"></label>
     <div id="mediaNow" class="media-now" hidden></div>
     <div id="mediaUp" class="media-up" hidden></div>
@@ -87,7 +87,7 @@ export function initMedia(d) {
         <span class="mthumb"${m.thumb || m.kind === 'image' ? ` style="background-image:url('${esc(String(m.thumb || m.url).replace(/'/g, '%27'))}')"` : ''}>
           ${m.kind === 'video' ? `<b class="mdur">${icon('play', 10)}${fmt(m.dur)}</b>` : ''}
           ${live?.id === m.id ? `<b class="mlive"><i class="mn-dot"></i>On screen</b>
-            <button type="button" class="mfill ${live.fit === 'cover' ? 'on' : ''}" data-fill title="${live.fit === 'cover' ? 'Show all of it (black bars where it doesn’t fit)' : 'Fill the whole screen (the edges may be cut off)'}">${icon('expand', 12)}Fill</button>` : ''}</span>
+            <button type="button" class="mfill ${live.fit === 'cover' ? 'on' : ''}" data-fill title="${live.fit === 'cover' ? 'Fit the screen (black bars where it doesn’t fit)' : 'Fill the whole screen (the edges may be cut off)'}">${icon('expand', 12)}Fill</button>` : ''}</span>
         <span class="mname">${esc(m.name.replace(/\.[a-z0-9]{2,4}$/i, ''))}</span>
         <button type="button" class="mdel icon-btn" data-del="${esc(m.id)}" title="Delete">${icon('trash', 13)}</button></div>`).join('')
       : all.length ? `<div class="song-empty small"><p><b>Nothing called “${esc(q)}”</b>Try another word from its file name.</p></div>`
@@ -169,8 +169,8 @@ export function initMedia(d) {
         <button type="button" class="icon-btn" data-c="restart" title="From the start">${icon('restart', 15)}</button>
         <input type="range" class="mn-seek" min="0" max="${Math.max(1, dur).toFixed(2)}" step="0.1" value="${position(p).toFixed(2)}" aria-label="Position">
         <span class="mn-time"><span id="mnAt">${fmt(position(p))}</span> / ${fmt(dur)}</span></div>
-      <button type="button" class="mn-opt ${p.loop ? 'on' : ''}" data-c="loop" title="Start again when it ends (backgrounds)">${icon('repeat', 14)}Loop</button>
-      <button type="button" class="mn-opt ${p.muted ? '' : 'on'}" data-c="sound" title="Play its sound on the projector computer">${icon(p.muted ? 'volumeOff' : 'volume', 14)}${p.muted ? 'Silent' : 'Sound'}</button>`;
+      <button type="button" class="mn-opt ${p.loop ? 'on' : ''}" data-c="loop" title="Loop">${icon('repeat', 14)}Loop</button>
+      <button type="button" class="mn-opt ${p.muted ? '' : 'on'}" data-c="sound" title="Sound: plays on the projector computer">${icon(p.muted ? 'volumeOff' : 'volume', 14)}${p.muted ? 'Silent' : 'Sound'}</button>`;
   }
   $('mediaNow').onclick = (e) => {
     const c = e.target.closest('[data-c]')?.dataset.c;

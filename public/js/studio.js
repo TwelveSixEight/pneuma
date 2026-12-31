@@ -37,7 +37,7 @@ export function initStudio(d) {
   dlg.className = 'studio se';
   dlg.innerHTML = `
   <div class="st-head"><h3 id="stHead">Slides</h3><span class="se-count" id="stCount"></span><span class="st-saved" id="stSaved"></span><span class="sp"></span>
-    <button type="button" class="se-toggle" data-only="slides" id="stBibleBtn" aria-pressed="false" title="Browse the Bible and put verses on slides">${icon('book', 15)}Bible</button>
+    <button type="button" class="se-toggle" data-only="slides" id="stBibleBtn" aria-pressed="false" title="Add verses: browse the Bible and put them on slides">${icon('book', 15)}Bible</button>
     <button type="button" id="stSetup">${icon('church', 15)}Church</button>
     <button type="button" class="icon-btn" data-close title="Close (Esc)">${icon('close', 16)}</button></div>
   <div class="se-body" id="seBody">
@@ -73,8 +73,8 @@ export function initStudio(d) {
           <span class="se-optlabel">Lines per slide</span>
           <div class="se-step" title="Lines on each slide"><button type="button" data-lines="-1" title="Fewer">${icon('minus', 14)}</button><span class="se-step-v" id="sLines">2</span><button type="button" data-lines="1" title="More">${icon('plus', 14)}</button></div>
           <span class="se-div"></span>
-          <button type="button" class="se-opt" id="sShowTitle" aria-pressed="true" title="The song's name at the bottom of each slide"><i></i>Song name</button>
-          <button type="button" class="se-opt" id="sShowParts" aria-pressed="true" title="Chorus / Bridge above those slides"><i></i>Chorus &amp; bridge labels</button>
+          <button type="button" class="se-opt" id="sShowTitle" aria-pressed="true" title="Song name: at the bottom of each slide"><i></i>Song name</button>
+          <button type="button" class="se-opt" id="sShowParts" aria-pressed="true" title="Part names: Chorus / Bridge above those slides"><i></i>Chorus &amp; bridge labels</button>
         </div>
         <span class="sp"></span>
         <button type="button" class="icon-btn" data-only="slides" id="stDup" title="Duplicate slide">${icon('layers', 16)}</button>
@@ -100,8 +100,8 @@ export function initStudio(d) {
       <div class="st-sec"><h4>Background</h4>
         <div class="se-bg" id="seBg"><button type="button" class="se-bg-img" id="bgThumb" title="Choose a picture"></button>
           <div class="se-bg-side">
-            <div class="se-bg-btns"><button type="button" id="bgUp">${icon('image', 14)}Replace</button><button type="button" id="bgLib" title="A picture or video already in Media">${icon('layers', 14)}From Media</button><button type="button" class="icon-btn" id="bgDel" title="Remove the background">${icon('trash', 14)}</button></div>
-            <label class="se-dim" id="fDim" title="Darken the picture so the words stand out"><span>Darken</span><input type="range" id="sDim" min="0" max="85" step="5"><output id="oDim"></output></label>
+            <div class="se-bg-btns"><button type="button" id="bgUp">${icon('image', 14)}Replace</button><button type="button" id="bgLib" title="From Media: a picture or video already there">${icon('layers', 14)}From Media</button><button type="button" class="icon-btn" id="bgDel" title="Remove the background">${icon('trash', 14)}</button></div>
+            <label class="se-dim" id="fDim" title="Darken: so the words stand out"><span>Darken</span><input type="range" id="sDim" min="0" max="85" step="5"><output id="oDim"></output></label>
           </div></div>
         <input type="file" id="bgFile" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mov,.m4v" hidden>
       </div>
@@ -236,7 +236,7 @@ export function initStudio(d) {
   function renderRows() {
     const list = items(), song_ = mode === 'song';
     const liveAt = song_ ? d.songLiveAt?.(song) ?? -1 : -1;
-    q('stRows').innerHTML = list.map((it, i) => `<div class="se-thumb ${i === cur ? 'on' : ''} ${(song_ ? i === liveAt : d.isLive(it)) ? 'live' : ''}" ${song_ ? '' : 'draggable="true"'} data-i="${i}" title="${esc(song_ ? it.lines.join(' / ') : rowName(it, i))}">
+    q('stRows').innerHTML = list.map((it, i) => `<div class="se-thumb ${i === cur ? 'on' : ''} ${(song_ ? i === liveAt : d.isLive(it)) ? 'live' : ''}" ${song_ ? '' : 'draggable="true"'} data-i="${i}" data-tip-all title="${esc(song_ ? it.lines.join(' / ') : rowName(it, i))}">
       <span class="se-n">${i + 1}</span><div class="se-mini"><iframe src="display.html?still" tabindex="-1" aria-hidden="true" loading="lazy"></iframe></div>
       <b>${esc(rowName(it, i)) || '&nbsp;'}</b></div>`).join('');
     q('stCount').textContent = list.length ? `${list.length}` : '';

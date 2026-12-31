@@ -25,8 +25,8 @@
 export const PLANS = {
   free: { name: "Chapel", monthly: 0, hours: 2, rooms: 1 },
   trial: { name: "Trial", monthly: 0, hours: 6, rooms: 1 },
-  church: { name: "Church", monthly: 20, yearly: 200, hours: 15, extra: 2, rooms: 1 },
-  ministry: { name: "Ministry", monthly: 60, yearly: 600, hours: 40, extra: 1.5, rooms: 4 },
+  church: { name: "Church", monthly: 12, yearly: 120, hours: 15, extra: 2, rooms: 1 },
+  ministry: { name: "Ministry", monthly: 36, yearly: 360, hours: 40, extra: 1.5, rooms: 4 },
 };
 export const TOPUP_HOURS = [5, 10, 20];
 const GRACE_DAYS = 3;

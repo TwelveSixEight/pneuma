@@ -150,7 +150,7 @@ export function initImporter(d) {
       await d.media.addFiles(files, { from: 'import' });
       d.media.onProgress = null;
     }
-    body.innerHTML = `<div class="imp-done">${icon('sparkles', 28)}<b>Done</b>
+    body.innerHTML = `<div class="imp-done">${icon('done', 28)}<b>Done</b>
       <p>${[r.added && `${r.added} song${r.added > 1 ? 's' : ''} added`, r.replaced && `${r.replaced} replaced`, r.skipped && `${r.skipped} you already had were kept as they were`,
         media.length && `${media.length} picture${media.length > 1 ? 's and videos' : ' or video'} sent to Media`].filter(Boolean).join(' · ') || 'Nothing changed.'}</p>
       <div class="imp-foot"><button type="button" data-more>Import more</button><span class="sp"></span>

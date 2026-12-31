@@ -59,7 +59,7 @@ const escapeHtml = (s) =>
 
 // Pages anyone may open even behind the PIN: the landing page, the blog, link-preview images, and the files the
 // landing's demo console loads (static pages only; nothing here can reach the API or a church's projector).
-const PUBLIC_FILES = new Set(["/", "/robots.txt", "/sitemap.xml", "/app/demo.html", "/app/display.html", "/app/css/console.css", "/app/js/icons.js", "/app/js/fonts.js"]);
+const PUBLIC_FILES = new Set(["/", "/robots.txt", "/sitemap.xml", "/app/demo.html", "/app/display.html", "/app/css/console.css", "/app/js/icons.js", "/app/js/wave.js", "/app/js/fonts.js"]);
 const LEGAL = /^\/(privacy|terms|credits)\/?$/;  // privacy policy, terms of service, credits
 const SERMON_PAGE = /^\/s\/[a-z0-9]{10}(\.pdf|\.txt)?\/?$/; // a sermon page the congregation opens from the QR code
 const isPublicPage = (path) => PUBLIC_FILES.has(path) || SERMON_PAGE.test(path) || path === "/blog" || path.startsWith("/blog/") || path.startsWith("/og/") || path.startsWith("/shots/") || LEGAL.test(path);

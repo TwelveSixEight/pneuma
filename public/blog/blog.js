@@ -95,21 +95,24 @@ function Breath(cv) {
   return {
     size(w, h, list) { W = w; H = h; D = Math.min(devicePixelRatio || 1, small ? 2 : 1.75); cv.width = w * D; cv.height = h * D; gl.viewport(0, 0, cv.width, cv.height); shapes = list.map(f => f ? fill(q => f(q, w, h)) : null); pair = ''; },
     draw(i, j, k, t, m, o = {}) { const A = shapes[i], B = shapes[j], id = i + '-' + j; if (id !== pair) { pair = id; const e = new Float32Array(N * 2); gl.bindBuffer(gl.ARRAY_BUFFER, ba); gl.bufferData(gl.ARRAY_BUFFER, A ? A.p : e, gl.DYNAMIC_DRAW); gl.bindBuffer(gl.ARRAY_BUFFER, bb); gl.bufferData(gl.ARRAY_BUFFER, B ? B.p : e, gl.DYNAMIC_DRAW); }
-      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform2f(U.R, W, H); gl.uniform1f(U.T, t); gl.uniform1f(U.K, k); gl.uniform1f(U.sa, A ? 1 : 0); gl.uniform1f(U.sb, B ? 1 : 0); gl.uniform1f(U.za, A ? A.z : 1); gl.uniform1f(U.zb, B ? B.z : 1); gl.uniform1f(U.D, D); gl.uniform3f(U.M, m[0], m[1], m[2]); gl.uniform1f(U.off, o.off || 0); gl.uniform1f(U.al, o.al ?? 1); gl.uniform1f(U.dim, small ? .85 : 1); gl.uniform1f(U.soft, o.soft || (small ? 40 : 120)); gl.uniform1f(U.mode, o.mode || 0); const z = o.zone || [0, 0, W, H]; gl.uniform4f(U.Z, z[0], z[1], z[2], z[3]); const Q = o.keep || [-999, -999, -998, -998]; gl.uniform4f(U.Q, Q[0], Q[1], Q[2], Q[3]); gl.uniform3f(U.col, 108 / 255, 27 / 255, 34 / 255); gl.drawArrays(gl.POINTS, 0, N); },
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform2f(U.R, W, H); gl.uniform1f(U.T, t); gl.uniform1f(U.K, k); gl.uniform1f(U.sa, A ? 1 : 0); gl.uniform1f(U.sb, B ? 1 : 0); gl.uniform1f(U.za, A ? A.z : 1); gl.uniform1f(U.zb, B ? B.z : 1); gl.uniform1f(U.D, D); gl.uniform3f(U.M, m[0], m[1], m[2]); gl.uniform1f(U.off, o.off || 0); gl.uniform1f(U.al, o.al ?? 1); gl.uniform1f(U.dim, small ? .85 : 1); gl.uniform1f(U.soft, o.soft || (small ? 40 : 120)); gl.uniform1f(U.mode, o.mode || 0); const z = o.zone || [0, 0, W, H]; gl.uniform4f(U.Z, z[0], z[1], z[2], z[3]); const Q = o.keep || [-999, -999, -998, -998]; gl.uniform4f(U.Q, Q[0], Q[1], Q[2], Q[3]); gl.uniform3f(U.col, 10 / 255, 110 / 255, 189 / 255); gl.drawArrays(gl.POINTS, 0, N); },
   };
 }
 
 if (INDEX) (async () => {
-  const cv = $('letters'), hero = cv.parentElement; let L = null, raf = 0, last = 0, T = 0, W = 0, H = 0, mx = -999, my = -999, px = -999, py = -999, cur = 0;
-  try { await Promise.race([Promise.all([document.fonts.load("700 90px 'Marcellus'"), document.fonts.load("italic 700 90px 'Marcellus'")]), new Promise(r => setTimeout(r, 2500))]); L = Breath(cv); } catch (e) { console.warn('Letters unavailable:', e.message); }
+  let cv = $('letters'); const hero = cv.parentElement; let L = null, raf = 0, last = 0, T = 0, W = 0, H = 0, mx = -999, my = -999, px = -999, py = -999, cur = 0;
+  try { await Promise.race([Promise.all([document.fonts.load("700 90px 'Marcellus'"), document.fonts.load("italic 700 90px 'Marcellus'")]), new Promise(r => setTimeout(r, 2500))]); L = Breath(cv); } catch (e) { console.warn('Letters without WebGL:', e.message); }
+  // no WebGL, or it is lost while the page is open: the same letters on a plain canvas
+  const plain = async () => { L = null; const c = cv.cloneNode(); cv.replaceWith(c); cv = c; try { L = (await import('./breath2d.js')).Breath2D(cv); } catch (e) { console.warn('Letters unavailable:', e.message); } };
+  if (L) cv.addEventListener('webglcontextlost', async () => { await plain(); if (L) { W = H = 0; size(); } }, { once: true }); else await plain();
   if (!L) return;
   const area = () => { const f = hero.querySelector('.feed'), top = f.offsetTop + f.offsetHeight + 46, w = Math.min(W - 40, 1180); return [(W - w) / 2, top, w, H - top - 34]; };
   // lines of writing: words of different lengths, set in rows
   const lines = q => { const [x, y, w, h] = area(), n = innerWidth < 901 ? 5 : 6, lh = h / n; let s = 7; const r = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < n; i++) { const end = i === n - 1 ? w * .56 : w * (.93 + r() * .07); let p = 0; while (p < end) { const l = Math.min(end - p, lh * (.7 + r() * 2.6)); q.fillRect(x + p, y + i * lh + lh * .24, l, lh * .36); p += l + lh * .36; } } };
-  const size = () => { const r = hero.getBoundingClientRect(); if (r.width === W && r.height === H) return go(); W = r.width; H = r.height; L.size(W, H, [null, lines]); go(); };
+  const size = () => { const r = hero.getBoundingClientRect(); if (r.width === W && r.height === H) return go(); W = r.width; H = r.height; if (L) L.size(W, H, [null, lines]); go(); };
   const keep = () => { const a = hero.querySelector('h1'), b = hero.querySelector('.feed'), w = innerWidth < 901 ? W * .5 : Math.min(W * .33, a.offsetHeight * 2.2); return [W / 2 - w, a.offsetTop, W / 2 + w, b.offsetTop + b.offsetHeight + 8]; };
   const frame = now => { raf = 0; const dt = Math.min(.05, (now - last) / 1000 || .016), k = clamp((scrollY - 20) / (H * .5)); last = now; if (!CALM) T += dt; cur += (k - cur) * (CALM ? 1 : Math.min(1, dt * 6)); if (Math.abs(k - cur) < .0004) cur = k; px += (mx - px) * Math.min(1, dt * 10); py += (my - py) * Math.min(1, dt * 10);
-    const r = hero.getBoundingClientRect(); if (r.bottom > 0) { L.draw(0, 1, cur, T, [px, py - r.top, innerWidth < 901 ? 0 : 120], { keep: keep(), soft: 0, mode: 0 }); if (!CALM && !document.hidden || cur !== k) go(); } };
+    const r = hero.getBoundingClientRect(); if (L && r.bottom > 0) { L.draw(0, 1, cur, T, [px, py - r.top, innerWidth < 901 ? 0 : 120], { keep: keep(), soft: 0, mode: 0 }); if (!CALM && !document.hidden || cur !== k) go(); } };
   const go = () => { if (!raf) raf = requestAnimationFrame(frame); };
   addEventListener('scroll', go, { passive: true }); addEventListener('resize', size); document.addEventListener('visibilitychange', go); if (matchMedia('(hover: hover)').matches && !CALM) addEventListener('pointermove', e => { mx = e.clientX; my = e.clientY; }, { passive: true });
   size();

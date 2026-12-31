@@ -81,6 +81,7 @@ function loadSession() {
   if (typeof saved.auto === 'boolean') $('auto').checked = saved.auto;
   if (saved.transcript) {
     transcript.innerHTML = saved.transcript;
+    tidyMarks();
     // saved before the words settled (or by an older version): plain text again, and no half-finished grey line
     transcript.querySelectorAll('.tw').forEach((w) => w.replaceWith(w.textContent));
     transcript.querySelectorAll(':scope > .interim').forEach((p) => p.remove());
@@ -116,7 +117,7 @@ function wipeLive() {
   renderQueue();
 }
 $('clearBtn').onclick = async () => {
-  const title = await record.end();
+  const title = record.end();
   if (title) notify('ok', 'Saved to Sessions', title, { actions: [{ label: 'Open', run: () => { location.hash = 'sessions'; } }] });
   wipeLive();
 };
@@ -1299,10 +1300,59 @@ function projectReason(it, auto) {
   return `he said “${h}”`;
 }
 function addProjectLine(it, auto, before) {
-  const label = it.kind === 'verse' ? refLabel(it.ref) : it.id;
-  placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(label)}</b> · ${esc(projectReason(it, auto))}${before && before !== label ? ` <span class="proj-was">(was ${esc(before)})</span>` : ''}`,
-    'proj-line', it.heard);
+  const label = it.kind === 'verse' ? refLabel(it.ref) : it.id, why = projectReason(it, auto);
+  placeMark(markChip({ kind: 'up', label, why: why[0].toUpperCase() + why.slice(1), was: before && before !== label ? before : '', it }), 'up', it.heard);
 }
+// A mark in the transcript is one small chip at the word where it happened: up = went on screen, ai = the AI found
+// it, heard = left in Detected. It says only what it is; the rest (why, the words, what was up before) is on the
+// chip for the card that opens over it (js/view.js).
+function markChip({ kind, label, why = '', was = '', words = '', it = null }) {
+  const go = it && (it.kind === 'verse' ? { ref: it.ref } : { id: it.id });
+  try { words ||= it?.kind === 'verse' ? versePayload(it.ref).verses.map((v) => v.t).join(' ') : it ? strongsPayload(it.id)?.g || '' : ''; } catch {}
+  const at = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const data = Object.entries({ label, why, was, words, at, go: go ? JSON.stringify(go) : '' }).filter(([, v]) => v).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('');
+  return `<button type="button" class="mk ${kind}"${data}><span class="proj-tag">${kind === 'up' ? 'ON SCREEN' : ''}</span> <b>${esc(label)}</b></button>`;
+}
+function addAILine(meant, items) {
+  const why = meant ? `The AI took it as “${meant}”` : 'The AI found it';
+  for (const it of items) placeMark(markChip({ kind: 'ai', label: it.kind === 'verse' ? refLabel(it.ref) : it.id, why, it }), 'ai');
+}
+// one chip for one verse in a sentence: where it went on screen, the AI finding it as well says nothing new
+function oneEach(marks) {
+  const name = (m) => m.html.match(/data-label="([^"]*)"/)?.[1], up = new Set(marks.filter((m) => m.cls === 'up').map(name)), seen = new Set();
+  return marks.filter((m) => { if (m.cls === 'up') return true; const n = name(m); if (up.has(n) || seen.has(n)) return false; seen.add(n); return true; });
+}
+// the time beside a paragraph, once a minute
+function stampTime(p) {
+  const t = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).replace(/\s?[ap]m$/i, '');
+  if ([...transcript.querySelectorAll('p[data-t]')].at(-1)?.dataset.t !== t) p.dataset.t = t;
+}
+// a transcript kept from before the chips: its long lines become chips too
+function tidyMarks() {
+  for (const el of transcript.querySelectorAll('.proj-line, .ai-line')) {
+    if (el.querySelector('.mk')) continue;
+    const up = el.classList.contains('proj-line'), was = el.querySelector('.proj-was')?.textContent.replace(/^\(was |\)$/g, '') || '';
+    el.querySelectorAll('.badge, .proj-was').forEach((x) => x.remove());
+    const label = (up ? el.querySelector('b')?.textContent : el.querySelector('mark')?.textContent.replace(/^→\s*/, '').trim()) || '';
+    if (!label) { el.remove(); continue; }
+    const why = up ? el.textContent.split(' · ').slice(1).join(' · ').trim() : 'The AI found it';
+    el.className = `${el.tagName === 'SPAN' ? 'mark ' : ''}${up ? 'up' : 'ai'}`;
+    el.innerHTML = markChip({ kind: up ? 'up' : 'ai', label, why: why && why[0].toUpperCase() + why.slice(1), was });
+  }
+  for (const m of transcript.querySelectorAll('mark')) m.outerHTML = m.textContent.replace(/^listed:\s*/, '').split(', ').map((label) => `<span class="mark">${markChip({ kind: 'heard', label, why: 'Heard, and waiting in Detected' })}</span>`).join(' ');
+  joinMarks();
+}
+// chips kept on lines of their own go back to the end of the line before them
+function joinMarks() {
+  for (const el of [...transcript.querySelectorAll(':scope > .up, :scope > .ai')]) {
+    const prev = el.previousElementSibling;
+    if (!prev || prev.matches('.empty, .interim')) continue;
+    prev.insertAdjacentHTML('beforeend', ` <span class="mark ${el.className}">${el.innerHTML}</span>`);
+    el.remove();
+  }
+}
+// "Show again" on a chip's card
+addEventListener('pneuma-put', (e) => { const g = e.detail; noteOperator(`put up ${g.id || refLabel(g.ref)} from the transcript (screen had ${liveName()})`); project(g.id ? { kind: 'strongs', id: g.id } : { kind: 'verse', ref: g.ref, anchor: true }); });
 
 // Marks (what went on screen, what the AI found) sit inside the transcript at the word where it happened. While he's
 // mid-sentence the words are still grey, so the mark waits and is written into the sentence when it's finished.
@@ -1321,6 +1371,7 @@ function placeMark(html, cls, heard = '') {
   p.className = cls;
   p.innerHTML = html;
   transcript.insertBefore(p, interimEl?.parentNode === transcript ? interimEl : null);
+  joinMarks();
   while (transcript.children.length > 200) transcript.firstChild.remove();
   scrollTranscript();
 }
@@ -1329,7 +1380,10 @@ function wordIndexOf(text, heard) {
   const words = text.split(/\s+/).filter(Boolean), n = heard.split(' ').length;
   for (let i = words.length - 1; i >= 0; i--) {
     for (let k = 1; k <= n + 3 && i - k + 1 >= 0; k++) {
-      if (normalize(words.slice(i - k + 1, i + 1).join(' ')).includes(heard)) return i + 1;
+      const from = i - k + 1;
+      if (!normalize(words.slice(from, i + 1).join(' ')).includes(heard)) continue;
+      while (i > from && normalize(words.slice(from, i).join(' ')).includes(heard)) i--;
+      return i + 1;
     }
   }
   return -1;
@@ -1337,8 +1391,9 @@ function wordIndexOf(text, heard) {
 // a finished sentence: the marks for its words go in where they happened
 function sentenceHTML(text) {
   const words = text.split(/\s+/).filter(Boolean), start = ai.words, end = start + words.length;
-  const here = pendingMarks.filter((m) => m.pos <= end || Date.now() - m.at > 60000).sort((a, b) => a.pos - b.pos);
+  let here = pendingMarks.filter((m) => m.pos <= end || Date.now() - m.at > 60000).sort((a, b) => a.pos - b.pos);
   for (const m of here) pendingMarks.splice(pendingMarks.indexOf(m), 1);
+  here = oneEach(here);
   let html = '', w = 0;
   for (const m of here) {
     const upto = Math.max(0, Math.min(words.length, m.pos - start));
@@ -1375,9 +1430,9 @@ function cardHTML(it, i) {
   if (it.kind === 'verse') {
     const p = versePayload(it.ref);
     const meta = it.heard ? `heard “${it.heard}”` : '';
-    const wait = it.waited && !live && !state.recent.get(it.key ?? itemKey(it))?.shown ? `<span class="waited" title="Waited, didn’t go on screen by itself: ${esc(it.waited)}">⏸</span>` : '';
+    const wait = it.waited && !live && !state.recent.get(it.key ?? itemKey(it))?.shown ? `<span class="waited" data-tip-all title="Waited: ${esc(it.waited)}">⏸</span>` : '';
     const tip = [meta, it.waited && wait ? `waited: ${it.waited}` : ''].filter(Boolean).join(' · ');
-    return `<div class="card k-verse ${live ? 'live' : ''}" data-i="${i}" data-key="${key}"${tip ? ` title="${esc(tip)}"` : ''}>
+    return `<div class="card k-verse ${live ? 'live' : ''}" data-i="${i}" data-key="${key}"${tip ? ` data-tip-all title="${esc(tip)}"` : ''}>
       <div class="top"><span class="chip">${icon('book', 13)}</span>
         <span class="title">${esc(it.ref.v1 ? p.label : `${BOOKS[it.ref.book]} ${it.ref.ch}`)}${badge}${wait}${liveTag}</span><span class="meta">${esc(meta)}</span></div>
       <div class="body">${esc(cardWords(p))}</div></div>`;
@@ -1385,7 +1440,7 @@ function cardHTML(it, i) {
   // Greek/Hebrew: the word, how it sounds and what it means in a few words; not the whole dictionary entry
   const e = strongsEntry(it.id), g = strongsPayload(it.id).g || e.d.split(/[;,]/)[0];
   const he = it.id[0] === 'H';
-  return `<div class="card k-strongs word-card ${live ? 'live' : ''}" data-i="${i}" data-key="${key}"${it.why ? ` title="${esc(it.why)}"` : ''}>
+  return `<div class="card k-strongs word-card ${live ? 'live' : ''}" data-i="${i}" data-key="${key}"${it.why ? ` data-tip-all title="${esc(it.why)}"` : ''}>
     <div class="top"><span class="chip">${icon('translate', 13)}</span>
       <span class="title">${he ? 'Hebrew' : 'Greek'} · ${esc(it.id)}${badge}${liveTag}</span><span class="meta">${esc(it.why || '')}</span></div>
     <div class="wrow"><span class="lemma ${he ? 'he' : 'gr'}" dir="${he ? 'rtl' : 'ltr'}">${esc(e.l)}</span>
@@ -1503,7 +1558,7 @@ function addFinal(text, items, { soft = false } = {}) {
   const shownHere = new Set([...html.matchAll(/ON SCREEN<\/span> <b>([^<]+)<\/b>/g)].map((m) => m[1]));
   const label = (it) => (it.kind === 'verse' ? refLabel(it.ref) : it.id);
   items = items.filter((it, i) => !shownHere.has(label(it)) && !insideLive(it.ref || {}) && items.findIndex((x) => label(x) === label(it)) === i);
-  if (items.length) html += ` <mark>listed: ${items.map((it) => esc(it.kind === 'verse' ? refLabel(it.ref) : it.id)).join(', ')}</mark>`;
+  for (const it of items) html += ` <span class="mark">${markChip({ kind: 'heard', label: label(it), why: 'Heard, and waiting in Detected', it })}</span>`;
   // pieces of one long sentence (taken as finished every few words) continue the same paragraph
   const last = (interimEl?.parentNode === transcript ? interimEl.previousElementSibling : transcript.lastElementChild);
   if (last?.classList.contains('open')) {
@@ -1517,6 +1572,7 @@ function addFinal(text, items, { soft = false } = {}) {
   }
   const p = document.createElement('p');
   p.innerHTML = html;
+  stampTime(p);
   if (soft) p.classList.add('open');
   streamWords(p);
   transcript.insertBefore(p, interimEl?.parentNode === transcript ? interimEl : null);
@@ -1524,10 +1580,6 @@ function addFinal(text, items, { soft = false } = {}) {
   scrollTranscript();
 }
 // Shows what the AI understood (mishearings fixed) and what it found, right in the transcript
-function addAILine(meant, items) {
-  const found = items.map((it) => `${esc(it.kind === 'verse' ? refLabel(it.ref) : it.id)} <span class="badge ${it.confidence}">${esc(it.heard || it.why || '')}</span>`).join(', ');
-  placeMark(`<span class="ai-tag">AI</span> ${meant ? `heard as “${esc(meant)}” ` : ''}<mark>→ ${found}</mark>`, 'ai-line');
-}
 function setInterim(text) {
   if (!interimEl) { interimEl = document.createElement('p'); interimEl.className = 'interim'; transcript.appendChild(interimEl); }
   // grow the grey text: keep the settled prefix still, stream only the new tail
@@ -1672,7 +1724,7 @@ function translationCheck(text = '') {
     const has = spokenTokens(best.text);
     const shown = [...new Set((cut >= 0 ? after.slice(cut) : after).split(/\s+/).map((w) => w.replace(/[^\w']/g, ''))
       .filter((w) => { const t = [...spokenTokens(w)][0]; return t && words.includes(t) && has.has(t); }))].join(', ');
-    placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(label)} (${esc(best.abbr)})</b> · the translation that says “${esc(shown)}”`, 'proj-line');
+    placeMark(markChip({ kind: 'up', label: `${label} (${best.abbr})`, why: `The translation that says “${shown}”` }), 'up');
     noteOperator(`showed ${label} in ${best.abbr}: he quoted another translation`);
     if (best.key !== version.key) setVersion(best.key, { temp: true, reshow: state.live?.type === 'verse' });
     if (state.live?.type !== 'verse') show(versePayload(base), false, { by: 'he quoted another translation', heard: best.abbr }); // a word study goes back to the verse, now in that version
@@ -2024,8 +2076,8 @@ function renderMic(mode = mic.mode) {
     : mode === 'wait' ? `<span class="spin" aria-hidden="true"></span><span>${label}</span>`
     : mode === 'paused' ? `<span class="mm-ic pause" aria-hidden="true"></span><span>${label}</span><span class="tm">${fmtTime(micElapsed())}</span><span class="resume">Resume</span>`
     : `${bars}${label ? `<span class="lbl">${label}</span>` : ''}<span class="tm">${fmtTime(micElapsed())}</span>`;
-  b.title = { idle: 'Start listening to the sermon', wait: 'Connecting to the listener…', paused: 'Paused: click to listen again',
-    live: 'Listening. Click for Pause, Stop and End service', free: 'Out of live hours: listening with the browser’s own speech recognition. Click for Pause and Stop' }[mode];
+  b.title = { idle: 'Start listening', wait: 'Connecting to the listener…', paused: 'Paused: click to listen again',
+    live: 'Listening: click for Pause, Stop and End service', free: 'Browser listening: out of live hours, so with the browser’s own speech recognition. Click for Pause and Stop' }[mode];
   b.setAttribute('aria-label', mode === 'live' || mode === 'free' ? `Listening, ${fmtTime(micElapsed())}. Open listening menu` : b.title);
   const pm = $('micMenu').querySelector('[data-m="pause"]');
   if (pm) pm.hidden = !(mode === 'live' || mode === 'free');
@@ -2089,7 +2141,7 @@ $('listener').onchange = () => {
 // Hebrew/Greek words, songs (the church's own, then online), slides, pictures and videos, past services.
 const omni = { q: '', filter: 'all', groups: [], flat: [], sel: 0, expanded: new Set(), timer: 0, sessions: [], online: { q: '', status: '', items: [], by: '' }, run: 0, onlineTimer: 0, open: null };
 const FILTERS = ['all', 'verse', 'word', 'song', 'media', 'session'];
-const SVC_ICON = { welcome: 'wave', praise: 'clap', worship: 'sparkles', prayer: 'prayer', testimony: 'megaphone', offering: 'wallet', logo: 'image' };
+const SVC_ICON = { welcome: 'wave', praise: 'clap', worship: 'worship', prayer: 'prayer', testimony: 'megaphone', offering: 'wallet', logo: 'image' };
 const TIPS = [
   ['jn 3 16', 'a reference, any abbreviation'],
   ['ps 23', 'a whole chapter'],
@@ -2442,7 +2494,7 @@ $('simForm').addEventListener('submit', (e) => {
 // All kept through js/store.js: on this computer with the laptop server (library/), else in this browser.
 const service = { profile: { ...store.DEFAULT_PROFILE }, slides: [], songs: [], song: null, theme: 'classic', mode: 'browser' };
 // looks on the TVs: classic (gold on black), and the church's own colours, dark or light (Church setup)
-const THEMES = { classic: ['sparkles', 'Classic slides'], dark: ['moon', 'Church dark'], light: ['sun', 'Church light'] };
+const THEMES = { classic: ['slides', 'Classic slides'], dark: ['moon', 'Church dark'], light: ['sun', 'Church light'] };
 try { const t = localStorage.getItem('pneuma-theme2'); if (THEMES[t]) service.theme = t; } catch {}
 const brand = () => { const p = service.profile; return { name: p.name, logo: p.logo, logoOnDark: p.logoOnDark, colors: p.colors }; };
 
@@ -2562,7 +2614,9 @@ $('sumBtn').onclick = () => {
   }
   openSummary(r, (sum) => record.setSummary(sum), { auto: true });
 };
-initPages({ service, where: store.where, plan: () => acct.church?.plan || 'free', openSetup: (section) => studio.openSetup(section), openSlides: () => studio.openSlides(), addSong: () => $('addSongBtn').click() });
+initPages({ service, where: store.where, plan: () => acct.church?.plan || 'free', openSetup: (section) => studio.openSetup(section), openSlides: () => studio.openSlides(), addSong: () => $('addSongBtn').click(),
+  openSlide: (id) => studio.openSlides(id), openSong: (s) => studio.openSong(s), setTheme, slidePayload, versePayload, books: BOOKS,
+  look: (p, theme) => ({ ...p, theme: theme || service.theme, font: service.font, brand: brand() }) });
 initQuick({ go });
 
 // what a song part looks like on the TVs: its words, the song's own look, and whether its name / part labels show
@@ -2577,7 +2631,7 @@ function showSong(si, pi = 0, { auto = false } = {}) {
   const song = service.songs[si];
   const part = song?.parts[pi];
   if (!part) return;
-  if (auto) placeMark(`<span class="proj-tag">ON SCREEN</span> <b>${esc(song.name)}</b> · ${esc(part.group || `part ${pi + 1}`)} · being sung`, 'proj-line');
+  if (auto) placeMark(markChip({ kind: 'up', label: song.name, why: `${part.group || `Part ${pi + 1}`}, being sung`, words: part.lines.join(' / ') }), 'up');
   if (!auto && (state.live?.type !== 'song' || state.live?.title !== song.name)) noteOperator(`put up the song ${song.name}`);
   // by: who put this song up. One Pneuma heard may give way to the next song it hears; the operator's own never does
   const same = state.live?.type === 'song' && service.song?.si === si;
@@ -2733,7 +2787,7 @@ function stepSong(dir) {
 function renderParts() {
   const s = service.song;
   $('songParts').innerHTML = s ? service.songs[s.si].parts.map((p, i) => `<button data-p="${i}" class="${i === s.pi ? 'active' : ''}"
-    title="${esc(p.lines.join(' / '))}">${esc(p.group || 'Part')} ${i + 1}</button>`).join('') : '';
+    data-tip-all title="${esc(p.lines.join(' / '))}">${esc(p.group || 'Part')} ${i + 1}</button>`).join('') : '';
 }
 $('songParts').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b && service.song) showSong(service.song.si, +b.dataset.p); };
 // "Find online": what the search box says, looked up on LRCLIB, listed under the church's own songs
@@ -2779,7 +2833,7 @@ function onlineHTML(q) {
   return `${head(online.by ? `closest to those words: “${esc(online.by)}”` : 'words added by the public, so read them first')}${online.items.map((x, i) => {
     const have = service.songs.some((sg) => sg.source?.id === x.id), open = online.open === i;
     return `<div class="song on-song ${open ? 'open' : ''}" data-on="${i}"><button type="button" class="on-name" data-onopen="${i}" aria-expanded="${open}"><span class="name">${esc(x.name)}</span><span class="snippet">${esc(x.artist)} · ${esc(x.lyrics.replace(/^\[Chorus\]\n/, '').split('\n')[0])}</span></button>
-      <span class="on-acts">${have ? '<em>In your songs</em>' : `<button type="button" data-onadd="${i}">${icon('plus', 14)}Add</button>`}<button type="button" class="primary" data-onshow="${i}" title="Add it to your songs and put it on the screen">Show</button></span>
+      <span class="on-acts">${have ? '<em>In your songs</em>' : `<button type="button" data-onadd="${i}">${icon('plus', 14)}Add</button>`}<button type="button" class="primary" data-onshow="${i}" title="Add and show: adds it to your songs and puts it on the screen">Show</button></span>
       ${open ? `<div class="on-words" tabindex="0" aria-label="Words of ${esc(x.name)}">${esc(x.lyrics)}</div>` : ''}</div>`; }).join('')}`;
 }
 const pickOnline = (i, show_) => takeOnline(online.items[i], show_);
@@ -2905,7 +2959,7 @@ function renderAccount() {
   const rows = acct.rooms.map((r) => {
     const link = projectorLink(r);
     return `<div class="proj-room" data-room="${esc(r.id)}">${many ? `<b>${esc(r.name)}${r.id === acct.room ? ' <i class="acct-role">This computer</i>' : ''}</b>` : ''}
-      <div class="proj-link"><code title="${esc(link)}">${esc(short(link, r.display_key || ''))}</code>
+      <div class="proj-link"><code data-tip-all title="${esc(link)}">${esc(short(link, r.display_key || ''))}</code>
         <button type="button" class="primary" data-a="copy">Copy link</button>
         <a class="btn" href="${esc(link)}" target="_blank" rel="noopener">Open</a>
         ${canEdit && r.id !== 'main' ? '<button type="button" class="ghost-danger" data-a="unroom">Remove</button>' : ''}</div></div>`;
@@ -3115,23 +3169,6 @@ const frame = $('preview');
 new ResizeObserver(() => { frame.style.transform = `scale(${frame.parentElement.clientWidth / 1600})`; }).observe(frame.parentElement);
 
 /* ---------------- boot ---------------- */
-await loadData(setStatus);
-biblePane.refresh();
-setStatus('Indexing verses…');
-await new Promise((r) => setTimeout(r));
-buildSearchIndex();
-warmUp(); // the search bar's indexes
-setStatus('Ready');
-if (omni.q) doSearch();
-$('micBtn').disabled = false;
-loadTags(); // word-by-word Strong's numbers (2 MB), in the background
-loadXrefs(); // the map of linked verses (2 MB)
-// meaning search: every verse's plain meaning and the ways preachers say it (6 MB), indexed in the background
-startMeaningSearch(); // meaning vectors: a small model on this laptop, in the background (js/meaning.js)
-fetch('data/meanings.json').then((r) => r.json()).then((d) => { buildMeaningIndex(d.v); console.info('Meaning search ready'); })
-  .then(() => new Promise((r) => setTimeout(r, 50))).then(() => detectStrongs('warm up')) // its one-off index build (a second or more on a slow laptop) happens now, not mid-sermon
-  .catch((err) => console.warn('meaning search unavailable:', err.message));
-
 // Bible version picker (remembered per computer)
 function fillVersions() {
   const sel = $('version');
@@ -3143,6 +3180,34 @@ try { version.key = version.base = localStorage.getItem('pneuma-version') || 'KJ
 fillVersions();
 preload(version.key);
 $('version').onchange = () => { showError(''); setVersion($('version').value); };
+// What this server can do, and the YouVersion Bibles, are asked for now: indexing the verses keeps the page busy for a
+// moment, and a list asked for after it reached the picker late.
+const serverCan = fetch('/api/status').then((r) => r.json());
+serverCan.then((st) => st.hasYouVersion && loadYouVersion()).then((added) => { if (added?.length) fillVersions(); }).catch(() => {});
+
+// Start fills up as the Bible comes in, and is ready to press when it's full
+const micWrap = $('micBtn').parentElement;
+const loaded = (part) => { micWrap.classList.toggle('loading', part < 1); micWrap.style.setProperty('--loaded', part); };
+let part = 0.08;
+loaded(part);
+await loadData((t) => { setStatus(t === 'Ready' ? 'Indexing verses…' : t); loaded(part += 0.26); });
+biblePane.refresh();
+loaded(0.95);
+await new Promise((r) => setTimeout(r, 60)); // time for that to be drawn: indexing keeps the page busy
+buildSearchIndex();
+warmUp(); // the search bar's indexes
+setStatus('Ready');
+if (omni.q) doSearch();
+$('micBtn').disabled = false;
+loaded(1);
+loadTags(); // word-by-word Strong's numbers (2 MB), in the background
+loadXrefs(); // the map of linked verses (2 MB)
+// meaning search: every verse's plain meaning and the ways preachers say it (6 MB), indexed in the background
+startMeaningSearch(); // meaning vectors: a small model on this laptop, in the background (js/meaning.js)
+fetch('data/meanings.json').then((r) => r.json()).then((d) => { buildMeaningIndex(d.v); console.info('Meaning search ready'); })
+  .then(() => new Promise((r) => setTimeout(r, 50))).then(() => detectStrongs('warm up')) // its one-off index build (a second or more on a slow laptop) happens now, not mid-sermon
+  .catch((err) => console.warn('meaning search unavailable:', err.message));
+
 enhanceSelects();
 $('tourBtn').onclick = () => { go('live'); setTimeout(() => startTour(), 250); };
 
@@ -3166,12 +3231,11 @@ try { savedEngine = localStorage.getItem('pneuma-engine') || DEFAULT_ENGINE; } c
 $('engine').value = ENGINES[savedEngine] ? savedEngine : DEFAULT_ENGINE;
 $('engine').onchange = () => { try { localStorage.setItem('pneuma-engine', $('engine').value); } catch {} ai.warnedFallback = false; setAIStatus(''); };
 try {
-  const st = await (await fetch('/api/status')).json();
+  const st = await serverCan;
   ai.hasKey = st.hasKey;
   ai.hasDeepgram = st.hasDeepgram;
   ai.hasAssembly = st.hasAssembly;
-  if (st.projectorUrl) $('openDisplay').title = `Projector on another screen: open ${globalThis.PNEUMA_CHANNEL ? projectorLink() : st.projectorUrl} there`;
-  if (st.hasYouVersion) loadYouVersion().then((added) => { if (added.length) fillVersions(); });
+  if (st.projectorUrl) $('openDisplay').title = `Projector link: open ${globalThis.PNEUMA_CHANNEL ? projectorLink() : st.projectorUrl} there`;
 } catch { ai.hasKey = false; }
 if (!ai.hasKey) setAIStatus('AI off: start with start.sh and put your OpenRouter key in .env', true);
 // listener: what this computer used last, else AssemblyAI 3.6 Pro (Cohere Transcribe 2 Nano if there's no AssemblyAI key)

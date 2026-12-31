@@ -1,123 +1,112 @@
 <!doctype html>
-<html lang="en" data-look="dark">
+<html lang="en" class="rail-open" data-pref="dark" data-look="dark" data-v="all" data-times="on" data-marks="ref">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=1440">
 <meta name="robots" content="noindex">
-
+<meta name="color-scheme" content="dark">
 <title>Pneuma demo console</title>
 <!-- The landing page's live demo. It is the real console: the same stylesheet, the same markup as index.html and the
      same projector page (display.html?demo), played by a short script instead of a sermon. Nothing here talks to a
      real console, projector or the API. -->
-<style>html{background:#120b0c;color-scheme:dark}</style>
+<style>html{background:#0f0f10;color-scheme:dark}</style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..700&family=Marcellus&family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=GFS+Didot&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=GFS+Didot&family=JetBrains+Mono:wght@500&display=swap">
 <link rel="stylesheet" href="css/console.css">
-<link rel="stylesheet" href="css/look.css">
 <style>
   /* a demo, not a tool: nothing to click, select or scroll by hand */
   body { pointer-events: none; user-select: none; }
   .transcript, .queue { scrollbar-width: none; }
   .transcript::-webkit-scrollbar, .queue::-webkit-scrollbar { display: none; }
-  /* the level meter moves with transform (cheap) instead of width; it looks the same */
-  /* on a phone: the three things that matter, with room to read them */
-  @media (max-width: 700px) { .side .sec { display: none; } main.resizable, main { display: grid !important; grid-template: 226px 270px auto / minmax(0, 1fr) !important; } main .gutter { display: none !important; } }
-  html { --grow: 1 !important; --trim: 0px !important; } /* the picture on the website is already scaled to its place */
-  #meterBar { width: 100%; transform-origin: 0 50%; transform: scaleX(0); transition: transform .06s linear; }
+  /* on a phone: the three things that matter */
+  @media (max-width: 700px) { .deck, .vgutter { display: none !important; } }
 </style>
 </head>
 <body data-view="live">
 <nav class="rail" aria-hidden="true">
-  <span class="rail-logo"><svg class="logo" viewBox="0 0 76 52" aria-hidden="true"><rect x="5" y="5" width="66" height="42" fill="none" stroke="#0d99ff" stroke-width="2.6"/><text x="38" y="37.5" text-anchor="middle" font-family="'GFS Didot', Didot, Georgia, serif" font-size="31" fill="#e8c07a">πα</text><g fill="#fff" stroke="#0d99ff" stroke-width="2"><rect x="1" y="1" width="8.5" height="8.5"/><rect x="66.5" y="1" width="8.5" height="8.5"/><rect x="1" y="42.5" width="8.5" height="8.5"/><rect x="66.5" y="42.5" width="8.5" height="8.5"/></g></svg></span>
+  <span class="rail-logo"><svg class="logo" viewBox="0 0 76 52"><rect x="5" y="5" width="66" height="42" fill="none" stroke="#0d99ff" stroke-width="2.6"/><text x="38" y="37.5" text-anchor="middle" font-family="'GFS Didot', Didot, Georgia, serif" font-size="31" fill="#e8c07a">πα</text><g fill="#fff" stroke="#0d99ff" stroke-width="2"><rect x="1" y="1" width="8.5" height="8.5"/><rect x="66.5" y="1" width="8.5" height="8.5"/><rect x="1" y="42.5" width="8.5" height="8.5"/><rect x="66.5" y="42.5" width="8.5" height="8.5"/></g></svg><b class="rail-word">Pneuma</b></span>
+  <button type="button" class="rail-toggle" id="railBtn"><i data-icon="sidebar" data-size="20"></i></button>
   <button type="button" class="rail-btn on"><i data-icon="live" data-size="19"></i><span>Live</span></button>
   <button type="button" class="rail-btn"><i data-icon="clock" data-size="19"></i><span>Sessions</span></button>
-  <button type="button" class="rail-btn"><i data-icon="church" data-size="19"></i><span>Church</span></button>
-  <button type="button" class="rail-btn"><i data-icon="settings" data-size="19"></i><span>Settings</span></button>
+  <button type="button" class="rail-btn"><i data-icon="customize" data-size="19"></i><span>Customize</span></button>
+  <button type="button" class="rail-btn"><i data-icon="gear" data-size="19"></i><span>Settings</span></button>
   <span class="rail-sp"></span>
-  <button type="button" class="rail-btn"><span class="avatar">G</span><span>Account</span></button>
+  <div class="rail-foot"><button type="button" class="rail-btn"><span class="avatar" >G</span><span>Account</span></button><div class="look" id="look" style="--at:2"><button type="button" aria-checked="false" data-pref="light"><i data-icon="sun" data-size="20"></i></button><button type="button" aria-checked="false" data-pref="system"><i data-icon="system" data-size="20"></i></button><button type="button" aria-checked="true" data-pref="dark"><i data-icon="moon" data-size="20"></i></button></div></div>
 </nav>
 
 <div class="shell" aria-hidden="true">
 <header class="top">
-  <div class="where">
-    <b class="where-name">Grace Chapel</b>
-    <span class="where-line"><span id="status" class="status listening">Listening</span>
-    <span id="meter" class="meter"><span id="meterBar"></span></span></span>
+  <div class="island isl-listen">
+    <div class="where"><b class="where-name">Grace Chapel</b><span class="status">Listening</span></div>
+    <div class="listen-wrap"><button id="micBtn" class="listen live"><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="tm">12:04</span></button></div>
   </div>
-  <div class="omni">
-    <form class="omni-box" onsubmit="return false">
-      <i data-icon="search"></i>
-      <input placeholder="Search verses, words, Hebrew & Greek, songs…" tabindex="-1">
-      <kbd>/</kbd>
-    </form>
-  </div>
-  <div class="controls">
+  <div class="island isl-find"><div class="omni"><form class="omni-box" onsubmit="return false">
+    <i data-icon="search"></i><input placeholder="Search verses, songs, slides, media…" tabindex="-1"><kbd>/</kbd>
+  </form></div></div>
+  <div class="island isl-proj">
     <label class="select"><i data-icon="book" data-size="16"></i><div class="dd"><button type="button" class="dd-btn"><span class="dd-label">KJV</span><i data-icon="down" data-size="14"></i></button></div></label>
     <label class="toggle"><input type="checkbox" checked tabindex="-1"><span class="track"></span><span>Auto</span></label>
-    <span class="sep"></span>
-    <button class="icon-btn"><i data-icon="tv"></i></button>
-    <button class="icon-btn"><i data-icon="blank"></i></button>
-    <button class="icon-btn"><i data-icon="trash"></i></button>
-    <button class="icon-btn"><i data-icon="settings"></i></button>
-    <span class="sep"></span>
-    <button class="primary live"><i data-icon="micOff"></i><span>Stop listening</span></button>
+  </div>
+  <div class="island isl-out controls">
+    <button class="icon-btn"><i data-icon="view" data-size="17"></i></button>
+    <button class="icon-btn"><i data-icon="tv" data-size="17"></i></button>
+    <button class="icon-btn"><i data-icon="blank" data-size="17"></i></button>
+    <button class="icon-btn"><i data-icon="trash" data-size="17"></i></button>
+    <button class="icon-btn"><i data-icon="settings" data-size="17"></i></button>
   </div>
 </header>
 
-<main class="resizable" style="grid-template-columns: minmax(220px, 1fr) 10px minmax(220px, 1fr) 10px minmax(320px, 1.1fr);">
-  <section class="panel" data-panel="transcript">
-    <div class="ph"><span class="dot c-blue"><i data-icon="transcript" data-size="14"></i></span><h2>Live transcript</h2><button class="chip-btn"><i data-icon="plus" data-size="13"></i>New session</button><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
-    <p id="aheadPoint" class="ahead-point"></p>
-    <div id="transcript" class="transcript"></div>
-    <form class="sim" onsubmit="return false">
-      <i data-icon="keyboard" data-size="16"></i>
-      <input placeholder="Test without a mic: type what the pastor says, press Enter" tabindex="-1">
-    </form>
-  </section>
-  <div class="gutter"></div>
-  <section class="panel" data-panel="detected">
-    <div class="ph"><span class="dot c-purple"><i data-icon="radar" data-size="14"></i></span><h2>Detected</h2><span class="ph-aside">click to project</span><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
-    <div id="queue" class="queue"></div>
-  </section>
-  <div class="gutter"></div>
-  <section class="panel side" data-panel="screen">
-    <div class="ph"><span class="dot c-red"><i data-icon="live" data-size="14"></i></span><h2>On screen now</h2>
-      <button class="chip-btn"><i data-icon="sparkles" data-size="14"></i>Classic slides</button><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
+<main class="resizable" style="grid-template-columns: minmax(320px, 0.9fr) 10px minmax(420px, 1.4fr);">
+  <div class="outcol">
+  <section class="panel" data-panel="screen">
+    <div class="ph"><span class="dot c-red"><i data-icon="screen" data-size="14"></i></span><h2>On screen now</h2>
+      <button class="chip-btn"><i data-icon="slides" data-size="14"></i>Classic slides</button></div>
     <div class="frame">
       <span class="frame-label">Projector <em>1600 × 900</em></span>
       <div class="preview"><iframe id="preview" src="display.html?demo" title="Projector preview" tabindex="-1"></iframe></div>
-      <b class="h tl"></b><b class="h tr"></b><b class="h bl"></b><b class="h br"></b>
     </div>
     <div class="nav">
       <button><i data-icon="prev" data-size="16"></i>Prev</button>
       <button>Next<i data-icon="next" data-size="16"></i></button>
       <button class="clear-nav"><i data-icon="trash" data-size="16"></i></button>
     </div>
-    <div class="sec grow bible-sec collapsed">
-      <div class="ph sub clickable"><span class="dot c-blue"><i data-icon="book" data-size="14"></i></span><h2>Bible</h2><span class="ph-aside">V</span><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
-    </div>
-    <div class="sec">
-      <div class="ph sub clickable"><span class="dot c-orange"><i data-icon="church" data-size="14"></i></span><h2>Service</h2><button class="add-btn">Edit slides</button><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
-      <div class="svc">
-        <button><i data-icon="wave"></i><span>Welcome</span></button><button><i data-icon="clap"></i><span>Praise</span></button><button><i data-icon="sparkles"></i><span>Worship</span></button><button><i data-icon="prayer"></i><span>Prayer</span></button><button><i data-icon="megaphone"></i><span>Testimony</span></button><button><i data-icon="wallet"></i><span>Offering</span></button><button><i data-icon="image"></i><span>Logo</span></button>
-      </div>
-    </div>
-    <div class="sec grow">
-      <div class="ph sub clickable"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span class="ph-aside">3</span><button class="add-btn">+ Song</button><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
-      <label class="filter"><i data-icon="search" data-size="15"></i><input placeholder="Filter songs or lyrics" tabindex="-1"></label>
+  </section>
+  <section class="panel" data-panel="transcript">
+    <div class="ph"><span class="dot c-blue"><i data-icon="transcript" data-size="14"></i></span><h2>Live transcript</h2><button class="chip-btn"><i data-icon="summary" data-size="13"></i>Summarise</button><button class="chip-btn"><i data-icon="plus" data-size="13"></i>New</button><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
+    <p id="aheadPoint" class="ahead-point"></p>
+    <div id="transcript" class="transcript"></div>
+    <form class="sim" onsubmit="return false"><i data-icon="keyboard" data-size="16"></i><input placeholder="Type what he says to test without a mic" tabindex="-1"></form>
+  </section>
+  </div>
+  <div class="gutter"></div>
+  <div class="work">
+  <section class="panel" data-panel="detected">
+    <div class="ph"><span class="dot c-purple"><i data-icon="radar" data-size="14"></i></span><h2>Detected</h2><span class="ph-aside">click to project</span><button type="button" class="collapse"><i data-icon="down" data-size="14"></i></button></div>
+    <div id="queue" class="queue"></div>
+  </section>
+  <div class="vgutter"></div>
+  <section class="deck">
+    <div class="sec on" data-sec="songs">
+      <div class="ph sub"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span class="ph-aside">3</span><button class="chip-btn"><i data-icon="download" data-size="13"></i>Import</button><button class="chip-btn"><i data-icon="plus" data-size="13"></i>Add song</button></div>
+      <label class="filter"><i data-icon="search" data-size="15"></i><input placeholder="Search your songs, or find one online" tabindex="-1"></label>
       <div class="songs">
         <div class="song"><span class="name">Amazing Grace</span><span class="n">6 parts</span><span class="snippet">Amazing grace! How sweet the sound / That saved a wretch like me</span></div>
         <div class="song"><span class="name">It Is Well with My Soul</span><span class="n">5 parts</span><span class="snippet">When peace like a river attendeth my way / When sorrows like sea billows roll</span></div>
         <div class="song"><span class="name">Holy, Holy, Holy</span><span class="n">4 parts</span><span class="snippet">Holy, holy, holy! Lord God Almighty! / Early in the morning our song shall rise to Thee</span></div>
       </div>
     </div>
+    <nav class="dock">
+      <button type="button"><i data-icon="book" data-size="16"></i><span>Bible</span></button><button type="button" class="on"><i data-icon="music" data-size="16"></i><span>Songs</span></button><button type="button"><i data-icon="church" data-size="16"></i><span>Service</span></button><button type="button"><i data-icon="image" data-size="16"></i><span>Media</span></button>
+    </nav>
   </section>
+  </div>
 </main>
 </div>
 
 <script type="module">
 import { icon, paintIcons } from './js/icons.js';
+import './js/wave.js';
 paintIcons();
 
 const $ = (id) => document.getElementById(id);
@@ -176,17 +165,20 @@ async function hear(text) {
   }
   return p;
 }
-function settle(p, text, mark = '') {
+function settle(p, text, ref, after) {
+  const cut = text.indexOf(after) + after.length;
   p.className = '';
-  p.innerHTML = `${words(text)} ${mark}`;
+  p.innerHTML = `${words(text.slice(0, cut))} ${chip(ref)} ${words(text.slice(cut).trim())}`;
   tr.scrollTop = tr.scrollHeight;
 }
-const onScreen = (ref, said) => `<span class="mark proj-line"><span class="proj-tag">ON SCREEN</span> <b>${ref}</b> · he said “${said}”</span>`;
-const aiLine = (ref, why) => `<span class="mark ai-line"><span class="ai-tag">AI</span> <mark>→ ${ref} <span class="badge high">${why}</span></mark></span>`;
+// the small mark right after the words that brought the verse, as markChip() in js/app.js
+const chip = (ref) => `<span class="mark"><span class="mk up"><b>${ref}</b></span></span>`;
 const setPoint = (t) => { point.innerHTML = t ? `<b>Following:</b> ${t}` : ''; };
 
-// mic level
-if (!reduce) setInterval(() => { $('meterBar').style.transform = `scaleX(${(0.18 + Math.random() * 0.7).toFixed(2)})`; }, 110);
+// mic level: the console's wave reads these bars (js/wave.js); the clock runs beside it
+let secs = 724;
+setInterval(() => { secs++; document.querySelector('#micBtn .tm').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`; }, 1000);
+if (!reduce) setInterval(() => { for (const b of document.querySelectorAll('#micBtn .bars i')) b.style.transform = `scaleY(${(0.18 + Math.random() * 0.7).toFixed(2)})`; }, 110);
 
 const beats = [
   async () => {
@@ -194,7 +186,7 @@ const beats = [
     const p = await hear(t);
     project(romans);
     card({ title: 'Romans 8:28', confidence: 'high', meta: 'heard “romans chapter 8 verse 28”', live: 1, body: ROM });
-    settle(p, t, onScreen('Romans 8:28', 'romans chapter 8 verse 28'));
+    settle(p, t, 'Romans 8:28', 'verse twenty-eight.');
     setPoint('God works every season together for good for those who love him.');
   },
   async () => {
@@ -202,14 +194,14 @@ const beats = [
     const p = await hear(t);
     project(romansWord);
     card({ word: 1, id: 'G25', confidence: 'high', meta: 'in Romans 8:28', live: 1, lemma: 'ἀγαπάω', xlit: 'agapáō', gloss: 'to love' });
-    settle(p, t, onScreen('Greek · G25', 'in the Greek it’s agapaō'));
+    settle(p, t, 'Greek · G25', 'agapaō.');
   },
   async () => {
     const t = 'It’s a love that chooses. Like he told the church at Philippi, I can do all things through Christ.';
     const p = await hear(t);
     project(philippians);
     card({ title: 'Philippians 4:13', confidence: 'high', meta: 'quoted, no reference', live: 1, body: PHP });
-    settle(p, t, `${aiLine('Philippians 4:13', 'quoted')} ${onScreen('Philippians 4:13', 'I can do all things through Christ')}`);
+    settle(p, t, 'Philippians 4:13', 'through Christ.');
     setPoint('Strength to endure comes from Christ, not from us.');
   },
 ];

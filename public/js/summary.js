@@ -173,7 +173,7 @@ function keep(now = false) {
 
 /* ---------------- the dialog ---------------- */
 // a key point's scriptures: small chips, with a short box at the end for adding another
-const refsHTML = (k) => `${k.refs.map((r, n) => `<span class="sum-ref">${esc(r)}<button type="button" data-a="rmref" data-n="${n}" title="Remove ${esc(r)}" aria-label="Remove ${esc(r)}">${icon('close', 10)}</button></span>`).join('')}<input data-k="addref" placeholder="+ Scripture" aria-label="Add a scripture" title="Type a reference, e.g. John 3:16, and press Enter" autocomplete="off" spellcheck="false">`;
+const refsHTML = (k) => `${k.refs.map((r, n) => `<span class="sum-ref">${esc(r)}<button type="button" data-a="rmref" data-n="${n}" title="Remove ${esc(r)}" aria-label="Remove ${esc(r)}">${icon('close', 10)}</button></span>`).join('')}<input data-k="addref" placeholder="+ Scripture" aria-label="Add a scripture" title="Add a verse: type a reference, e.g. John 3:16, and press Enter" autocomplete="off" spellcheck="false">`;
 function addRefs(input) {
   const typed = splitRefs(input.value);
   if (!typed.length) return;
@@ -277,11 +277,11 @@ function render() {
       <label class="sum-check"><input type="checkbox" data-f="transcript" ${data.transcript ? 'checked' : ''}><span>Put the full transcript on the sermon page too</span></label>`;
     foot = `<div class="sum-foot">${shareHTML()}
       <div class="sum-acts">
-        <button type="button" class="sum-quiet" data-a="ai" title="Write the summary again from the transcript (your edits are replaced)">${icon('sparkles', 14)}Rewrite with AI</button>
+        <button type="button" class="sum-quiet" data-a="ai" title="Write again: from the transcript (your edits are replaced)">${icon('sparkles', 14)}Rewrite with AI</button>
         <span class="sp"></span>
-        ${data.page ? '' : '<button type="button" class="sum-quiet" data-a="publish" title="Publish the sermon page without putting its QR code on the screen">Publish page only</button>'}
+        ${data.page ? '' : '<button type="button" class="sum-quiet" data-a="publish" title="Publish only: without putting its QR code on the screen">Publish page only</button>'}
         <button type="button" data-a="show">${icon('tv', 15)}Show on screen</button>
-        <button type="button" class="primary" data-a="qr" title="Publishes a page with this summary for the congregation to open on their phones, and puts its QR code on the screen">${icon('screen', 15)}Show QR code</button>
+        <button type="button" class="primary" data-a="qr" title="Publish and show: a page with this summary for the congregation to open on their phones, and puts its QR code on the screen">${icon('screen', 15)}Show QR code</button>
       </div></div>`;
   }
   const top = dlg.querySelector('.sum-body')?.scrollTop || 0;

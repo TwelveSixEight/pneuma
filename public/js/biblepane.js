@@ -164,7 +164,7 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
       fb.setAttribute('aria-pressed', String(st.follow));
       fb.querySelector('span').textContent = paused ? 'Paused' : 'Follow';
       fb.title = !st.follow ? 'Follow is off: click to open each detected verse here'
-        : paused ? 'Paused while you browse. Click to jump back to the detected verse'
+        : paused ? 'Paused while you browse: click to jump back to the detected verse'
         : 'Following: each detected verse opens here. Click to stop';
     }
   }

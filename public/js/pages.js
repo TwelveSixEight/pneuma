@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const VIEWS = ['live', 'sessions', 'church', 'settings', 'account'];
 let o = {};
-let churchCat = 'overview';
+let churchCat = 'look';
 
 function selectChurchCat(cat) {
   const page = $('churchPage');
@@ -35,115 +35,79 @@ export function go(view) {
 }
 
 /* ---------------- Church ---------------- */
+// Customize: the look at the top as the TVs really draw it (the projector page itself, fed one slide), then the
+// slides, songs and giving behind tabs.
+const LOOKS = [['classic', 'Classic', 'Gold on black'], ['dark', 'Church dark', 'Your colours, dark'], ['light', 'Church light', 'Your colours, light']];
+const frames = new Map(); // iframe → the slide it should draw
+const paintFrame = (f) => { try { f.contentWindow?.receive?.(frames.get(f)); } catch {} };
+const fitted = new ResizeObserver((all) => { for (const { target } of all) { const f = target.querySelector('iframe'); if (f) f.style.transform = `scale(${target.clientWidth / 1600})`; } });
+function hang(host, payload, loading = 'lazy') {
+  if (!host) return;
+  const f = document.createElement('iframe');
+  Object.assign(f, { src: 'display.html?still', tabIndex: -1, loading });
+  f.setAttribute('aria-hidden', 'true');
+  frames.set(f, payload); f.addEventListener('load', () => paintFrame(f));
+  host.append(f); fitted.observe(host);
+}
+function sample() { try { return o.versePayload({ book: o.books.indexOf('John'), ch: 3, v1: 16 }); } catch { return { type: 'logo', name: o.service.profile.name || '' }; } }
+
 export function renderChurch() {
-  const s = o.service, p = s.profile;
-  const sw = (c) => `<span class="sw" style="background:${esc(c.bg)}"><i style="background:${esc(c.text)}"></i><i style="background:${esc(c.accent)}"></i></span>`;
-  const slides = s.slides.length, giving = (p.giving || []).length;
-  const songItems = s.songs.filter((x) => x.category !== 'presentation' && (x.parts || []).length)
-    .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-  const songs = songItems.length;
-  const dark = p.colors.dark || {};
-  const nl = (v) => esc(v || '').replace(/\n/g, '<br>');
-  const mini = (c, tag) => `
-    <div><span class="ch-mini-tag">${tag}</span>
-    <div class="ch-mini" style="--cbg:${esc(c.bg)};--cfg:${esc(c.text)};--cac:${esc(c.accent)}">
-      ${p.logo ? `<img class="ch-mini-logo" src="${esc(p.logo)}" alt="">` : ''}
-      <span class="ch-pill">Welcome</span>
-      <b>${esc(p.name || 'Your church')}</b>
-    </div></div>`;
-  const preview = (x) => {
-    const st = x.style || {};
-    const bg = st.bg || dark.bg || '#05070d', fg = st.text || dark.text || '#f4f1ea', ac = st.accent || dark.accent || '#e8c07a';
-    const open = `<div class="ch-slide" style="--cbg:${esc(bg)};--cfg:${esc(fg)};--cac:${esc(ac)}">`;
-    const pill = x.kicker ? `<span class="ch-pill">${esc(x.kicker)}</span>` : '';
-    const logo = (st.logo && p.logo) ? `<img class="ch-slide-logo" src="${esc(p.logo)}" alt="">` : '';
-    const t = nl((x.title || '').replace(/^[“"]|[”"]$/g, ''));
-    const sub = nl(x.sub || '');
-    switch (x.layout) {
-      case 'verse':
-        return `${open}${pill}<div class="ch-slide-quote"><span class="qm">“</span>${t || esc(x.label || '')}<span class="qm">”</span></div>${sub ? `<span class="ch-slide-ref">${sub}</span>` : ''}</div>`;
-      case 'giving': {
-        const g0 = (p.giving || []).find((y) => y.number || y.name);
-        return `${open}${pill}${t ? `<div class="ch-slide-quote"><span class="qm">“</span>${t}<span class="qm">”</span></div>` : ''}${g0 ? `<div class="ch-slide-momo"><b>${esc(g0.number || '')}</b><span>${esc(g0.name || g0.label || '')}</span></div>` : ''}</div>`;
-      }
-      case 'list':
-        return `${open}${pill}${t ? `<b class="ch-slide-ltitle">${t}</b>` : ''}<ul class="ch-items">${(x.items || []).filter(Boolean).slice(0, 4).map((i) => `<li><span>${esc(i)}</span></li>`).join('')}</ul>${sub ? `<span class="ch-slide-lead">${sub}</span>` : ''}</div>`;
-      case 'logo':
-        return `${open}${p.logo ? `<img class="ch-slide-logo-lg" src="${esc(p.logo)}" alt="">` : `<b class="ch-slide-title">${esc(p.name || '')}</b>`}${t ? `<span class="ch-slide-lead">${t}</span>` : ''}</div>`;
-      default:
-        return `${open}${logo}${pill}${t ? `<b class="ch-slide-title">${t}</b>` : `<b class="ch-slide-title">${esc(x.label || 'Untitled')}</b>`}${sub ? `<span class="ch-slide-lead">${sub}</span>` : ''}</div>`;
-    }
-  };
-  const slideCards = s.slides.map(preview).join('') || '<p class="muted">No slides yet.</p>';
-  const songRows = songItems.map((x) => {
-    const first = (x.parts && x.parts[0] && x.parts[0].lines) || [];
-    return `<div class="ch-song"><span class="dot c-green">${icon('music', 13)}</span>
-      <span class="ch-song-main"><b>${esc(x.name)}</b><span>${esc(first.slice(0, 2).join(' / ') || 'No lyrics yet')}</span></span>
-      <span class="ch-song-n">${(x.parts || []).length} part${(x.parts || []).length === 1 ? '' : 's'}</span></div>`;
-  }).join('') || '<p class="muted">No songs yet.</p>';
-  const giveRows = (p.giving || []).map((g) => `
-    <div class="ch-give"><b>${esc(g.label || 'Giving')}</b><code>${esc(g.number || '—')}</code>
-      <span>${esc(g.name || '')}</span>${g.note ? `<span class="muted">${esc(g.note)}</span>` : ''}</div>`).join('')
-    || '<p class="muted">No giving details yet. They show on the Offering slide.</p>';
-  $('churchPage').innerHTML = `
-    <div class="set">
-    <aside class="set-side" aria-label="Church sections">
-      <button type="button" data-cat="overview" class="on">Overview</button>
-      <button type="button" data-cat="slides">Slides <em>${slides}</em></button>
-      <button type="button" data-cat="songs">Songs <em>${songs}</em></button>
-      <button type="button" data-cat="giving">Giving <em>${giving}</em></button>
-    </aside>
-    <div class="set-main">
-    <div data-pane-box="overview">
-      <div class="box ch-hero">
-        <button type="button" class="ch-logo lg${p.logo ? '' : ' none'}${p.logo && p.logoOnDark === 'white' ? ' mono' : ''}" data-a="setup" data-sec="logo" title="Change your logo">${p.logo ? `<img src="${esc(p.logo)}" alt="">` : icon('church', 32)}</button>
-        <div class="ch-hero-main">
-          <span class="label-s">Your church</span>
-          <b>${esc(p.name || 'Your church')}</b>
-          <span class="muted small">${p.name ? 'This is how your church shows up on screen.' : 'Add your church’s name and logo in setup.'}</span>
-        </div>
-        <div class="ch-hero-actions">
-          <button type="button" class="primary-ghost" data-a="setup" data-sec="church">${icon('edit', 15)}Edit name</button>
-          <button type="button" class="ch-link" data-a="setup" data-sec="preaching">Pastor notes</button>
-        </div>
-      </div>
-      <div class="box">
-        <div class="box-head"><span class="dot c-purple"><i data-icon="sparkles" data-size="13"></i></span><div class="grow"><h2>Your look</h2><p>Dark and light themes, as the congregation sees them.</p></div>
-          <button type="button" class="primary-ghost" data-a="setup" data-sec="colours">${icon('edit', 15)}Edit colours</button></div>
-        <div class="ch-brand">${mini(p.colors.dark, 'Church dark')}${mini(p.colors.light, 'Church light')}</div>
-      </div>
-      <div class="ch-tiles">
-        <div style="--k:var(--blue)"><span>Service slides</span><b>${slides}</b></div>
-        <div style="--k:var(--green)"><span>Songs</span><b>${songs}</b></div>
-        <div style="--k:var(--orange)"><span>Giving options</span><b>${giving}</b></div>
-      </div>
-      <div class="ch-kept"><span class="dot c-blue">${icon('shield', 13)}</span><p><b>Where it’s kept.</b> Saved ${esc(o.where())}. ${o.service.mode === 'local' ? 'Everything is in the <b>library</b> folder next to Pneuma on this computer.' : o.service.mode === 'cloud' ? 'Everyone signed in to your church sees the same slides and songs.' : 'Only this browser has them.'}</p></div>
+  const s = o.service, p = s.profile, giving = p.giving || [];
+  const songs = s.songs.filter((x) => x.category !== 'presentation' && (x.parts || []).length).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  const find = $('czFind')?.value || '';
+  const tab = (id, name, n) => `<button type="button" data-cat="${id}">${name}${n == null ? '' : ` <em>${n}</em>`}</button>`;
+  const colours = (k) => (k === 'classic' ? ['#05070d', '#f4f1ea', '#e8c07a'] : [p.colors[k]?.bg, p.colors[k]?.text, p.colors[k]?.accent]);
+  const font = $('slideFont')?.selectedOptions[0]?.textContent || 'Newsreader';
+  frames.clear(); fitted.disconnect();
+  $('churchPage').innerHTML = `<div class="cz">
+    <div class="cz-id">
+      <button type="button" class="ch-logo${p.logo ? '' : ' none'}${p.logo && p.logoOnDark === 'white' ? ' mono' : ''}" data-a="setup" data-sec="logo" title="Change your logo" aria-label="Change your logo">${p.logo ? `<img src="${esc(p.logo)}" alt="">` : icon('church', 26)}</button>
+      <div><h2>${esc(p.name || 'Your church')}</h2><p>Saved ${esc(o.where())}</p></div>
+      <div class="cz-acts"><button type="button" data-a="setup" data-sec="church">${icon('edit', 14)}Name</button><button type="button" data-a="setup" data-sec="logo">${icon('image', 14)}Logo</button><button type="button" data-a="setup" data-sec="preaching">${icon('mic', 14)}Pastor notes</button></div>
     </div>
-    <div data-pane-box="slides" hidden>
-      <div class="box">
-        <div class="box-head"><span class="dot c-orange"><i data-icon="church" data-size="13"></i></span><div class="grow"><h2>Service slides</h2><p>Welcome, worship, offering, notices: anything you put up between verses.</p></div>
-          <button type="button" class="primary-ghost" data-a="slides">${icon('edit', 15)}Edit slides</button></div>
-        <div class="ch-slides-grid">${slideCards}</div>
+    <div class="cz-tabs">${tab('look', 'Look')}${tab('slides', 'Slides', s.slides.length)}${tab('songs', 'Songs', songs.length)}${tab('giving', 'Giving', giving.length)}</div>
+
+    <div class="cz-look" data-pane-box="look">
+      <div class="cz-stage" id="czStage"></div>
+      <div class="cz-side">
+        <h3>On the TVs</h3>
+        <div class="cz-looks" role="radiogroup" aria-label="Look on the TVs">${LOOKS.map(([k, name, about]) => `<button type="button" role="radio" aria-checked="${s.theme === k}" data-a="look" data-look="${k}">
+          <span class="cz-sw" aria-hidden="true">${colours(k).map((c) => `<i style="background:${esc(c)}"></i>`).join('')}</span><span><b>${name}</b><em>${about}</em></span></button>`).join('')}</div>
+        <h3>Make it yours</h3>
+        <button type="button" class="cz-row" data-a="setup" data-sec="colours"><span>Colours</span><em>Dark and light</em>${icon('next', 14)}</button>
+        <button type="button" class="cz-row" data-a="font"><span>Verse font</span><em>${esc(font)}</em>${icon('next', 14)}</button>
       </div>
     </div>
+
+    <div data-pane-box="slides" hidden><div class="cz-slides">
+      ${s.slides.map((x) => `<button type="button" class="cz-slide" data-a="slide" data-id="${esc(x.id)}" title="Edit this slide"><span class="cz-thumb" data-thumb="${esc(x.id)}"></span><b>${esc(x.label || 'Untitled')}</b></button>`).join('')}
+      <button type="button" class="cz-slide cz-new" data-a="slides"><span class="cz-thumb">${icon('plus', 20)}</span><b>Edit all or add one</b></button></div></div>
+
     <div data-pane-box="songs" hidden>
-      <div class="box">
-        <div class="box-head"><span class="dot c-green"><i data-icon="music" data-size="13"></i></span><div class="grow"><h2>Songs</h2><p>${songs} song${songs === 1 ? '' : 's'} with lyrics ready for the screen.</p></div>
-          <button type="button" class="primary-ghost" data-a="song">${icon('plus', 15)}Add a song</button></div>
-        <div class="ch-songs">${songRows}</div>
-      </div>
+      <div class="cz-bar"><label class="filter">${icon('search', 14)}<input id="czFind" placeholder="Find a song or a line" autocomplete="off" spellcheck="false" value="${esc(find)}"></label><button type="button" data-a="song">${icon('plus', 14)}Add a song</button></div>
+      <div class="cz-songs">${songs.map((x) => `<button type="button" data-a="editsong" data-n="${s.songs.indexOf(x)}" title="Edit this song"><b>${esc(x.name)}</b><span>${esc((x.parts[0]?.lines || []).slice(0, 2).join(' / '))}</span><em>${x.parts.length} part${x.parts.length === 1 ? '' : 's'}</em></button>`).join('') || '<p class="muted">No songs yet.</p>'}</div>
     </div>
+
     <div data-pane-box="giving" hidden>
-      <div class="box">
-        <div class="box-head"><span class="dot c-red"><i data-icon="wallet" data-size="13"></i></span><div class="grow"><h2>Giving</h2><p>Mobile-money numbers and accounts, shown on the Offering slide.</p></div>
-          <button type="button" class="primary-ghost" data-a="setup" data-sec="giving">${icon('edit', 15)}Edit giving</button></div>
-        <div class="ch-giving">${giveRows}</div>
-      </div>
+      <div class="cz-give">${giving.map((g) => `<div><span>${esc(g.label || 'Giving')}</span><b>${esc(g.number || '')}</b><p>${esc(g.name || '')}${g.note ? `<br>${esc(g.note)}` : ''}</p></div>`).join('') || '<p class="muted">No giving details yet. They show on the Offering slide.</p>'}</div>
+      <div class="cz-bar"><button type="button" data-a="setup" data-sec="giving">${icon('edit', 14)}Edit giving</button></div>
     </div>
-    </div><!-- /set-main -->
-    </div><!-- /set -->`;
-  paintIcons($('churchPage'));
+  </div>`;
+  hang($('czStage'), o.look(sample()), 'eager');
+  $('churchPage').querySelectorAll('[data-thumb]').forEach((el) => { const x = s.slides.find((y) => y.id === el.dataset.thumb); if (x) hang(el, o.look(o.slidePayload(x))); });
+  const filter = () => { const q = $('czFind').value.trim().toLowerCase(); $('churchPage').querySelectorAll('.cz-songs button').forEach((b) => { const x = s.songs[+b.dataset.n]; b.hidden = !!q && !`${x.name} ${x.parts.map((y) => (y.lines || []).join(' ')).join(' ')}`.toLowerCase().includes(q); }); };
+  $('czFind').oninput = filter; filter();
   selectChurchCat(churchCat);
+}
+function customizeClick(btn, a) {
+  if (a === 'slide') o.openSlide(btn.dataset.id);
+  if (a === 'editsong') o.openSong(o.service.songs[+btn.dataset.n]);
+  if (a === 'font') { go('settings'); $('setSide').querySelector('[data-pane="screens"]').click(); }
+  if (a === 'look') {
+    o.setTheme(btn.dataset.look);
+    $('churchPage').querySelectorAll('[data-look]').forEach((b) => b.setAttribute('aria-checked', String(b === btn)));
+    for (const [f, p] of frames) { frames.set(f, o.look(p)); paintFrame(f); }
+  }
 }
 
 /* ---------------- Account: plan and billing ---------------- */
@@ -152,8 +116,8 @@ export function renderChurch() {
 // it (cancel, card, switch plan, invoices) on Polar's customer portal. On the laptop server nothing is billed.
 const PLANS = [
   { id: 'free', name: 'Chapel', monthly: 0, hours: 2, note: '2 live hours a month, then the free browser listener' },
-  { id: 'church', name: 'Church', monthly: 20, yearly: 200, hours: 15, extra: 2, note: '15 live hours a month · extra hours $2 each' },
-  { id: 'ministry', name: 'Ministry', monthly: 60, yearly: 600, hours: 40, extra: 1.5, note: '40 live hours, up to 4 rooms at once · extra hours $1.50 each' },
+  { id: 'church', name: 'Church', monthly: 12, yearly: 120, hours: 15, extra: 2, note: '15 live hours a month · extra hours $2 each' },
+  { id: 'ministry', name: 'Ministry', monthly: 36, yearly: 360, hours: 40, extra: 1.5, note: '40 live hours, up to 4 rooms at once · extra hours $1.50 each' },
 ];
 const usd = (n) => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const hoursOf = (s) => { const h = s / 3600; return h < 10 ? h.toFixed(1).replace(/\.0$/, '') : String(Math.round(h)); };
@@ -209,7 +173,7 @@ export async function renderBilling() {
       const price = p[bill.cycle] ?? p.monthly;
       const label = cur ? 'Renew' : onSub ? 'Switch' : 'Choose';
       const btn = !can || !p.monthly ? ''
-        : cur && onSub ? '<div class="pay-btns"><button type="button" data-portal="1" title="Cancel, change card or plan, invoices">Manage billing</button></div>'
+        : cur && onSub ? '<div class="pay-btns"><button type="button" data-portal="1" title="Manage billing: cancel, change card or plan, invoices">Manage billing</button></div>'
         : `<div class="pay-btns"><button type="button" data-plan="${p.id}" data-method="pay">${label} ${esc(p.name)}</button></div>`;
       return `<div class="plan-s${cur ? ' cur' : ''}">
         <div><b>${esc(p.name)}</b><span>${price ? `${usd(price)}<em>/${bill.cycle === 'yearly' ? 'yr' : 'mo'}</em>` : 'Free'}</span></div><p>${esc(p.note)}</p>
@@ -274,6 +238,7 @@ export function initPages(opts) {
     if (a === 'setup') o.openSetup(btn.dataset.sec || 'church');
     if (a === 'slides') o.openSlides();
     if (a === 'song') o.addSong();
+    customizeClick(btn, a);
   });
   $('billing').addEventListener('click', billingClick);
 

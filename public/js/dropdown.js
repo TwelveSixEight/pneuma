@@ -14,7 +14,7 @@ function enhance(sel) {
   btn.className = 'dd-btn';
   btn.setAttribute('aria-haspopup', 'listbox');
   btn.setAttribute('aria-expanded', 'false');
-  if (sel.title) btn.title = sel.title;
+  if (sel.title || sel.dataset.tip) btn.title = sel.title || sel.dataset.tip;
   btn.innerHTML = '<span class="dd-label"></span><svg class="dd-caret" width="10" height="6" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const label = btn.firstChild;
   const menu = document.createElement('div');
