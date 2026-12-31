@@ -4,11 +4,12 @@
 // are in the browser's cache it needs no internet.
 const BASE = new URL('../vendor/listener/', import.meta.url).href;
 const CACHE = 'pneuma-listener-1'; // a new model: raise the number, the old files are dropped
-const ENGINE = '?2'; // a new engine: raise this one; the model, 34 of the 36 MB, stays
+const ENGINE = '?3'; // a new engine: raise this one; the model, 34 of the 36 MB, stays
 const now = () => performance.now() / 1000;
 
 let x = null, models = 0, loading = null; // the engine's exports, the loaded model
 let session = 0, heard = 0, base = Infinity;
+let run = 0, from = null; // which start of the listener this is, and the port its audio comes through
 
 const mem = () => new Uint8Array(x.memory.buffer);
 const put = (b) => { const p = x.tinyasr_alloc(b.length); mem().set(b, p); return [p, b.length]; };
@@ -65,8 +66,9 @@ async function load() {
 }
 const ready = () => (loading ||= load().then(() => postMessage({ type: 'ready' }), (e) => { loading = null; postMessage({ type: 'failed', error: String(e.message || e) }); throw e; }));
 
-function begin(port) {
+function begin(port, id) {
   end();
+  run = id; from = port;
   const lang = cstr('en'), err = put(new Uint8Array(512));
   session = x.tinyasr_session_new(models, lang[0], 0, 1, 1, err[0], 512);
   const why = str(err[0]);
@@ -76,8 +78,12 @@ function begin(port) {
   // four wordings are kept alive and the likeliest wins, each word settled within half a second: on two stretches of a
   // sermon this got about a sixth fewer words wrong than taking the likeliest at every instant
   x.tinyasr_session_set_beam(session, 4, 12);
+  // ...but silence is free and words aren't, so a short phrase ("someone say the innermost") could vanish and the words
+  // stop for seconds while he spoke. After 1.6 s (40 frames) of sound without a word, silence costs a little too: the
+  // lost lines come back and as many words are right as before. At 0.7 it began to hear words in plain music.
+  x.tinyasr_session_set_quiet_cost(session, 0.4, 40);
   heard = 0; base = Infinity;
-  port.onmessage = (e) => { if (session) chunk(e.data); };
+  port.onmessage = (e) => { if (session && from === port) chunk(e.data); };
 }
 function chunk(pcm) {
   const n = pcm.length, p = x.tinyasr_alloc(n * 4), f = new Float32Array(x.memory.buffer, p, n);
@@ -94,9 +100,11 @@ function say(ev, behind, last = false) {
   const done = [];
   let tail = null;
   for (const e of ev) { if (e.type === 'commit') done.push(...e.words); else if (e.type === 'partial') tail = e.tail; }
-  postMessage({ type: 'words', done, tail, heard, behind, last });
+  postMessage({ type: 'words', run, done, tail, heard, behind, last });
 }
 function end() {
+  // audio still queued from before a stop must not be heard by the next start
+  if (from) { from.onmessage = null; from.close(); from = null; }
   if (!session) return;
   const ev = JSON.parse(str(x.tinyasr_session_finish(session)) || '[]');
   x.tinyasr_session_free(session);
@@ -104,9 +112,10 @@ function end() {
   say(ev, 0, true);
 }
 
+let stopped = 0; // a start stopped before it got going (the model was still loading) never begins
 onmessage = (e) => {
   const m = e.data;
   if (m.type === 'load') ready().catch(() => {});
-  else if (m.type === 'init') ready().then(() => begin(m.port)).catch(() => {});
-  else if (m.type === 'stop') end();
+  else if (m.type === 'init') ready().then(() => { if (m.run > stopped) begin(m.port, m.run); }).catch(() => {});
+  else if (m.type === 'stop') { stopped = Math.max(stopped, m.run); if (m.run === run) end(); }
 };

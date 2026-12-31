@@ -16,6 +16,11 @@ const LEASED = /^\/api\/(deepgram-token|assembly-token|ai|jev|stt|summary)$/;
 let statusP = null;
 export const serverStatus = () => (statusP ||= fetch('/api/status').then((r) => (r.ok ? r.json() : {})).catch(() => ({})));
 
+// Resolves once /api/ calls are answered: signed in, or on a site without accounts
+let haveSession;
+const session = new Promise((ok) => { haveSession = ok; });
+export const signedIn = serverStatus().then((st) => (st.supabase?.url && st.supabase?.key ? session : null));
+
 // every same-origin /api/ call carries the signed-in person's token
 const rawFetch = window.fetch.bind(window);
 window.fetch = (input, init = {}) => {
@@ -42,6 +47,7 @@ export async function startAccounts() {
   });
   acct.session = (await acct.sb.auth.getSession()).data.session;
   if (!acct.session) acct.session = await obSignIn(acct.sb);
+  haveSession();
   await chooseChurch();
   await loadRooms();
   return acct;

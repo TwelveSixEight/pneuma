@@ -127,9 +127,9 @@ const blobURL = (code) => URL.createObjectURL(new Blob([code], { type: 'applicat
 const clock = () => performance.timeOrigin + performance.now();
 
 class AudioPipe {
-  constructor({ chunkMs = 100, ringSec = 12, worker = null, onChunk, onMessage, onClose, onReplayed }) {
+  constructor({ chunkMs = 100, ringSec = 12, worker = null, run = 0, onChunk, onMessage, onClose, onReplayed }) {
     // worker: one that takes the audio itself instead of sending it off (Pneuma's own listener); it's kept when we stop
-    Object.assign(this, { chunkMs, ringSec, own: worker, onChunk, onMessage, onClose, onReplayed });
+    Object.assign(this, { chunkMs, ringSec, own: worker, run, onChunk, onMessage, onClose, onReplayed });
     this.ids = 0; this.waiting = new Map();
   }
 
@@ -170,7 +170,7 @@ class AudioPipe {
     }
     const ch = new MessageChannel();
     this.node.port.postMessage({ port: ch.port1 }, [ch.port1]);
-    this.worker.postMessage({ type: 'init', port: ch.port2, ringSec: this.ringSec }, [ch.port2]);
+    this.worker.postMessage({ type: 'init', port: ch.port2, ringSec: this.ringSec, run: this.run }, [ch.port2]);
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 
@@ -203,7 +203,7 @@ class AudioPipe {
     const w = this.worker;
     this.worker = null;
     if (!w) return;
-    if (this.own) { w.postMessage({ type: 'stop' }); return; }
+    if (this.own) { w.postMessage({ type: 'stop', run: this.run }); return; }
     w.onmessage = null;
     w.postMessage({ type: 'stop', delayMs });
     setTimeout(() => w.terminate(), delayMs + 500);
@@ -745,6 +745,7 @@ export function loadOwnListener(onPct) {
   });
   return ownReady;
 }
+let ownRuns = 0; // each start has a number: words of the one before, still on their way, aren't this one's
 const WORD_WAIT_MS = 3500;
 const BEHIND_MS = 3000; // this far behind for a while: the computer can't keep up
 export class PneumaListener {
@@ -757,9 +758,9 @@ export class PneumaListener {
     this.running = true;
     await loadOwnListener((pct) => { if (this.running) this.onLoading?.(pct); });
     if (!this.running) return; // stopped while it downloaded
-    Object.assign(this, { open: [], tail: [], past: [], given: null, heard: 0, grewAt: 0, slow: 0 });
+    Object.assign(this, { open: [], tail: [], past: [], given: null, heard: 0, grewAt: 0, slow: 0, run: ++ownRuns });
     ownListener = this;
-    this.pipe = new AudioPipe({ chunkMs: 80, ringSec: 0, worker: ownWorker });
+    this.pipe = new AudioPipe({ chunkMs: 80, ringSec: 0, worker: ownWorker, run: this.run });
     await this.pipe.start(stream);
     if (!this.running) { this.pipe.stop(); return; }
     this.onStatus?.('connected');
@@ -776,7 +777,7 @@ export class PneumaListener {
   }
   // m.done: words that are final now; m.tail: the newest word, which may still grow
   words(m) {
-    if (!this.running || m.last) return; // (stop() has already handed everything over)
+    if (!this.running || m.last || m.run !== this.run) return; // (stop() has already handed everything over)
     this.heard = m.heard;
     const done = m.done.map(tidy);
     // the newest word was handed over in a pause: here it is again, final

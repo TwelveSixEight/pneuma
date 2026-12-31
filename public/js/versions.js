@@ -21,26 +21,24 @@ const NICE = { ENGGNV: 'GNV', TOJB2011: 'OJB', NIV11: 'NIV', NIVUK11: 'NIV UK', 
 
 /** adds the Bibles this YouVersion app key may use (NIV, ESV… appear here once their publishers approve the app) */
 export async function loadYouVersion() {
-  try {
-    const r = await fetch('/api/yv/bibles');
-    if (!r.ok) return [];
-    const { data = [] } = await r.json();
-    const added = [];
-    for (const b of data) {
-      const ab = String(b.abbreviation || '').toUpperCase();
-      if (SAME_AS_LOCAL.has(ab) || (b.books || []).length < 66) continue; // whole Bibles only
-      const key = `yv:${b.id}`;
-      VERSIONS.set(key, { key, abbr: NICE[ab] || b.abbreviation, name: b.title, kind: 'yv', id: b.id });
-      added.push(key);
-    }
-    // popular versions first in the menu
-    const ORDER = ['KJV', 'NIV', 'NLT', 'ESV', 'NKJV', 'AMP', 'NASB', 'BSB', 'WEB'];
-    const rank = (v) => { const i = ORDER.indexOf(v.abbr.toUpperCase()); return i < 0 ? 99 : i; };
-    const sorted = [...VERSIONS.values()].sort((a, b) => rank(a) - rank(b));
-    VERSIONS.clear();
-    for (const v of sorted) VERSIONS.set(v.key, v);
-    return added;
-  } catch { return []; }
+  const r = await fetch('/api/yv/bibles');
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+  const { data = [] } = await r.json();
+  const added = [];
+  for (const b of data) {
+    const ab = String(b.abbreviation || '').toUpperCase();
+    if (SAME_AS_LOCAL.has(ab) || (b.books || []).length < 66) continue; // whole Bibles only
+    const key = `yv:${b.id}`;
+    VERSIONS.set(key, { key, abbr: NICE[ab] || b.abbreviation, name: b.title, kind: 'yv', id: b.id });
+    added.push(key);
+  }
+  // popular versions first in the menu
+  const ORDER = ['KJV', 'NIV', 'NLT', 'ESV', 'NKJV', 'AMP', 'NASB', 'BSB', 'WEB'];
+  const rank = (v) => { const i = ORDER.indexOf(v.abbr.toUpperCase()); return i < 0 ? 99 : i; };
+  const sorted = [...VERSIONS.values()].sort((a, b) => rank(a) - rank(b));
+  VERSIONS.clear();
+  for (const v of sorted) VERSIONS.set(v.key, v);
+  return added;
 }
 
 const local = new Map(); // key → books (loaded the first time the version is picked)
@@ -116,26 +114,35 @@ const SPOKEN = [
   ['new century(?: version)?|ncv', 'NCV'],
   ['passion translation|tpt', 'TPT'],
   ['berean(?: standard)?(?: bible)?|bsb', 'BSB'],
-  ['world english(?: bible)?|web', 'WEB'],
+  ['world english(?: bible)?|web (?:bible|version|translation)', 'WEB'],
   ['american standard(?: version)?|asv', 'ASV'],
   ['literal standard(?: version)?|lsv', 'LSV'],
   ['geneva(?: bible)?', 'GNV'],
 ];
 const NAMES = SPOKEN.map(([p]) => p).join('|');
-// only when he's asking for it: "in the NLT", "give it to me in NIV", "read it from the Amplified", "the ESV says"
-const ASK_RE = new RegExp(String.raw`\b(?:in|from|with|use|using|switch to|go to|change to|back to|go back to|let'?s see|show (?:it|me|us)(?: in)?|read (?:it|that)(?: in| from)?)\s+(?:the\s+)?(${NAMES})\b|\b(?:the\s+)?(${NAMES})\s+(?:says?|puts it|reads|renders|translates|version|translation)\b`, 'i');
+// only when he's asking for it: "in the NLT", "give me the NIV", "read it from the Amplified", "the ESV says"
+const ASK_RE = new RegExp(String.raw`\b(?:in|from|with|use|using|try|switch to|go to|change to|back to|go back to|let'?s (?:see|have|read|use|try)|let me (?:see|have|read|use)|(?:give|show|get|read|put|bring) (?:it|that|me|us|up)(?: (?:it|that|up))?(?: (?:to|for) (?:me|us))?(?: (?:in|from))?|(?:i want|i need|can i have|can we have|do you have|do we have|who has|(?:if )?you have))\s+(?:the\s+|an?\s+)?(${NAMES})\b|\b(?:the\s+)?(${NAMES})\s+(?:says?|puts it|reads|renders|translates|version|translation)\b`, 'gi');
+// its letters or its full name as a sentence of their own ("NIV." · "The Amplified, please"): nothing else that could mean.
+// Not "amp" or "geneva", which are also ordinary words.
+const ALONE_RE = new RegExp(String.raw`(?:^|[.?!,]\s+)(?:the\s+)?(${SPOKEN.map(([p, a]) => (a === 'GNV' ? 'geneva bible' : p.replace('|amp', ''))).join('|')})(?:[,\s]+please)?(?=\s*[.?!])`, 'gi');
 
-/** the version abbreviation he asked for, or null */
-export function spokenVersion(text) {
-  const t = text.toLowerCase().replace(/(\b[a-z])\.\s?/g, '$1 ').replace(/\b([a-z]) (?=[a-z]\b)/g, '$1 ').replace(/\s+/g, ' ');
-  // "n l t" / "n.l.t." → "nlt" as well
-  const joined = t.replace(/\b([a-z]) ([a-z]) ([a-z])(?: ([a-z]))?\b/g, (m, a, b, c, d) => a + b + c + (d || ''));
-  for (const s of [joined, t]) {
-    const m = s.match(ASK_RE);
-    if (!m) continue;
-    const said = (m[1] || m[2]).trim();
-    for (const [p, abbr] of SPOKEN) if (new RegExp(`^(?:${p})$`).test(said)) return abbr;
+/**
+ * The version abbreviation he asked for in these words, or null. before: the words just before them, which may hold the
+ * first half of it ("give me the" | "NIV"); a request that was already complete in there isn't his asking again.
+ */
+export function spokenVersion(text, before = '') {
+  // "N.I.V.", "n i v" → "niv"
+  const flat = (s) => s.toLowerCase().replace(/’/g, "'").replace(/\b([a-z])\.\s?(?=[a-z]\b)/g, '$1 ').replace(/\s+/g, ' ')
+    .replace(/\b([a-z]) ([a-z]) ([a-z])(?: ([a-z]))?\b/g, (m, a, b, c, d) => a + b + c + (d || ''));
+  const said = flat(`${before} ${text}`).trim(), fresh = flat(text).trim().length;
+  let last = null;
+  for (const re of [ASK_RE, ALONE_RE]) {
+    for (const m of said.matchAll(re)) {
+      if (m.index + m[0].length <= said.length - fresh) continue;
+      if (!last || m.index > last.at) last = { at: m.index, name: (m[1] || m[2]).trim() };
+    }
   }
+  if (last) for (const [p, abbr] of SPOKEN) if (new RegExp(`^(?:${p})$`).test(last.name)) return abbr;
   return null;
 }
 

@@ -6,7 +6,7 @@ import * as store from './store.js';
 import { initStudio, LAYOUTS } from './studio.js';
 import { bibleBrowser, assistRef, offering, settle } from './biblepane.js';
 import { ask } from './confirm.js';
-import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus, lease, startLease, stopLease, currentRoom, setRoom, addRoom, removeRoom } from './account.js';
+import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus, signedIn, lease, startLease, stopLease, currentRoom, setRoom, addRoom, removeRoom } from './account.js';
 import { obChurch, obLook, obReady, obDone, ACCENTS } from './onboard.js';
 import { notify, dismiss, showProblem } from './notify.js';
 import { startMeaningSearch, searchByMeaning, meaningSearchReady } from './meaning.js';
@@ -682,7 +682,7 @@ function followAlong(text) {
 }
 
 function handleText(text, { interim = false, fresh = text, settled = true, ahead = '', open = false } = {}) {
-  if (!interim) askedVersion(fresh); // includes the end of the previous piece: "…here it means" | "even"
+  if (!interim) askedVersion(fresh, text.slice(0, text.length - fresh.length));
   let items = [];
   // the words carried over from the last piece only complete a reference split across the cut ("Song of" |
   // "Solomon 2"); a reference wholly inside them was already handled there, with the words before it
@@ -1620,7 +1620,8 @@ function addFinal(text, items, { soft = false } = {}) {
 }
 // Shows what the AI understood (mishearings fixed) and what it found, right in the transcript
 function setInterim(text) {
-  if (!interimEl) { interimEl = document.createElement('p'); interimEl.className = 'interim'; transcript.appendChild(interimEl); }
+  // Clear empties the transcript, the grey line with it: a line that is no longer in the page is never written to
+  if (interimEl?.parentNode !== transcript) { interimEl = document.createElement('p'); interimEl.className = 'interim'; transcript.appendChild(interimEl); }
   // grow the grey text: keep the settled prefix still, stream only the new tail
   const words = text.split(/\s+/).filter(Boolean);
   const prev = interimEl._words || [];
@@ -1699,10 +1700,13 @@ let listening = false;
 
 // "give it to me in NLT": switch the projector's version for that moment, then go back to KJV for the next verse.
 let lastAsk = { abbr: '', at: 0 };
-function askedVersion(text) {
-  const abbr = spokenVersion(text);
+// before: the end of the last piece. The listener's pieces are a few words long: "friendship, give me the" | "NIV."
+async function askedVersion(text, before = '') {
+  const abbr = spokenVersion(text, before);
   if (!abbr || (abbr === lastAsk.abbr && Date.now() - lastAsk.at < 15000)) return;
-  lastAsk = { abbr, at: Date.now() };
+  const ask = lastAsk = { abbr, at: Date.now() };
+  if (!versionKeyFor(abbr)) await onlineVersions(); // the list may still be on its way (or have failed when Pneuma opened)
+  if (ask !== lastAsk) return; // he has asked for another one since
   const key = versionKeyFor(abbr);
   if (!key) {
     const why = ['ESV', 'NKJV', 'MSG'].includes(abbr) ? " (YouVersion's developer platform doesn't offer it)"
@@ -3223,7 +3227,20 @@ $('version').onchange = () => { showError(''); setVersion($('version').value); }
 // What this server can do, and the YouVersion Bibles, are asked for now: indexing the verses keeps the page busy for a
 // moment, and a list asked for after it reached the picker late.
 const serverCan = fetch('/api/status').then((r) => r.json());
-serverCan.then((st) => st.hasYouVersion && loadYouVersion()).then((added) => { if (added?.length) fillVersions(); }).catch(() => {});
+// The server only answers someone signed in, so the list is asked for once they are; and asked for again until it comes.
+let versionsAsked = null;
+function onlineVersions() {
+  return (versionsAsked ||= serverCan.catch(() => fetch('/api/status').then((r) => r.json())).then(async (st) => {
+    if (!st.hasYouVersion) return;
+    await signedIn;
+    if ((await loadYouVersion()).length) fillVersions();
+  }).catch((err) => { versionsAsked = null; console.warn('Online Bible versions:', err.message); }));
+}
+(async function keepAsking(wait = 2000) {
+  await onlineVersions();
+  if (!versionsAsked) setTimeout(() => keepAsking(Math.min(60000, wait * 2)), wait);
+}());
+addEventListener('online', () => onlineVersions());
 
 // Start fills up as the Bible comes in, and is ready to press when it's full
 const micWrap = $('micBtn').parentElement;

@@ -1,8 +1,8 @@
 diff --git a/src/ffi.rs b/src/ffi.rs
-index 4d4f8cc..19d8dc1 100644
+index 4d4f8cc..677daf1 100644
 --- a/src/ffi.rs
 +++ b/src/ffi.rs
-@@ -486,6 +486,25 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
+@@ -486,6 +486,34 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
      s.s.set_context(&sources, score);
  }
  
@@ -25,18 +25,35 @@ index 4d4f8cc..19d8dc1 100644
 +    }
 +}
 +
++/// Single pass with a beam only: what a blank costs (0: nothing) after `after` silent frames of 40 ms, so that short phrases aren't left out.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_session_set_quiet_cost(s: *mut CSession, cost: f32, after: i32) {
++    // SAFETY: s is null or came from tinyasr_session_new.
++    if let Some(s) = unsafe { s.as_mut() } {
++        s.s.set_quiet_cost(cost, after.max(0) as u32);
++    }
++}
++
  #[unsafe(no_mangle)]
  pub unsafe extern "C" fn tinyasr_session_free(s: *mut CSession) {
      if !s.is_null() {
 diff --git a/src/model.rs b/src/model.rs
-index d9b2588..4a13e6e 100644
+index d9b2588..733243f 100644
 --- a/src/model.rs
 +++ b/src/model.rs
-@@ -2218,6 +2218,30 @@ impl Model {
+@@ -1306,6 +1306,7 @@ const TDT_MAX_SYM: usize = 5;
+ /// One beam-search hypothesis: decoder state, total log-probability, tokens, context graph state.
+ #[derive(Clone)]
+ pub struct Hyp {
++    last: u32, // frame of the last word piece
+     dec: Decoding,
+     logp: f32,
+     toks: Vec<Token>,
+@@ -2218,16 +2219,50 @@ impl Model {
          beam: usize,
          ctx: Option<&crate::context::ContextGraph>,
      ) -> Vec<Token> {
-+        let mut done = self.beam_tdt_from(dur, enc, t, lang, self.start_beam(lang), 0, beam, ctx, false);
++        let mut done = self.beam_tdt_from(dur, enc, t, lang, self.start_beam(lang), 0, beam, ctx, false, (0.0, 0));
 +        if let Some(cg) = ctx {
 +            for h in &mut done {
 +                h.logp += cg.finalize(h.ctx);
@@ -47,6 +64,9 @@ index d9b2588..4a13e6e 100644
 +
 +    /// `beam_tdt` going on from `start` (each at its own frame, `dec.skip`): the wordings that have passed frame `t`.
 +    /// `stream`: they keep how far past it they are (`dec.skip`), for the next chunk; `frame0`: number of frame 0.
++    /// `quiet_cost`: (cost, frames) taken off blanks and punctuation once a wording has been silent for that many frames. Every word
++    /// costs a wording some likelihood and silence costs none, so the wording that leaves a short phrase out altogether
++    /// tends to win. Between words blanks stay free: charging those too puts in words nobody said.
 +    #[allow(clippy::too_many_arguments)]
 +    fn beam_tdt_from(
 +        &self,
@@ -59,11 +79,20 @@ index d9b2588..4a13e6e 100644
 +        beam: usize,
 +        ctx: Option<&crate::context::ContextGraph>,
 +        stream: bool,
++        quiet_cost: (f32, u32),
 +    ) -> Vec<Hyp> {
          let ep = self.joiner.enc.apply(enc, t);
          let mut ihc = IhCache::default();
          let (out, ids) = &self.joiner.out[lang];
-@@ -2227,7 +2251,7 @@ impl Model {
++        // blanks, and punctuation with them: a row of dots is no word either
++        let wordless: Vec<bool> = if quiet_cost.0 == 0.0 {
++            Vec::new()
++        } else {
++            ids.iter().map(|&id| id == 0 || !self.pieces.get(id as usize).is_some_and(|p| p.chars().any(char::is_alphanumeric))).collect()
++        };
+         let lsm_into = |v: &[f32], dst: &mut Vec<f32>| {
+             let m = v.iter().cloned().fold(f32::MIN, f32::max);
+             let lse = crate::kernels::log_sum_exp(v, m);
              dst.clear();
              dst.extend(v.iter().map(|x| x - lse));
          };
@@ -72,7 +101,7 @@ index d9b2588..4a13e6e 100644
          // merge `hy` into `list` (log-add on equal text)
          let push = |list: &mut Vec<Hyp>, hy: Hyp| {
              if let Some(o) = list.iter_mut().find(|o| same(o, &hy)) {
-@@ -2240,14 +2264,23 @@ impl Model {
+@@ -2240,14 +2275,23 @@ impl Model {
          let mut buckets: Vec<Vec<Hyp>> = (0..t).map(|_| Vec::new()).collect();
          let mut done: Vec<Hyp> = Vec::new();
          if t == 0 {
@@ -98,12 +127,25 @@ index d9b2588..4a13e6e 100644
          for i in 0..t {
              let mut cur = core::mem::take(&mut buckets[i]);
              for _round in 0..=TDT_MAX_SYM {
-@@ -2322,12 +2355,13 @@ impl Model {
+@@ -2279,6 +2323,9 @@ impl Model {
+                 let (vn, dn) = (lgall.len() / nh, ldall.len() / nh);
+                 for (hi, hy) in cur.iter().enumerate() {
+                     lsm_into(&lgall[hi * vn..(hi + 1) * vn], &mut lt);
++                    if quiet_cost.0 != 0.0 && (frame0 + i as u32).saturating_sub(hy.last) >= quiet_cost.1 {
++                        lt.iter_mut().zip(&wordless).filter(|(_, w)| **w).for_each(|(v, _)| *v -= quiet_cost.0);
++                    }
+                     lsm_into(&ldall[hi * dn..(hi + 1) * dn], &mut ld);
+                     // this hypothesis' best `beam` (token, duration) pairs
+                     let kk = beam.min(lt.len());
+@@ -2322,12 +2369,16 @@ impl Model {
                              if let Some(cg) = ctx {
                                  nh.ctx = cg.step(nh.ctx, id).0;
                              }
 -                            nh.toks.push(Token { id, frame: i as u32, logp: lt[k] });
 +                            nh.toks.push(Token { id, frame: frame0 + i as u32, logp: lt[k] });
++                            if !wordless.get(k).is_some_and(|w| *w) {
++                                nh.last = frame0 + i as u32;
++                            }
                              nh.pending = true;
                          }
                          if d == 0 {
@@ -113,7 +155,7 @@ index d9b2588..4a13e6e 100644
                              push(&mut done, nh);
                          } else {
                              push(&mut buckets[i + d], nh);
-@@ -2345,12 +2379,7 @@ impl Model {
+@@ -2345,16 +2396,11 @@ impl Model {
                  if i + 1 >= t { push(&mut done, hy) } else { push(&mut buckets[i + 1], hy) }
              }
          }
@@ -127,26 +169,32 @@ index d9b2588..4a13e6e 100644
      }
  
      fn start_beam(&self, lang: usize) -> Vec<Hyp> {
-@@ -2547,6 +2576,9 @@ pub struct Stream<'m> {
+-        vec![Hyp { dec: Decoding::new(self, lang), logp: 0.0, toks: Vec::new(), pending: false, ctx: 0 }]
++        vec![Hyp { dec: Decoding::new(self, lang), logp: 0.0, toks: Vec::new(), pending: false, ctx: 0, last: 0 }]
+     }
+ 
+     fn best(hyps: &[Hyp]) -> Vec<Token> {
+@@ -2547,6 +2593,10 @@ pub struct Stream<'m> {
      pub keep_enc: bool,
      pub enc: Vec<f32>,
      zap_feats: Vec<f32>, // sliding fbank window for Zapformer live streaming
 +    beam: usize,         // wordings kept alive between chunks (`set_beam`)
 +    settle: u32,
++    quiet_cost: (f32, u32),
 +    hyps: Vec<Hyp>,
  }
  
  impl<'m> Stream<'m> {
-@@ -2586,7 +2618,7 @@ impl<'m> Stream<'m> {
+@@ -2586,7 +2636,7 @@ impl<'m> Stream<'m> {
              finished: false,
              keep_enc: false,
              enc: Vec::new(),
 -            zap_feats: Vec::new(),
-+            beam: 0, settle: 0, hyps: Vec::new(), zap_feats: Vec::new(),
++            beam: 0, settle: 0, quiet_cost: (0.0, 0), hyps: Vec::new(), zap_feats: Vec::new(),
          }
      }
  
-@@ -2635,6 +2667,62 @@ impl<'m> Stream<'m> {
+@@ -2635,6 +2685,67 @@ impl<'m> Stream<'m> {
          out
      }
  
@@ -158,6 +206,11 @@ index d9b2588..4a13e6e 100644
 +        if self.beam > 1 && self.hyps.is_empty() {
 +            self.hyps = self.m.start_beam(self.lang);
 +        }
++    }
++
++    /// Beam search only: what a blank costs (see `Model::beam_tdt_from`).
++    pub fn set_quiet_cost(&mut self, cost: f32, after: u32) {
++        self.quiet_cost = (cost, after);
 +    }
 +
 +    /// The likeliest wording of what isn't settled yet.
@@ -176,7 +229,7 @@ index d9b2588..4a13e6e 100644
 +        }
 +        if let Some(dur) = &m.dur {
 +            let start = core::mem::take(&mut self.hyps);
-+            self.hyps = m.beam_tdt_from(dur, enc, te, self.lang, start, frame0, self.beam, None, true);
++            self.hyps = m.beam_tdt_from(dur, enc, te, self.lang, start, frame0, self.beam, None, true, self.quiet_cost);
 +            self.hyps.sort_by(|a, b| b.logp.total_cmp(&a.logp));
 +            self.hyps.truncate(self.beam);
 +            for h in self.hyps.iter_mut().filter(|h| h.pending) {
@@ -209,7 +262,7 @@ index d9b2588..4a13e6e 100644
      fn chunk(&mut self, feats: &[f32]) -> Vec<Token> {
          let m = self.m;
          let win = self.window();
-@@ -2665,7 +2753,8 @@ impl<'m> Stream<'m> {
+@@ -2665,7 +2776,8 @@ impl<'m> Stream<'m> {
                  self.enc.extend_from_slice(slice);
              }
              let frame0 = (self.chunks * out_step) as u32;
@@ -219,7 +272,7 @@ index d9b2588..4a13e6e 100644
          }
          let Some(emb) = &m.embed else {
              return Vec::new();
-@@ -2689,7 +2778,7 @@ impl<'m> Stream<'m> {
+@@ -2689,7 +2801,7 @@ impl<'m> Stream<'m> {
              self.enc.extend_from_slice(&enc);
          }
          let frame0 = (self.chunks * t / 2) as u32;
@@ -229,24 +282,30 @@ index d9b2588..4a13e6e 100644
  }
  
 diff --git a/src/session.rs b/src/session.rs
-index 21ba657..44d283f 100644
+index 21ba657..5ae2fde 100644
 --- a/src/session.rs
 +++ b/src/session.rs
-@@ -88,6 +88,8 @@ pub struct Session<'m> {
+@@ -88,6 +88,11 @@ pub struct Session<'m> {
      last_frozen: Vec<(f64, String)>, // last few frozen words (end s, norm) to dedup late stream tail after freeze
      committed: Vec<Vec<Word>>, // kept only when tinypar is set, to format with full context at finish()
      ctx_graph: Option<crate::context::ContextGraph>, // context biasing for full-context re-decodes
 +    single: bool, // one streaming pass only (see `set_single_pass`)
 +    shown: u64,   // the unsettled tokens last sent out
++    quiet_cost: (f32, u32),
++    voice: f32, // how loud he is: the loudest frames, fading over about 20 s
++    sound: u32, // frames since one near that loud
  }
  
  impl<'m> Session<'m> {
-@@ -140,9 +142,73 @@ impl<'m> Session<'m> {
+@@ -140,9 +145,88 @@ impl<'m> Session<'m> {
              last_frozen: Vec::new(),
              committed: Vec::new(),
              ctx_graph: None,
 +            single: false,
 +            shown: 1,
++            quiet_cost: (0.0, 0),
++            voice: 0.0,
++            sound: 0,
          })
      }
  
@@ -265,6 +324,12 @@ index 21ba657..44d283f 100644
 +            self.vf.drain(..750);
 +            self.aud0 += 750 * FR;
 +        }
++        // silence only costs something while there is sound that may be words (in the last half second)
++        let rms = (fr.iter().map(|x| x * x).sum::<f32>() / fr.len().max(1) as f32).sqrt();
++        self.voice = rms.max(self.voice * 0.998);
++        self.sound = if rms > 0.002 && rms > self.voice * 0.15 { 0 } else { self.sound.saturating_add(1) };
++        let (cost, after) = self.quiet_cost;
++        self.stream.set_quiet_cost(if self.sound < 12 { cost } else { 0.0 }, after);
 +        let new = self.stream.accept(fr);
 +        self.single_out(new, false);
 +    }
@@ -272,6 +337,12 @@ index 21ba657..44d283f 100644
 +    /// Single pass only: search with `beam` wordings kept alive, settled after `settle` frames of 40 ms at the latest.
 +    pub fn set_beam(&mut self, beam: usize, settle: u32) {
 +        self.stream.set_beam(beam, settle);
++    }
++
++    /// Single pass with a beam only: what a blank costs after `after` silent frames of 40 ms, so that short phrases
++    /// aren't left out. Only while there is sound: a real pause stays free.
++    pub fn set_quiet_cost(&mut self, cost: f32, after: u32) {
++        self.quiet_cost = (cost, after);
 +    }
 +
 +    fn single_out(&mut self, new: Vec<Token>, all: bool) {
@@ -315,7 +386,7 @@ index 21ba657..44d283f 100644
      /// Bias full-context re-decodes toward rare / OOV words automatically extracted from prioritized raw text sources
      /// `(text, weight)`. Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear.
      pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
-@@ -202,6 +268,11 @@ impl<'m> Session<'m> {
+@@ -202,6 +286,11 @@ impl<'m> Session<'m> {
              self.frame(&rest);
          }
          self.finished = true;
@@ -327,7 +398,7 @@ index 21ba657..44d283f 100644
          if !self.skip_stream {
              self.stream.finish();
          }
-@@ -517,6 +588,9 @@ impl<'m> Session<'m> {
+@@ -517,6 +606,9 @@ impl<'m> Session<'m> {
  
      /// One 40 ms frame (the last one of the audio may be shorter; it is zero padded).
      fn frame(&mut self, fr: &[f32]) {
