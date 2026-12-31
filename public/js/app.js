@@ -14,6 +14,7 @@ import { initTelemetry, tagTelemetry, heardMark, newCheck, step as traceStep, en
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
 import { buildOpenings, verseByOpening, OPENING_LIST, OPENING_SURE } from './opening.js';
+import { passage, swapWords } from './reading.js';
 import { DeepgramListener, AssemblyAIListener, PneumaListener, loadOwnListener, ownListenerWorks, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
 import { searchAll, searchSongs, searchSlides, warmUp } from './lookup.js';
 import { findSongs, nameSong, songHeard, matches, songsOnline, setSongsOnline } from './lyrics.js';
@@ -649,8 +650,16 @@ function quickQuote(text) {
 // Opening words (js/opening.js): the verse goes up while he is still saying it. With Pneuma's own listener only, whose
 // words come sooner and rougher. A strong match goes up; a weaker one waits in Detected. On a recorded sermon the
 // wrong ones all scored under OPENING_SURE.
+// what his last words begin, whatever the screen shows: only for reading along, so it needn't wait for more words
+function readingOpening(text) {
+  const a = verseByOpening(`${ai.finals.slice(-3).join(' ')} ${text}`.split(/\s+/).filter(Boolean).slice(-14).join(' '), state.ctx);
+  if (a && a.score >= OPENING_LIST.score && a.lead >= OPENING_LIST.lead) reading.opening = { book: a.book, ch: a.ch, v1: a.v, v2: null };
+  giveReading();
+}
 function openingWords(text) {
-  if (!localMode() || !$('auto').checked) return;
+  if (!localMode()) return;
+  readingOpening(text);
+  if (!$('auto').checked) return;
   const since = ai.words + countWords(text) - ai.projWords; // words since the screen last changed
   if (since < 4) return;
   const said = `${ai.finals.slice(-2).join(' ')} ${text}`.split(/\s+/).filter(Boolean).slice(-Math.min(14, since)).join(' ');
@@ -1196,6 +1205,53 @@ function giveOriginals(ref) {
   for (const [say, ids] of Object.entries(FAMOUS)) if (ids.length && !by.has(say)) by.set(say, { say, en: [], lang: ids[0][0], famous: true });
   pro.setOriginals([...by.values()], plain);
 }
+// The verses he may be reading right now: the one on screen (in the KJV and in the version shown) and the one his last
+// words begin, each with the verse after it. Pneuma's own listener puts misheard words right from them (js/reading.js).
+const reading = { key: '', opening: null };
+function giveReading() {
+  if (!pro?.setReading) return;
+  const live = liveVerse(), refs = [live, reading.opening].filter(Boolean);
+  const shown = live && shownPayload?.type === 'verse' && shownPayload.translation && shownPayload.translation !== 'KJV' ? shownPayload : null;
+  const key = refs.map(refLabel).join('|') + (shown ? shown.label + shown.translation : '');
+  if (key === reading.key && reading.pro === pro) return;
+  Object.assign(reading, { key, pro });
+  const texts = refs.map((r) => {
+    const out = [], from = r.v1 || 1;
+    for (let v = from; v <= Math.min((r.v2 || from) + 1, from + 6, verseCount(r.book, r.ch)); v++) out.push(verseText(r.book, r.ch, v));
+    return out;
+  });
+  if (shown) texts.push(shown.verses.map((x) => x.t));
+  pro.setReading(texts.map(passage));
+}
+// A word was put right from the verse: kept in the service's record with what was heard, and changed in the transcript
+// if it had already turned white.
+function verseFixed({ heard, text, late, before, after }) {
+  record.event('misheard', { heard, text, before, by: `the verse he is reading (${[...new Set([liveVerse(), reading.opening].filter(Boolean).map(refLabel))].join(' or ')})` });
+  if (!late) return;
+  // found by the words around it, so another "work" nearby isn't touched
+  const old = heard.split(/\s+/), lead = before.split(/\s+/).filter(Boolean).slice(-2);
+  record.fixLine(lead, old, text);
+  for (let i = ai.finals.length - 1, n = 0; i >= 0 && n < 8; i--, n++) {
+    const now = swapWords(ai.finals[i], lead, old, text);
+    if (now) { ai.finals[i] = now; break; }
+  }
+  fixWhite(lead, old, text, after);
+}
+// the last place in the newest paragraphs where these words stand after those (marks between them don't count)
+function fixWhite(lead, heard, text, after) {
+  const ps = [...transcript.children].filter((p) => p.tagName === 'P' && !p.matches('.interim, .muted, .up, .ai')).slice(-12), words = [];
+  for (const p of ps) {
+    const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('.mark, .ts, time, button') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+    while (walk.nextNode()) for (const m of walk.currentNode.data.matchAll(/\S+/g)) words.push({ node: walk.currentNode, at: m.index, w: m[0] });
+  }
+  const find = [...lead, ...heard, ...(after ? [after] : [])];
+  for (let i = words.length - lead.length - heard.length; i >= 0; i--) {
+    if (!find.every((h, k) => (words[i + k]?.w ?? h) === h)) continue; // (the word after may still be grey)
+    for (let k = heard.length - 1; k >= 0; k--) { const x = words[i + lead.length + k]; x.node.replaceData(x.at, x.w.length, k ? '' : text); }
+    return true;
+  }
+  return false;
+}
 /** "remission" is one of the English words of the verse(s) on screen */
 function verseHasWord(live, word) {
   const re = new RegExp(`\\b${word.toLowerCase()}\\b`, 'i');
@@ -1322,7 +1378,7 @@ function project(it, { auto = false } = {}) {
   if (named) ai.namedAt = finalText !== null ? ai.words + countWords(finalText) : ai.heardWords;
   else if (!auto) ai.namedAt = -1e9; // the operator chose: no hold
   ai.projWords = ai.heardWords; // the meaning and quote checks start afresh from here
-  if (it.kind === 'verse') { pro?.setKeyterms?.(originalWords(it.ref)); giveOriginals(it.ref); }
+  if (it.kind === 'verse') { pro?.setKeyterms?.(originalWords(it.ref)); giveOriginals(it.ref); giveReading(); }
   addProjectLine(it, auto, before);
 }
 // "▶ 1 John 2:12 · he said it" in the transcript, right where it happened: which verse went up, and why
@@ -1900,6 +1956,7 @@ async function startOwnListener(heard) {
   const mine = pro = new PneumaListener({
     onInterim: (t) => liveInterim(t),
     onFinal: (t, o) => liveFinal(t, o),
+    onFix: verseFixed,
     onLoading: (pct) => setStatus(pct ? `Getting the listener ready · ${pct}%` : 'Getting the listener ready', true),
     onStatus: (s) => { if (s === 'connected') netSay('connected'); setStatus(`Listening · Pneuma, on this computer${s === 'connected' ? '' : ` · ${s}`}`, true); },
     onSlow: (ms) => notify('warn', 'This computer is falling behind', `Words are ${(ms / 1000).toFixed(0)}s late. Close other programs, or pick another listener in quick settings.`, { key: 'slow' }),

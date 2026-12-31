@@ -9,6 +9,7 @@ import { icon } from './icons.js';
 import { notify, showProblem } from './notify.js';
 import { ask } from './confirm.js';
 import { uiScale, placePopover } from './scale.js';
+import { swapWords } from './reading.js';
 
 const CUR = 'pneuma-current-session';
 const CLOSING = 'pneuma-closing-sessions';
@@ -206,6 +207,16 @@ export const record = {
     const s = touch();
     (s.events ||= []).push({ ...clean(data), t: Date.now(), kind });
     keepLocal();
+  },
+  // a word of the last few lines, put right after it was written down (what was heard is kept in `events`)
+  fixLine(lead, heard, text) {
+    for (const l of (cur?.lines || []).slice(-10).reverse()) {
+      const now = swapWords(l.text, lead, heard, text);
+      if (!now) continue;
+      l.text = now;
+      dirty = true; keepLocal(); changed();
+      return;
+    }
   },
   mic(on) {
     if (on && !micAt) { micAt = Date.now(); touch(); }

@@ -81,7 +81,7 @@ Pick the listener in the console’s quick settings. Keys stay on the server; th
 
 | Listener | Key | Notes |
 | --- | --- | --- |
-| **Pneuma** (default) | none | Runs in the browser on this computer (`js/listenworker.js`): free, a word shows about 0.7 s after it’s said, no audio leaves, and it keeps going without internet. 36 MB, downloaded once and then kept by the browser. The verse’s Greek and Hebrew words are recognised by their sound (`js/originals.js`), and a verse can go up from its opening words (`js/opening.js`). Hears fewer words right than AssemblyAI (see `js/listener.js`). Engine and licences: `public/vendor/listener`, built by `tools/listener/build.sh`. |
+| **Pneuma** (default) | none | Runs in the browser on this computer (`js/listenworker.js`): free, a word shows about 0.7 s after it’s said, no audio leaves, and it keeps going without internet. 36 MB, downloaded once and then kept by the browser. The verse’s Greek and Hebrew words are recognised by their sound (`js/originals.js`), a word misheard in a verse he is reading is put right from the verse (`js/reading.js`), and a verse can go up from its opening words (`js/opening.js`). Hears fewer words right than AssemblyAI (see `js/listener.js`). Engine and licences: `public/vendor/listener`, built by `tools/listener/build.sh`. |
 | **AssemblyAI 3.7 Realtime** | `ASSEMBLYAI_API_KEY` | Streams live, a word shows about a second after it’s said. |
 | **Deepgram live** | `DEEPGRAM_API_KEY` | Streams live, about 26¢ an hour. |
 

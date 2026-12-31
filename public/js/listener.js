@@ -1,5 +1,6 @@
 // Listeners. PneumaListener hears on this computer; DeepgramListener and AssemblyAIListener stream to a service.
 import { hearOriginals } from './originals.js';
+import { readAlong } from './reading.js';
 
 export const LISTENERS = {
   // Pneuma's own: a small speech model on this computer (js/listenworker.js). Tried on two stretches of a sermon (31 Dec
@@ -747,10 +748,11 @@ export function loadOwnListener(onPct) {
 }
 let ownRuns = 0; // each start has a number: words of the one before, still on their way, aren't this one's
 const WORD_WAIT_MS = 3500;
+const LOOK_BACK = 40, READ_WINDOW = 14; // white words a verse just put up may still correct; words looked at together
 const BEHIND_MS = 3000; // this far behind for a while: the computer can't keep up
 export class PneumaListener {
-  constructor({ onInterim, onFinal, onStatus, onError, onSlow, onLoading }) {
-    Object.assign(this, { onInterim, onFinal, onStatus, onError, onSlow, onLoading });
+  constructor({ onInterim, onFinal, onStatus, onError, onSlow, onLoading, onFix }) {
+    Object.assign(this, { onInterim, onFinal, onStatus, onError, onSlow, onLoading, onFix });
     this.running = false;
     this.buffered = 0; // nothing is uploaded
   }
@@ -767,11 +769,45 @@ export class PneumaListener {
   }
   /** what to compare his words with by sound (js/originals.js): the Greek/Hebrew behind the verse on screen, and its English */
   setOriginals(expect, plain) { this.expect = expect; this.plain = plain; }
+  /** the verses he may be reading (js/reading.js passage()); new ones also go over what he has just said */
+  setReading(passages) {
+    this.passages = passages;
+    if (!this.running || !this.past) return;
+    let changed = false;
+    for (let back = LOOK_BACK; back >= READ_WINDOW; back -= READ_WINDOW / 2) if (back - READ_WINDOW / 2 < this.past.length) changed = this.readAlong(back) || changed;
+    if (changed) this.onInterim?.([...this.open, ...this.tail].map((w) => w.text).join(' '));
+  }
+  // "give all the prophets weakness that through his name" → "witness", with Acts 10:43 up. Words that have only just
+  // turned white are put right as well (late): often the verse goes up a moment after he began it.
+  // back: how many white words to start from; the older ones are gone over a window at a time
+  readAlong(back = READ_WINDOW) {
+    if (!this.passages?.length || !this.past) return false;
+    const from = Math.max(0, this.past.length - back), whites = this.past.slice(from), older = back > READ_WINDOW;
+    const past = older ? whites.slice(0, READ_WINDOW) : whites, open = older ? [] : this.open;
+    const keep = (w) => ({ ...w, fixed: true, was: w });
+    const next = older ? whites.slice(READ_WINDOW, READ_WINDOW + 4).map(keep) : this.tail.map(keep);
+    const had = new Set([...past, ...open]), white = past[past.length - 1];
+    let now = readAlong([...past, ...open, ...next], this.passages);
+    // half of it white already and half not: only what isn't white yet can change
+    if (white && now.some((w) => !w.fixed && !had.has(w) && w.start <= white.start && w.end > white.end)) now = readAlong([...past.map(keep), ...open, ...next], this.passages);
+    now = now.slice(0, now.length - next.length).map((w) => w.was || w);
+    const fresh = now.filter((w) => !had.has(w));
+    if (!fresh.length) return false;
+    const isWhite = (w) => !!white && w.start <= white.start;
+    for (const w of fresh) {
+      const late = isWhite(w), i = now.indexOf(w);
+      logListen('verse', { heard: w.heard, text: w.text, late });
+      this.onFix?.({ heard: w.heard, text: w.text, late, before: now.slice(Math.max(0, i - 3), i).map((x) => x.text).join(' '), after: now[i + 1]?.text || '' });
+    }
+    this.past = [...this.past.slice(0, from), ...now.filter(isWhite), ...(older ? whites.slice(READ_WINDOW) : [])];
+    if (!older) this.open = now.filter((w) => !isWhite(w));
+    return true;
+  }
   // "remission is our faces in the creek" → "remission is aphesis in the Greek"
   hearOriginals() {
     if (!this.expect?.length || !this.open.length) return;
     const fixed = (w) => ({ ...w, fixed: true }); // handed over already, or still growing: only read, not changed
-    const now = hearOriginals([...this.past.map(fixed), ...this.open, ...this.tail.map(fixed)], this.expect, this.plain).filter((w) => !w.fixed);
+    const now = hearOriginals([...this.past.slice(-8).map(fixed), ...this.open, ...this.tail.map(fixed)], this.expect, this.plain).filter((w) => !w.fixed);
     for (const w of now) if (w.heard && !this.open.includes(w)) logListen('original', { heard: w.heard, text: w.text });
     this.open = now;
   }
@@ -788,7 +824,7 @@ export class PneumaListener {
       const all = [...this.open, ...this.tail];
       if (all.length) logListen('own', { text: all.slice(-12).map((w) => w.text).join(' '), heard: Math.round(m.heard), behind: m.behind });
     }
-    if (done.length) this.hearOriginals();
+    if (done.length) { this.readAlong(); this.hearOriginals(); }
     this.settle(!!(done.length || m.tail));
     this.slow = m.behind > BEHIND_MS ? this.slow + 1 : 0;
     if (this.slow === 25) this.onSlow?.(m.behind);
@@ -815,7 +851,7 @@ export class PneumaListener {
   handOver(list) {
     if (!list.length) return;
     this.lagMs = Math.max(0, Math.round(this.heard - list[list.length - 1].end * 1000));
-    this.past = [...this.past, ...list].slice(-8);
+    this.past = [...this.past, ...list].slice(-LOOK_BACK);
     const text = list.map((w) => w.text).join(' ');
     logListen('white', { text, own: true });
     this.onFinal?.(text, { soft: !/[.?!]$/.test(text) });
