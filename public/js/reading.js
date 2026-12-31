@@ -49,15 +49,19 @@ export function expected(passages) {
   return [...out];
 }
 
+export const isSmall = (w) => SMALL.has(w);
+/** how much of a verse these words read: 2 for each of its words in order, 1 for a small one, a little less for what's between (he repeats himself) */
+export const fit = (said, verse) => lineUp(said, verse, 0.25).top;
+
 /** lines the heard words up with the passage: for each heard word, the passage word it is (or -1) */
-function lineUp(said, verse) {
+function lineUp(said, verse, extra = 0.7) { // extra: what a word of his own in between costs
   const n = said.length, m = verse.length, W = m + 1;
   const s = new Float32Array((n + 1) * W), from = new Uint8Array((n + 1) * W);
   let top = 0, at = 0;
   for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
     const same = sameWord(said[i - 1], verse[j - 1].k), c = i * W + j;
     let v = 0, f = 0;
-    const d = s[c - W - 1] + (same ? (SMALL.has(verse[j - 1].k) ? 1 : 2) : -0.8), u = s[c - W] - 0.7, l = s[c - 1] - 0.7;
+    const d = s[c - W - 1] + (same ? (SMALL.has(verse[j - 1].k) ? 1 : 2) : -0.8), u = s[c - W] - extra, l = s[c - 1] - 0.7;
     if (d > v) { v = d; f = same ? 1 : 2; }
     if (u > v) { v = u; f = 3; }
     if (l > v) { v = l; f = 4; }
@@ -70,6 +74,7 @@ function lineUp(said, verse) {
     if (f === 1) to[Math.floor(c / W) - 1] = (c % W) - 1;
     c -= f === 3 ? W : f === 4 ? 1 : W + 1;
   }
+  to.top = top;
   return to;
 }
 

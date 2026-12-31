@@ -28,7 +28,7 @@ const EXTRA = {
   'Lamentations': ['lamentation', 'lamentations'],
   'Proverbs': ['proverb', 'proverbs'],
   'Hebrews': ['hebrews'],
-  'Acts': ['acts', 'acts of the apostles'],
+  'Acts': ['acts', 'act', 'acts of the apostles'],
 };
 const NUM_PREFIX = { '1': ['1', '1st', 'first'], '2': ['2', '2nd', 'second'], '3': ['3', '3rd', 'third'] };
 

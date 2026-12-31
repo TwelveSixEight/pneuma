@@ -1,6 +1,7 @@
 // Listeners. PneumaListener hears on this computer; DeepgramListener and AssemblyAIListener stream to a service.
 import { hearOriginals } from './originals.js';
 import { readAlong, expected } from './reading.js';
+import { BOOKS } from './bible.js';
 
 export const LISTENERS = {
   // Pneuma's own: a small speech model on this computer (js/listenworker.js). Tried on two stretches of a sermon (31 Dec
@@ -723,6 +724,10 @@ export class AssemblyAIListener {
 /* ---------------- Pneuma's own listener, on this computer ---------------- */
 // The model and engine (36 MB) download once and stay in the browser's cache; the Worker is kept between starts, so
 // only the first start waits. It hears everything once: a word never changes after the next one has begun.
+// the engine always listens for the books of the Bible ("Acts", not "Ask"; "John", not "join"), and for the words of the
+// verse he may be reading
+const BOOK_NAMES = [...new Set(BOOKS.map((b) => b.replace(/^\d /, '').replace('Psalms', 'Psalm')))];
+const expectWords = (more = []) => ownWorker?.postMessage({ type: 'hints', lines: [...BOOK_NAMES, ...more].join('\n') });
 let ownWorker = null, ownReady = null, ownLoaded = false, ownPct = 0, ownListener = null;
 // WebAssembly with 128-bit SIMD and gzip in the browser: every Chrome, Edge, Firefox and Safari since 2023
 const SIMD_CHECK = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
@@ -743,6 +748,7 @@ export function loadOwnListener(onPct) {
     };
     ownWorker.onerror = (e) => failed(e.message || 'the listener stopped');
     ownWorker.postMessage({ type: 'load' });
+    expectWords();
   });
   return ownReady;
 }
@@ -773,7 +779,7 @@ export class PneumaListener {
    * has just said is gone over again */
   setReading(passages) {
     this.passages = passages;
-    ownWorker?.postMessage({ type: 'hints', lines: expected(passages).join('\n') }); // and the engine listens for their words
+    expectWords(expected(passages)); // and the engine listens for their words
     if (!this.running || !this.past) return;
     let changed = false;
     for (let back = LOOK_BACK; back >= READ_WINDOW; back -= READ_WINDOW / 2) if (back - READ_WINDOW / 2 < this.past.length) changed = this.readAlong(back) || changed;

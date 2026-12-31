@@ -15,6 +15,7 @@ import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meanin
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
 import { buildOpenings, verseByOpening, OPENING_LIST, OPENING_SURE } from './opening.js';
 import { passage, swapWords } from './reading.js';
+import { hearReferences, editsFor, rewrite, readFrom } from './refs.js';
 import { DeepgramListener, AssemblyAIListener, PneumaListener, loadOwnListener, ownListenerWorks, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
 import { searchAll, searchSongs, searchSlides, warmUp } from './lookup.js';
 import { findSongs, nameSong, songHeard, matches, songsOnline, setSongsOnline } from './lyrics.js';
@@ -106,7 +107,7 @@ function loadSession() {
 const EMPTY_TRANSCRIPT = $('transcript').innerHTML, EMPTY_QUEUE = $('queue').innerHTML;
 function wipeLive() {
   Object.assign(state, { live: null, blank: false, ctx: null, cue: null, items: [], recentBooks: [] });
-  state.recent = new Map(); state.shown = new Map(); state.word = null; state.out = null;
+  state.recent = new Map(); state.shown = new Map(); state.word = null; state.out = null; refs.waiting = []; refs.wrong.clear();
   showSeq++; shownPayload = null; // the version-rewritten copy of the slide is what the TVs were still being sent
   lastWordBase = null;
   ai.finals = [];
@@ -527,6 +528,7 @@ function queueInterim(text) {
 let lastHeard = null;
 function liveInterim(text) {
   lastHeard = heardMark(pro?.lagMs);
+  if (text) { readOn(text); text = writeRefs(text, { interim: true }); }
   setInterim(text);
   if (text) queueInterim(text);
 }
@@ -535,7 +537,66 @@ function liveFinal(text, { soft = false } = {}) {
   clearTimeout(interimTimer);
   dropQueuedInterim();
   setInterim('');
-  if (text) onFinal(text, { soft });
+  if (!text) return;
+  readOn(text, { final: true });
+  onFinal(writeRefs(text), { soft });
+}
+
+// The references he says, written as chapter and verse ("1 John 19" → 1 John 1:9), with a number or book that was
+// misheard put right (js/refs.js). One that can be two verses ("2 Thessalonians 23": 2:3 or 2:13) goes up as heard and
+// waits here for his next words: the verse they are from is the one he named.
+const REF_WAIT = 45; // words
+const refs = { waiting: [], written: new Map(), wrong: new Set() }; // wrong: went up as heard, and wasn't what he named
+const upBefore = (ref) => state.shown.has(refLabel(ref)) && !refs.wrong.has(refLabel(ref));
+function writeRefs(text, { interim = false } = {}) {
+  const lead = tail.split(/\s+/).filter(Boolean).slice(-6), fresh = text.split(/\s+/).filter(Boolean), n = lead.length;
+  let words = [...lead, ...fresh];
+  const hits = hearReferences(words, upBefore).filter((h) => h.end > n && !(interim && h.end === words.length)); // (its last number may still be growing)
+  if (!hits.length) return text;
+  const edits = hits.flatMap((h) => h.edits.map((e) => ({ ...e, h }))).filter((e) => e.at >= n);
+  if (!interim) {
+    for (const h of hits) {
+      const mine = edits.filter((e) => e.h === h);
+      for (const e of mine) refs.written.set(words[e.at], e.text);
+      if (mine.length) record.event('misheard', { heard: h.heard, text: rewrite(words, mine).slice(h.at, h.end).join(' '), verse: refLabel(h.ref), by: h.said || 'how the reference is written' });
+    }
+    while (refs.written.size > 40) refs.written.delete(refs.written.keys().next().value);
+  }
+  const now = words.slice();
+  for (const e of edits) now[e.at] = e.text;
+  if (!interim) for (const h of hits) if (h.options.length) {
+    refs.waiting = [...refs.waiting, { hit: h, words: now.slice(0, h.end), said: now.slice(h.end) }].slice(-4);
+  }
+  return now.slice(n).filter(Boolean).join(' ');
+}
+const verseWordsOf = (ref) => [passage([verseText(ref.book, ref.ch, ref.v1), ref.v1 < verseCount(ref.book, ref.ch) && verseText(ref.book, ref.ch, ref.v1 + 1)])];
+const sameVerse = (a, b) => !!a && !!b && a.book === b.book && a.ch === b.ch && a.v1 === b.v1;
+/** what he says after a reference that could be two verses: once it's words of one of them, that is the one */
+function readOn(text, { final = false } = {}) {
+  for (const w of refs.waiting.slice()) {
+    const said = [...w.said, ...text.split(/\s+/).filter(Boolean)].slice(0, REF_WAIT), to = readFrom(w.hit, said, verseWordsOf);
+    if (final) w.said = said;
+    if (!to) { if (final && said.length >= REF_WAIT) refs.waiting = refs.waiting.filter((x) => x !== w); continue; }
+    if (sameVerse(to, w.hit.ref)) { refs.waiting = refs.waiting.filter((x) => x !== w); continue; }
+    refIs(w, to, 'the words he read next are from it');
+    ingest([{ kind: 'verse', ref: to, confidence: 'high', heard: `“${w.hit.heard}”, and he is reading it` }], { onProject: () => { ai.lastProjectedSeq = ai.seq + 1; } });
+  }
+}
+/** the verse he named is known now: the transcript says so too, wherever it was written down */
+function refIs(w, ref, by) {
+  refs.waiting = refs.waiting.filter((x) => x !== w);
+  if (w.hit.ref) refs.wrong.add(refLabel(w.hit.ref));
+  refs.wrong.delete(refLabel(ref));
+  const words = w.words, from = words.slice(w.hit.at).join(' ');
+  for (const e of editsFor(w.hit, ref, words)) {
+    const lead = words.slice(0, e.at).filter(Boolean).slice(-2), old = [words[e.at]];
+    refs.written.set(old[0], e.text);
+    record.fixLine(lead, old, e.text);
+    for (let i = ai.finals.length - 1; i >= 0; i--) { const now = swapWords(ai.finals[i], lead, old, e.text); if (now) { ai.finals[i] = now; break; } }
+    fixWhite(lead, old, e.text, '');
+    words[e.at] = e.text;
+  }
+  record.event('misheard', { heard: w.hit.heard, before: from, text: words.slice(w.hit.at).filter(Boolean).join(' '), verse: refLabel(ref), by });
 }
 // a finished sentence replaces its interim: never check the stale interim after it (a "next" in it would step twice)
 function dropQueuedInterim() { clearTimeout(queuedTimer); queuedTimer = null; queuedInterim = null; }
@@ -1230,12 +1291,17 @@ function verseFixed({ heard, text, late, before, after }) {
   if (!late) return;
   // found by the words around it, so another "work" nearby isn't touched
   const old = heard.split(/\s+/), lead = before.split(/\s+/).filter(Boolean).slice(-2);
-  record.fixLine(lead, old, text);
-  for (let i = ai.finals.length - 1, n = 0; i >= 0 && n < 8; i--, n++) {
-    const now = swapWords(ai.finals[i], lead, old, text);
-    if (now) { ai.finals[i] = now; break; }
+  // (a reference just before it may be written differently now: "John 19." → "John 1:9.")
+  const leads = [lead, lead.map((w) => refs.written.get(w) ?? w)];
+  if (leads[1].join(' ') === leads[0].join(' ')) leads.pop();
+  for (const l of leads) {
+    record.fixLine(l, old, text);
+    for (let i = ai.finals.length - 1, n = 0; i >= 0 && n < 8; i--, n++) {
+      const now = swapWords(ai.finals[i], l, old, text);
+      if (now) { ai.finals[i] = now; break; }
+    }
+    if (fixWhite(l, old, text, after)) break;
   }
-  fixWhite(lead, old, text, after);
 }
 // the last place in the newest paragraphs where these words stand after those (marks between them don't count)
 function fixWhite(lead, heard, text, after) {
@@ -1378,6 +1444,7 @@ function project(it, { auto = false } = {}) {
   if (named) ai.namedAt = finalText !== null ? ai.words + countWords(finalText) : ai.heardWords;
   else if (!auto) ai.namedAt = -1e9; // the operator chose: no hold
   ai.projWords = ai.heardWords; // the meaning and quote checks start afresh from here
+  if (it.kind === 'verse') for (const w of refs.waiting.slice()) if (w.hit.options.some((o) => sameVerse(o, it.ref))) refIs(w, it.ref, auto ? `it went up: ${it.heard || 'he said it'}` : 'you put it up');
   if (it.kind === 'verse') { pro?.setKeyterms?.(originalWords(it.ref)); giveOriginals(it.ref); giveReading(); }
   addProjectLine(it, auto, before);
 }
@@ -2578,7 +2645,7 @@ $('simForm').addEventListener('submit', (e) => {
   const t = $('simInput').value.trim();
   $('simInput').value = '';
   if (!t) return;
-  if (!t.startsWith('~')) { onFinal(t); return; }
+  if (!t.startsWith('~')) { liveFinal(t); return; }
   // "~ a long paragraph": replay it the way live speech streams in, word by word (~3 words a second), then final
   const w = t.slice(1).trim().split(/\s+/);
   let i = 0;

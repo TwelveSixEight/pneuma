@@ -107,9 +107,11 @@ function validate(book, ch, v1, v2) {
   return { book, ch, v1: v1 || null, v2: v2 || null };
 }
 
-// "John 316" → try 3:16 then 31:6
+// "John 316" → try 3:16 then 31:6; "Hebrews 1010" is 10:10 (no verse is said "oh ten"); "Jude 14" is a verse
 function splitGlued(book, digits, v2) {
+  if (chapterCount(book) === 1) { const r = validate(book, 1, +digits, v2); if (r) return r; }
   for (let cut = 1; cut < digits.length; cut++) {
+    if (digits[cut] === '0') continue;
     const r = validate(book, +digits.slice(0, cut), +digits.slice(cut), v2);
     if (r) return r;
   }
