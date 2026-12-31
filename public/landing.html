@@ -241,6 +241,12 @@ nav .menu, nav .menu:hover, .dark .menu { box-shadow: none; background: none; } 
 .tabs, .bill { gap: 4px 26px; } .tabs button, .bill button { padding: 0 2px; border-radius: 0; font-size: 16.97px; font-weight: 500; } .tabs button[aria-selected=true], .bill button[aria-pressed=true] { background: none; box-shadow: inset 0 -2px var(--sky); font-weight: 600; }
 .asks { gap: 4px 30px; } .asks button { padding: 0 2px; border-radius: 0; font-size: 20px; letter-spacing: 0; } .asks button[aria-pressed=true] { background: none; box-shadow: inset 0 -2px var(--sky); }
 .demo { border-radius: 4px; }
+/* the moments of the sermon: the blue line runs along each one as he preaches through it */
+.stops { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 clamp(14px, 2vw, 30px); margin-top: clamp(28px, 2.6vw, 40px); }
+.stops button { --p: 0; display: block; padding: 12px 0 14px; border: 0; text-align: left; color: var(--soft); cursor: pointer; transition: color .3s; background: linear-gradient(var(--sky), var(--sky)) 0 100% / calc(var(--p) * 100%) 2px no-repeat, linear-gradient(var(--line), var(--line)) 0 100% / 100% 2px no-repeat; }
+.stops b { display: block; font: 400 clamp(19px, 1.7vw, 25px)/1.2 var(--serif); letter-spacing: -.01em; } .stops b i { font: 400 1em/1 var(--greek); } .stops span { display: block; margin-top: 4px; font-size: 15px; line-height: 1.35; }
+.stops button:hover, .stops button[aria-current] { color: var(--ink); } .stops + .demo { margin-top: clamp(22px, 2.4vw, 36px); }
+@media (max-width: 700px) { .stops { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px; } }
 
 /* ---------- the headline: a verse as a red-letter Bible sets it, its number small above the line and what is spoken in blue ---------- */
 .hero h1 { position: relative; font-size: min(5.8vw, 10.4vh, 104px); line-height: 1.08; letter-spacing: -.028em; text-wrap: nowrap; } .hero h1 b { font-weight: 400; color: var(--sky); } .hero h1 .m { display: none; }
@@ -368,8 +374,15 @@ nav .btn.go { min-height: 30px; padding: 0 21px 0 12px; font-size: 13px; --n: 5p
 
   <section class="pane" id="console"><div class="wrap">
     <h2>Watch a sermon go through it.</h2>
-    <p class="intro">This is the real console, running live on a sample sermon. You see what he says, what Pneuma finds, and what the church sees on the projector.</p>
-    <figure class="demo" aria-label="Animated example of the Pneuma console: it hears the sermon, detects Romans 8:28, puts it on the projector, shows the Greek word study, then catches a quoted verse"><iframe id="demoFrame" src="/app/demo.html" title="Pneuma console demo" tabindex="-1" aria-hidden="true"></iframe></figure>
+    <p class="intro">This is the real console on a real sermon. Press play and hear him preach while it listens, finds the verses and the Greek, and puts them on the projector. The words are exactly what Pneuma heard, slips and all.</p>
+    <div class="ctas"><button type="button" class="btn go" id="sermonPlay">Play the sermon</button></div>
+    <div class="stops" id="sermonStops" role="group" aria-label="Jump to a moment in the sermon">
+      <button type="button" data-t="0"><b>Acts 10:43</b><span>He quotes it</span></button>
+      <button type="button" data-t="18.4"><b><i lang="grc">ἄφεσις</i></b><span>He gives the Greek</span></button>
+      <button type="button" data-t="44"><b>1 John 2:12</b><span>He names it</span></button>
+      <button type="button" data-t="78"><b>Ephesians 4:32</b><span>Then Paul says it</span></button>
+    </div>
+    <figure class="demo" aria-label="The Pneuma console during a sermon: it puts up Acts 10:43 as he quotes it, shows the Greek word aphesis in the verse and changes it to forgiveness, then puts up 1 John 2:12 and Ephesians 4:32 as he names them"><iframe id="demoFrame" src="/app/demo.html" title="Pneuma console demo" tabindex="-1" aria-hidden="true"></iframe></figure>
   </div></section>
 
   <section class="pane" id="how" style="padding-top:0"><div class="wrap">
@@ -725,6 +738,39 @@ const textBox = () => { const b = beats.find((x, i) => i && i < 4 && x.classList
   const set = () => { const v = +inp.value, z = v < 40 ? 0 : v < 60 ? 1 : 2, k = v / 100; n.innerHTML = v + '<small>%</small>'; n.style.fontWeight = Math.round(400 + 300 * k); n.style.color = `rgb(${[10, 110, 189].map(c => Math.round(mixn(mixn(255, c, .22), c, clamp(k * 1.5 - .1)))).join()})`; if (z !== zone) { zone = z; swap($('confT'), COPY[z]); } }; inp.addEventListener('input', set); set();
 }
 { const d = document.querySelector('.demo'), f = $('demoFrame'); new ResizeObserver(() => { f.style.transform = `scale(${d.clientWidth / f.offsetWidth})`; }).observe(d); }
+// ---------- the sermon: the console (demo.html) is drawn for whatever instant his voice is at. Until someone presses
+// play it runs by itself without sound; it waits while it's off the screen ----------
+{
+  const box = document.querySelector('.demo'), btn = $('sermonPlay'), stops = [...$('sermonStops').children], from = stops.map(b => +b.dataset.t);
+  const voice = new Audio(); let file = null, sound = false, t = 0, last = 0, seen = false, raf = 0;
+  // kept whole, so jumping about works whatever the server does with ranges
+  const load = () => file ||= fetch('/app/demo/sermon.mp3').then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => { voice.src = URL.createObjectURL(b); }).catch(() => { file = null; throw 0; });
+  const say = x => { if (btn.textContent !== x) swap(btn, x); };
+  const draw = now => {
+    raf = 0; const s = $('demoFrame').contentWindow?.sermon, dt = Math.min(.3, (now - last) / 1000 || 0); last = now;
+    if (s) {
+      const on = sound && !voice.paused;
+      if (sound) t = voice.currentTime; else if (!REDUCED) { t += dt; if (t > s.length + 3) t = 0; }
+      const at = Math.min(t, s.length); s.show(at); s.level(at, on || (!sound && !REDUCED && t < s.length));
+      stops.forEach((b, i) => { const end = from[i + 1] ?? s.length, p = Math.max(0, Math.min(1, (at - from[i]) / (end - from[i]))); b.style.setProperty('--p', p.toFixed(4)); b.toggleAttribute('aria-current', at >= from[i] && (at < end || i === from.length - 1)); });
+    }
+    if (seen) raf = requestAnimationFrame(draw);
+  };
+  const run = () => { if (seen && !raf) { last = performance.now(); raf = requestAnimationFrame(draw); } };
+  const play = async at => {
+    if (!voice.src) say('Getting the sermon…'); // on a slow line the click is answered at once
+    try { await load(); if (at !== undefined) voice.currentTime = at; await voice.play(); sound = true; say('Pause'); } catch { sound = false; say('Play the sermon'); }
+  };
+  btn.addEventListener('click', () => { if (sound && !voice.paused) { voice.pause(); say('Play'); } else play(!sound || voice.ended ? 0 : undefined); });
+  stops.forEach((b, i) => b.addEventListener('click', () => play(from[i])));
+  voice.addEventListener('ended', () => say('Play it again'));
+  let held = false; // paused by scrolling away, not by the visitor: it goes on when they come back
+  new IntersectionObserver(([e]) => {
+    seen = e.isIntersecting;
+    if (seen) { run(); if (!navigator.connection?.saveData) load().catch(() => {}); if (held) { held = false; play(); } }
+    else if (sound && !voice.paused) { held = true; voice.pause(); say('Play'); }
+  }, { threshold: .02 }).observe(box);
+}
 { const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); e.target.classList.add('play'); } }), { threshold: .45 }); document.querySelectorAll('[data-play]').forEach(t => io.observe(t)); }
 document.querySelectorAll('[data-bill]').forEach(b => b.addEventListener('click', () => { document.querySelectorAll('[data-bill]').forEach(x => x.setAttribute('aria-pressed', x === b)); document.querySelectorAll('.price [data-m]').forEach(x => { swap(x, x.dataset[b.dataset.bill]); }); }));
 

@@ -1,5 +1,4 @@
-// Listeners. DeepgramListener streams live (words as they're spoken). ProListener records the mic, cuts the audio at natural pauses (every ~3–6 s), sends each piece to a
-// speech-to-text model through the local server (OpenRouter), and hands back the text in order.
+// Listeners. PneumaListener hears on this computer; DeepgramListener and AssemblyAIListener stream to a service.
 import { hearOriginals } from './originals.js';
 
 export const LISTENERS = {
@@ -8,29 +7,11 @@ export const LISTENERS = {
   // transcript, on the harder stretch: 16% (AssemblyAI 3.7 Realtime 8%, 3.6 Pro 10%).
   pneuma: { label: 'Listener: Pneuma (on this computer, free)', kind: 'local' },
   deepgram: { label: 'Listener: Deepgram live (instant)', kind: 'deepgram' },
-  // AssemblyAI, tried on a recorded sermon (Nov 2026): all three show a word ~0.9 s after it's said. 3.7 Agent's first
-  // words come soonest and it reads about as well as 3.6 Pro; 3.7 Realtime misheard most ("goats and bulls" → "God and Bush").
-  assembly: { label: 'Listener: AssemblyAI 3.7 Agent (fastest)', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime-agent', mode: 'min_latency' },
-  assembly36: { label: 'Listener: AssemblyAI 3.6 Pro', kind: 'assemblyai', model: 'universal-3-6-pro', mode: 'min_latency' },
+  // Words streamed to a speech service, for a computer that can't run Pneuma's own
   assembly37: { label: 'Listener: AssemblyAI 3.7 Realtime', kind: 'assemblyai', model: 'assemblyai-stt-3-7-realtime' },
-  // Backup. Tried on the same sermon (Dec 2026) in 3 s pieces: ~22% of words differ from 3.7 Agent ("forgiving" for
-  // "forgiven"), drops ~11% of words, text 2.7–5.7 s late.
-  whisper: { label: 'Listener: Whisper turbo on Groq', model: 'openai/whisper-large-v3-turbo', provider: { order: ['groq'], allow_fallbacks: true } },
-  // Cohere Transcribe 2.0, same pieces-at-pauses path as Whisper. Tried on two sermons (Dec 2026) in ~3 s pieces
-  // against Whisper turbo: 14–18% of words differ from a reference transcript (Whisper 22–25%), each piece back in
-  // ~1.7 s (Whisper ~1.4 s), and it caught "2 Thessalonians 2:13" where Whisper missed it. Nano reads nearly as well
-  // at a third of the price. Needs Cohere allowed in the OpenRouter workspace's guardrails.
-  cohere: { label: 'Listener: Cohere Transcribe 2', model: 'cohere/transcribe-2' },
-  cohereNano: { label: 'Listener: Cohere Transcribe 2 Nano', model: 'cohere/transcribe-2-nano' },
 };
 
 const RATE = 16000;          // what speech models want
-const BLOCK = 320;           // 20 ms energy blocks
-const MIN_SEC = 1.2, TRY_SEC = 1.8, MAX_SEC = 3.2; // short pieces = text sooner
-const MAX_IN_FLIGHT = 3;
-
-// Phrases Whisper-style models invent over music or silence
-const HALLUCINATION = /^\W*(thank you( (so much|very much|for watching|for listening))?|thanks for watching|you|bye|okay|so|music|\[[^\]]*\]|\([^)]*\))[\W]*$/i;
 
 /* ---------------- audio pipe: mic → 16 kHz chunks → WebSocket, all off the page's main thread ---------------- */
 // The page's main thread also draws slides, finds verses and talks to the AI, and any hiccup there used to hold the
@@ -82,10 +63,10 @@ registerProcessor('pneuma-tap', Tap);`;
 const SOCKET_WORKER = `
 const now = () => performance.timeOrigin + performance.now();
 const socks = new Map();
-let cur = null, ring = [], ringSec = 12, toMain = false, lastAt = 0, stopped = false;
+let cur = null, ring = [], ringSec = 12, lastAt = 0, stopped = false;
 onmessage = (e) => {
   const m = e.data;
-  if (m.type === 'init') { ringSec = m.ringSec; toMain = m.toMain; m.port.onmessage = (ev) => chunk(ev.data); }
+  if (m.type === 'init') { ringSec = m.ringSec; m.port.onmessage = (ev) => chunk(ev.data); }
   else if (m.type === 'open') open(m);
   else if (m.type === 'use') use(m);
   else if (m.type === 'text') { const s = socks.get(m.id); if (s && s.ws.readyState === 1) s.ws.send(m.data); }
@@ -138,7 +119,7 @@ function chunk(pcm) {
   const s = cur != null ? socks.get(cur) : null;
   if (s && s.ws.readyState === 1) send(s, c);
   postMessage({ type: 'chunk', ms: c.ms, rms: Math.sqrt(e / pcm.length), gap, sent: c.sent,
-    buffered: s ? s.ws.bufferedAmount : 0, sentMs: s ? s.sentMs : 0, pcm: toMain ? pcm : undefined });
+    buffered: s ? s.ws.bufferedAmount : 0, sentMs: s ? s.sentMs : 0 });
 }`;
 
 const blobURL = (code) => URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
@@ -146,9 +127,9 @@ const blobURL = (code) => URL.createObjectURL(new Blob([code], { type: 'applicat
 const clock = () => performance.timeOrigin + performance.now();
 
 class AudioPipe {
-  constructor({ chunkMs = 100, ringSec = 12, toMain = false, worker = null, onChunk, onMessage, onClose, onReplayed }) {
+  constructor({ chunkMs = 100, ringSec = 12, worker = null, onChunk, onMessage, onClose, onReplayed }) {
     // worker: one that takes the audio itself instead of sending it off (Pneuma's own listener); it's kept when we stop
-    Object.assign(this, { chunkMs, ringSec, toMain, own: worker, onChunk, onMessage, onClose, onReplayed });
+    Object.assign(this, { chunkMs, ringSec, own: worker, onChunk, onMessage, onClose, onReplayed });
     this.ids = 0; this.waiting = new Map();
   }
 
@@ -189,7 +170,7 @@ class AudioPipe {
     }
     const ch = new MessageChannel();
     this.node.port.postMessage({ port: ch.port1 }, [ch.port1]);
-    this.worker.postMessage({ type: 'init', port: ch.port2, ringSec: this.ringSec, toMain: this.toMain }, [ch.port2]);
+    this.worker.postMessage({ type: 'init', port: ch.port2, ringSec: this.ringSec }, [ch.port2]);
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 
@@ -270,142 +251,6 @@ function reconnect(listener, delay = 100) {
     });
   };
   setTimeout(() => go(0), delay);
-}
-
-export class ProListener {
-  constructor({ model, provider, onText, onStatus, onError, onTranscribing }) {
-    Object.assign(this, { model, provider, onText, onStatus, onError, onTranscribing });
-    this.samples = [];       // Float32Array pieces at 16 kHz
-    this.length = 0;
-    this.energies = [];      // one RMS per 20 ms block
-    this.pending = new Float32Array(0); // leftover for the energy blocks
-    this.seq = 0; this.nextEmit = 1; this.results = new Map();
-    this.inFlight = 0; this.queue = []; this.latencies = [];
-    this.running = false;
-  }
-
-  async start(stream) {
-    this.running = true;
-    this.pipe = new AudioPipe({ chunkMs: 100, ringSec: 0, toMain: true, onChunk: (c) => this.push(c.pcm) });
-    await this.pipe.start(stream);
-  }
-
-  stop() {
-    if (!this.running) return;
-    this.running = false;
-    this.onTranscribing?.(false);
-    this.flush(true);
-    this.pipe?.stop();
-  }
-
-  // 16 kHz chunks from the pipe; keep 20 ms energy values for finding pauses
-  push(pcm) {
-    if (!this.running || !pcm?.length) return;
-    const chunk = new Float32Array(pcm.length);
-    for (let i = 0; i < pcm.length; i++) chunk[i] = pcm[i] / 32768;
-    this.samples.push(chunk);
-    this.length += chunk.length;
-    const joined = new Float32Array(this.pending.length + chunk.length);
-    joined.set(this.pending); joined.set(chunk, this.pending.length);
-    let i = 0;
-    for (; i + BLOCK <= joined.length; i += BLOCK) {
-      let e = 0;
-      for (let j = i; j < i + BLOCK; j++) e += joined[j] * joined[j];
-      this.energies.push(Math.sqrt(e / BLOCK));
-    }
-    this.pending = joined.slice(i);
-    this.flush(false);
-  }
-
-  // cut at the quietest moment (a pause between words) once we have 3.5 s; always cut by 6 s
-  flush(force) {
-    const sec = this.length / RATE;
-    if (!force && sec < TRY_SEC) return;
-    let cutBlock = this.energies.length;
-    if (!force) {
-      const from = Math.floor((MIN_SEC * RATE) / BLOCK), to = this.energies.length - 3;
-      const mean = this.energies.reduce((a, b) => a + b, 0) / this.energies.length || 1e-9;
-      let best = -1, bestE = Infinity;
-      for (let b = from; b < to; b++) {
-        const e = (this.energies[b] + this.energies[b + 1] + this.energies[b + 2]) / 3; // 60 ms window
-        if (e < bestE) { bestE = e; best = b + 1; }
-      }
-      const isPause = best > 0 && bestE < mean * 0.45;
-      if (!isPause && sec < MAX_SEC) return; // keep listening for a pause
-      cutBlock = best > 0 ? best : this.energies.length;
-    }
-    const cut = Math.min(this.length, cutBlock * BLOCK);
-    const all = new Float32Array(this.length);
-    let o = 0;
-    for (const s of this.samples) { all.set(s, o); o += s.length; }
-    const piece = all.slice(0, cut);
-    const rest = all.slice(cut);
-    this.samples = rest.length ? [rest] : [];
-    this.length = rest.length;
-    const pieceEnergies = this.energies.slice(0, cutBlock);
-    this.energies = this.energies.slice(cutBlock);
-    // skip pure silence (no point paying for it)
-    const loud = pieceEnergies.reduce((a, b) => Math.max(a, b), 0);
-    if (piece.length < RATE * 0.5 || loud < 0.01) return;
-    this.send(piece);
-  }
-
-  send(piece) {
-    const job = { seq: ++this.seq, piece };
-    this.onTranscribing?.(true); // a clip is on its way: show the dots until its words land
-    if (this.inFlight < MAX_IN_FLIGHT) this.run(job); else this.queue.push(job);
-  }
-
-  async run({ seq, piece }) {
-    this.inFlight++;
-    const t0 = performance.now();
-    let text = '';
-    try {
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 15000);
-      const r = await fetch('/api/stt', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctl.signal,
-        body: JSON.stringify({ model: this.model, provider: this.provider, language: 'en', input_audio: { data: wavBase64(piece), format: 'wav' } }),
-      });
-      clearTimeout(timer);
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
-      text = (d.text || '').replace(/\s+/g, ' ').trim();
-      if (HALLUCINATION.test(text)) text = '';
-      if (!this.running) return; // stopped while this piece was being transcribed: drop it silently
-      this.latencies = [...this.latencies.slice(-9), performance.now() - t0];
-      const avg = this.latencies.reduce((a, b) => a + b, 0) / this.latencies.length;
-      this.onStatus?.(`${(avg / 1000).toFixed(1)}s`);
-    } catch (err) {
-      if (this.running) this.onError?.(err.name === 'AbortError' ? 'speech service took too long' : err.message);
-    } finally {
-      this.inFlight--;
-      if (!this.running) { this.results.clear(); this.queue.length = 0; return; } // nothing more after stop
-      this.results.set(seq, text);
-      while (this.results.has(this.nextEmit)) { // keep the transcript in spoken order
-        const t = this.results.get(this.nextEmit);
-        this.results.delete(this.nextEmit++);
-        if (t) this.onText?.(t);
-      }
-      if (this.queue.length) this.run(this.queue.shift());
-      this.onTranscribing?.(this.inFlight > 0 || this.queue.length > 0);
-    }
-  }
-}
-
-function wavBase64(samples) {
-  const buf = new ArrayBuffer(44 + samples.length * 2);
-  const v = new DataView(buf);
-  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-  str(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
-  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, RATE, true); v.setUint32(28, RATE * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-  str(36, 'data'); v.setUint32(40, samples.length * 2, true);
-  for (let i = 0; i < samples.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 0x7fff, true);
-  const bytes = new Uint8Array(buf);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
 }
 
 /* ---------------- Deepgram live streaming ---------------- */

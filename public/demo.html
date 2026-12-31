@@ -6,9 +6,10 @@
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="dark">
 <title>Pneuma demo console</title>
-<!-- The landing page's live demo. It is the real console: the same stylesheet, the same markup as index.html and the
-     same projector page (display.html?demo), played by a short script instead of a sermon. Nothing here talks to a
-     real console, projector or the API. -->
+<!-- The landing page's demo. It is the real console (the same stylesheet, the same markup as index.html, the same
+     projector page, display.html?demo) going through a sermon it really heard: demo/sermon.json is what the console
+     did, recorded by tools/demo/record.js, and the landing page keeps it in step with his voice (demo/sermon.mp3).
+     Nothing here talks to a real console, projector or the API. -->
 <style>html{background:#0f0f10;color-scheme:dark}</style>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,10 +18,12 @@
 <style>
   /* a demo, not a tool: nothing to click, select or scroll by hand */
   body { pointer-events: none; user-select: none; }
-  .transcript, .queue { scrollbar-width: none; }
-  .transcript::-webkit-scrollbar, .queue::-webkit-scrollbar { display: none; }
+  .queue { overflow-anchor: none; }
+  * { scrollbar-width: none; }
+  /* after a jump everything is simply there */
+  .jump *, .jump *::before, .jump *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition: none !important; }
   /* on a phone: the three things that matter */
-  @media (max-width: 700px) { .deck, .vgutter { display: none !important; } }
+  @media (max-width: 700px) { .deck, .vgutter, .sim { display: none !important; } html, body { overflow: hidden; } .transcript { flex: none; height: 200px; overflow-y: auto; } }
 </style>
 </head>
 <body data-view="live">
@@ -39,7 +42,7 @@
 <header class="top">
   <div class="island isl-listen">
     <div class="where"><b class="where-name">Grace Chapel</b><span class="status">Listening</span></div>
-    <div class="listen-wrap"><button id="micBtn" class="listen live"><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="tm">12:04</span></button></div>
+    <div class="listen-wrap"><button id="micBtn" class="listen live"><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="tm">0:00</span></button></div>
   </div>
   <div class="island isl-find"><div class="omni"><form class="omni-box" onsubmit="return false">
     <i data-icon="search"></i><input placeholder="Search verses, songs, slides, media…" tabindex="-1"><kbd>/</kbd>
@@ -87,17 +90,12 @@
   </section>
   <div class="vgutter"></div>
   <section class="deck">
-    <div class="sec on" data-sec="songs">
-      <div class="ph sub"><span class="dot c-green"><i data-icon="music" data-size="14"></i></span><h2>Songs</h2><span class="ph-aside">3</span><button class="chip-btn"><i data-icon="download" data-size="13"></i>Import</button><button class="chip-btn"><i data-icon="plus" data-size="13"></i>Add song</button></div>
-      <label class="filter"><i data-icon="search" data-size="15"></i><input placeholder="Search your songs, or find one online" tabindex="-1"></label>
-      <div class="songs">
-        <div class="song"><span class="name">Amazing Grace</span><span class="n">6 parts</span><span class="snippet">Amazing grace! How sweet the sound / That saved a wretch like me</span></div>
-        <div class="song"><span class="name">It Is Well with My Soul</span><span class="n">5 parts</span><span class="snippet">When peace like a river attendeth my way / When sorrows like sea billows roll</span></div>
-        <div class="song"><span class="name">Holy, Holy, Holy</span><span class="n">4 parts</span><span class="snippet">Holy, holy, holy! Lord God Almighty! / Early in the morning our song shall rise to Thee</span></div>
-      </div>
+    <div class="sec bible-sec on" data-sec="bible">
+      <div class="ph sub"><span class="dot c-blue"><i data-icon="book" data-size="14"></i></span><h2>Bible</h2><span class="ph-aside" id="bibleAside">V</span></div>
+      <div id="biblePane" class="bb-host"></div>
     </div>
     <nav class="dock">
-      <button type="button"><i data-icon="book" data-size="16"></i><span>Bible</span></button><button type="button" class="on"><i data-icon="music" data-size="16"></i><span>Songs</span></button><button type="button"><i data-icon="church" data-size="16"></i><span>Service</span></button><button type="button"><i data-icon="image" data-size="16"></i><span>Media</span></button>
+      <button type="button" class="on"><i data-icon="book" data-size="16"></i><span>Bible</span></button><button type="button"><i data-icon="music" data-size="16"></i><span>Songs</span></button><button type="button"><i data-icon="church" data-size="16"></i><span>Service</span></button><button type="button"><i data-icon="image" data-size="16"></i><span>Media</span></button>
     </nav>
   </section>
   </div>
@@ -105,15 +103,13 @@
 </div>
 
 <script type="module">
-import { icon, paintIcons } from './js/icons.js';
+import { paintIcons } from './js/icons.js';
 import './js/wave.js';
 paintIcons();
 
 const $ = (id) => document.getElementById(id);
-const tr = $('transcript'), queue = $('queue'), point = $('aheadPoint'), frame = $('preview');
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const EMPTY_QUEUE = '<div class="empty-state"><div class="shapes" aria-hidden="true"><i class="s1"></i><i class="s2"></i><i class="s3"></i></div><p>Scriptures and Hebrew/Greek words the pastor mentions show up here.</p></div>';
+const frame = $('preview'), clock = document.querySelector('#micBtn .tm'), bars = [...document.querySelectorAll('#micBtn .bars i')];
+const place = { tr: $('transcript'), q: $('queue'), pt: $('aheadPoint'), bb: $('biblePane'), ba: $('bibleAside') };
 
 // below the console's wide breakpoint the panels stack, as in the real app (js/layout.js does the same)
 if (innerWidth <= 1300) { const m = document.querySelector('main'); m.classList.remove('resizable'); m.style.gridTemplateColumns = ''; }
@@ -123,108 +119,70 @@ new ResizeObserver(() => { frame.style.transform = `scale(${frame.parentElement.
 const BRAND = { name: 'Grace Chapel', logo: '', colors: {} };
 const loaded = () => { try { return frame.contentDocument?.readyState === 'complete' && frame.contentWindow.location.href !== 'about:blank'; } catch { return false; } };
 const projReady = loaded() ? Promise.resolve() : new Promise((r) => frame.addEventListener('load', r, { once: true }));
-const project = async (p) => { await projReady; frame.contentWindow.postMessage({ kind: 'show', payload: { ...p, theme: 'classic', font: '', brand: BRAND } }, location.origin); };
+const project = (p) => frame.contentWindow.postMessage({ kind: 'show', payload: { ...p, theme: 'classic', font: '', brand: BRAND } }, location.origin);
 
-const ROM = 'And we know that all things work together for good to them that love God, to them who are the called according to his purpose.';
-const PHP = 'I can do all things through Christ which strengtheneth me.';
-const verse = (label, book, ch, v, t) => ({ type: 'verse', ref: { book, ch, v1: v, v2: v }, label, verses: [{ n: v, t }], translation: 'KJV' });
-const romans = verse('Romans 8:28', 'ROM', 8, 28, ROM);
-const philippians = verse('Philippians 4:13', 'PHP', 4, 13, PHP);
-const romansWord = {
-  type: 'wordverse', id: 'G25', ref: romans.ref, label: 'Romans 8:28', translation: 'KJV',
-  lang: 'Greek', l: 'ἀγαπάω', x: 'agapáō', g: 'to love', note: 'to love (in a social or moral sense)', swap: '',
-  verses: [{ n: 28, parts: [{ t: 'And we know that all things work together for good to them that ' }, { t: 'love', hl: true }, { t: ' God, to them who are the called according to his purpose.' }] }],
-};
-
-// the Detected list: the same card markup as cardHTML() in js/app.js
-function card(c) {
-  queue.querySelector('.empty-state')?.remove();
-  if (c.live) queue.querySelectorAll('.card.live').forEach((x) => { x.classList.remove('live'); x.querySelector('.live-tag')?.remove(); });
-  const badge = `<span class="badge ${c.confidence}">${c.confidence}</span>`, live = c.live ? '<span class="live-tag">LIVE</span>' : '';
-  const d = document.createElement('div');
-  if (c.word) {
-    d.className = `card k-strongs word-card${c.live ? ' live' : ''}`;
-    d.innerHTML = `<div class="top"><span class="chip">${icon('translate', 13)}</span><span class="title">Greek · ${c.id}${badge}${live}</span><span class="meta">${c.meta}</span></div>
-      <div class="wrow"><span class="lemma gr" dir="ltr">${c.lemma}</span><span class="wtxt"><i>${c.xlit}</i><b>${c.gloss}</b></span></div>`;
-  } else {
-    d.className = `card k-verse${c.live ? ' live' : ''}`;
-    d.innerHTML = `<div class="top"><span class="chip">${icon('book', 13)}</span><span class="title">${c.title}${badge}${live}</span><span class="meta">${c.meta}</span></div><div class="body">${c.body}</div>`;
+/* ---------------- one change at a time ---------------- */
+const make = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+// Turn a into b, keeping every part that's the same: what is already there stays still and only new words and cards
+// animate, as they do in the console.
+function become(a, b) {
+  if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) { a.replaceWith(b); return; }
+  if (a.nodeType !== 1) { if (a.data !== b.data) a.data = b.data; return; }
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  const was = [...a.childNodes], is = [...b.childNodes];
+  while (was.length && is.length && was[0].isEqualNode(is[0])) { was.shift(); is.shift(); }
+  let after = null;
+  while (was.length && is.length && was.at(-1).isEqualNode(is.at(-1))) { after = was.pop(); is.pop(); }
+  is.forEach((n, i) => { if (was[i]) become(was[i], n); else a.insertBefore(n, after); });
+  was.slice(is.length).forEach((n) => n.remove());
+}
+const key = (el) => el.dataset?.key || '';
+function change([, where, at, gone, come]) {
+  const el = place[where];
+  if (where === 'pt' || where === 'ba') { el.innerHTML = come[0] || ''; return; }
+  const old = [...el.children].slice(at, at + gone), next = el.children[at + gone] || null, left = new Set(old);
+  let from = 0;
+  for (const html of come) {
+    const n = make(html);
+    // a card is the same card if it's about the same verse or word; anything else goes by its place
+    const same = key(n) ? old.find((o) => left.has(o) && key(o) === key(n)) : old[from++];
+    if (same && left.has(same)) {
+      left.delete(same); el.insertBefore(same, next); become(same, n);
+    } else el.insertBefore(n, next);
   }
-  queue.prepend(d);
-}
-
-// the transcript: grey interim words while he talks, then the finished sentence with its marks, as in the app
-const words = (s) => s.split(' ').map((w, i) => `<span class="tw" style="--i: ${i}">${w}</span>`).join(' ');
-async function hear(text) {
-  const p = document.createElement('p'); p.className = 'interim'; tr.append(p);
-  const ws = text.split(' ');
-  for (let i = 0; i < ws.length; i++) {
-    p.textContent = ws.slice(0, i + 1).join(' ');
-    tr.scrollTop = tr.scrollHeight;
-    await sleep(reduce ? 0 : 150 + Math.random() * 110);
-  }
-  return p;
-}
-function settle(p, text, ref, after) {
-  const cut = text.indexOf(after) + after.length;
-  p.className = '';
-  p.innerHTML = `${words(text.slice(0, cut))} ${chip(ref)} ${words(text.slice(cut).trim())}`;
-  tr.scrollTop = tr.scrollHeight;
-}
-// the small mark right after the words that brought the verse, as markChip() in js/app.js
-const chip = (ref) => `<span class="mark"><span class="mk up"><b>${ref}</b></span></span>`;
-const setPoint = (t) => { point.innerHTML = t ? `<b>Following:</b> ${t}` : ''; };
-
-// mic level: the console's wave reads these bars (js/wave.js); the clock runs beside it
-let secs = 724;
-setInterval(() => { secs++; document.querySelector('#micBtn .tm').textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`; }, 1000);
-if (!reduce) setInterval(() => { for (const b of document.querySelectorAll('#micBtn .bars i')) b.style.transform = `scaleY(${(0.18 + Math.random() * 0.7).toFixed(2)})`; }, 110);
-
-const beats = [
-  async () => {
-    const t = 'So don’t give up on this. Paul says it plainly in Romans chapter eight, verse twenty-eight.';
-    const p = await hear(t);
-    project(romans);
-    card({ title: 'Romans 8:28', confidence: 'high', meta: 'heard “romans chapter 8 verse 28”', live: 1, body: ROM });
-    settle(p, t, 'Romans 8:28', 'verse twenty-eight.');
-    setPoint('God works every season together for good for those who love him.');
-  },
-  async () => {
-    const t = 'And that word love there, in the Greek it’s agapaō.';
-    const p = await hear(t);
-    project(romansWord);
-    card({ word: 1, id: 'G25', confidence: 'high', meta: 'in Romans 8:28', live: 1, lemma: 'ἀγαπάω', xlit: 'agapáō', gloss: 'to love' });
-    settle(p, t, 'Greek · G25', 'agapaō.');
-  },
-  async () => {
-    const t = 'It’s a love that chooses. Like he told the church at Philippi, I can do all things through Christ.';
-    const p = await hear(t);
-    project(philippians);
-    card({ title: 'Philippians 4:13', confidence: 'high', meta: 'quoted, no reference', live: 1, body: PHP });
-    settle(p, t, 'Philippians 4:13', 'through Christ.');
-    setPoint('Strength to endure comes from Christ, not from us.');
-  },
-];
-
-function reset() {
-  tr.innerHTML = ''; queue.innerHTML = EMPTY_QUEUE; setPoint('');
-  project({ blank: true });
-}
-
-async function run() {
-  if (reduce) { // no motion: the finished picture, once
-    reset();
-    for (const b of beats) await b();
-    return;
-  }
-  for (;;) {
-    reset();
-    await sleep(1400);
-    for (const b of beats) { await b(); await sleep(2600); }
-    await sleep(2400);
+  left.forEach((o) => o.remove());
+  if (where === 'bb') { // the verse it found a little below the top, as the pane places it
+    const v = el.querySelector('.bb-view'), row = v?.querySelector('.det');
+    if (v) v.scrollTop = row ? row.getBoundingClientRect().top - v.getBoundingClientRect().top + v.scrollTop - v.clientHeight / 3 : 0;
   }
 }
-run();
+
+/* ---------------- the sermon at any instant ---------------- */
+const S = await (await fetch('demo/sermon.json')).json();
+await projReady;
+let at = -1, ei = 0, si = 0, slide = -2;
+function show(t) {
+  if (t < at || t - at > 1.5) { // a jump: put the console as it was then, without playing what's in between
+    if (t < at) { for (const el of Object.values(place)) el.innerHTML = ''; ei = si = 0; }
+    document.body.classList.add('jump');
+    requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('jump')));
+  }
+  at = t;
+  let heard = false;
+  for (; ei < S.ev.length && S.ev[ei][0] <= t; ei++) { change(S.ev[ei]); heard ||= S.ev[ei][1] === 'tr'; }
+  if (heard) place.tr.scrollTop = place.tr.scrollHeight;
+  place.q.scrollLeft = 0; // the newest card is the first
+  while (si < S.show.length && S.show[si][0] <= t) si++;
+  if (si - 1 !== slide) { slide = si - 1; project(slide < 0 ? { blank: true } : S.show[slide][1]); }
+  clock.textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+}
+// his voice in the listening button (js/wave.js reads these bars); it lies flat while nothing plays
+const level = (t, on) => { const v = on ? S.level[Math.floor(t * 10)] || 0 : 0; for (const b of bars) b.style.transform = `scaleY(${v.toFixed(2)})`; };
+
+show(0);
+window.sermon = { length: S.length, show, level };
+dispatchEvent(new Event('sermon'));
 </script>
 </body>
 </html>

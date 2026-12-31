@@ -14,7 +14,7 @@ import { initTelemetry, tagTelemetry, heardMark, newCheck, step as traceStep, en
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
 import { buildOpenings, verseByOpening, OPENING_LIST, OPENING_SURE } from './opening.js';
-import { ProListener, DeepgramListener, AssemblyAIListener, PneumaListener, loadOwnListener, ownListenerWorks, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
+import { DeepgramListener, AssemblyAIListener, PneumaListener, loadOwnListener, ownListenerWorks, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
 import { searchAll, searchSongs, searchSlides, warmUp } from './lookup.js';
 import { findSongs, nameSong, songHeard, matches, songsOnline, setSongsOnline } from './lyrics.js';
 import { icon, paintIcons } from './icons.js';
@@ -1646,17 +1646,6 @@ function setInterim(text) {
   }
   scrollTranscript();
 }
-// Grey "transcribing" dots for listeners with no interim words (Whisper etc.): shown while a clip is being
-// transcribed, pure CSS animation so it needs no timers and can't get stuck on stop or refresh.
-function setTranscribing(on) {
-  if (on) {
-    if (!interimEl) { interimEl = document.createElement('p'); interimEl.className = 'interim'; transcript.appendChild(interimEl); }
-    interimEl.classList.add('transcribing');
-    scrollTranscript();
-  } else {
-    interimEl?.classList.remove('transcribing');
-  }
-}
 // Follow the newest words unless the operator scrolled up to read back. Only their own scrolling counts (wheel,
 // finger, scrollbar, keys): the view also moves by itself when text lands, off-screen paragraphs are measured or the
 // panel changes size, and none of that may stop it following. Scrolling back to the bottom, or the "Latest" pill,
@@ -1804,8 +1793,6 @@ const liveKind = () => LISTENERS[$('listener').value]?.kind;
 const dgMode = () => liveKind() === 'deepgram' && ai.hasDeepgram;
 const asMode = () => liveKind() === 'assemblyai' && ai.hasAssembly;
 const localMode = () => liveKind() === 'local';
-const liveMode = () => dgMode() || asMode() || localMode();
-const proMode = () => liveMode() || (!liveKind() && ai.hasKey);
 
 async function startListening() {
   showError('');
@@ -1874,10 +1861,6 @@ async function startListening() {
     showError('AssemblyAI isn’t set up yet: add ASSEMBLYAI_API_KEY=... to the .env file, then reload this page (Ctrl+Shift+R).');
     stopListening(); return;
   }
-  if (!liveMode() && !proMode()) {
-    showError('No speech key found: add OPENROUTER_API_KEY=... to the .env file for Cohere Transcribe, then reload this page (Ctrl+Shift+R).');
-    stopListening(); return;
-  }
   if (localMode()) {
     // Pneuma's own listener: the words are worked out on this computer
     if (!(await startOwnListener(heard))) return;
@@ -1903,19 +1886,6 @@ async function startListening() {
       onError: (msg) => { if (/reconnecting/.test(msg)) netSay('lost'); setStatus(`Listening · AssemblyAI: ${msg.slice(0, 80)}`, true); },
     });
     try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start AssemblyAI', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
-  } else if (proMode()) {
-    const L = LISTENERS[$('listener').value];
-    pro = new ProListener({
-      model: L.model,
-      provider: L.provider,
-      onText: (t) => {
-        onFinal(t);
-      },
-      onTranscribing: (on) => setTranscribing(on),
-      onStatus: (lat) => setStatus(`Listening · ${L.label.replace('Listener: ', '').replace(/ \(.*/, '')} · ${lat}`, true),
-      onError: (msg) => setStatus(`Listening · speech service hiccup: ${msg.slice(0, 80)}`, true),
-    });
-    try { await pro.start(heard); } catch (err) { showError(err, { context: 'Couldn’t start listening', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); return; }
   }
   setMic(true);
   setStatus('Listening', true);
@@ -2071,7 +2041,6 @@ function stopListening() {
   netWatch(false);
   clearTimeout(interimTimer); // a held reference must not fire (and project) after stop
   dropQueuedInterim();
-  setTranscribing(false);
   pro?.stop();
   pro = null;
   voice?.stop();
@@ -3283,13 +3252,13 @@ enhanceSelects();
 $('tourBtn').onclick = () => { go('live'); setTimeout(() => startTour(), 250); };
 
 // Listening: Pneuma's own listener for everyone since 31 Dec 2026 (free, on this computer), applied once to every
-// computer; a listener picked after that stays. A browser that can't run it takes AssemblyAI 3.6 Pro.
+// computer; a listener picked after that stays. A browser that can't run it takes AssemblyAI 3.7 Realtime.
 // Deciding: Jev and Gemini both deciding (14 Dec 2026): Jev answers in ~0.75s when
 // the searches offer the verse, Gemini knows the verses they don't ("now all that I know I've told you… you are my
 // friend", John 15:15); the first confident answer goes up. On 14 of Dec 13's moments Jev alone got 12, Gemini 13,
 // each missing one the other had. Applied once to computers that had other choices saved; after that, whatever the
 // operator picks in Settings is remembered.
-const DEFAULT_ENGINE = 'both', DEFAULT_LISTENER = ownListenerWorks() ? 'pneuma' : 'assembly36';
+const DEFAULT_ENGINE = 'both', DEFAULT_LISTENER = ownListenerWorks() ? 'pneuma' : 'assembly37';
 try {
   const had = localStorage.getItem('pneuma-defaults') || '';
   if (had !== '2026-12-31') {
@@ -3312,12 +3281,12 @@ try {
   if (st.projectorUrl) $('openDisplay').title = `Projector link: open ${globalThis.PNEUMA_CHANNEL ? projectorLink() : st.projectorUrl} there`;
 } catch { ai.hasKey = false; }
 if (!ai.hasKey) setAIStatus('AI off: start with start.sh and put your OpenRouter key in .env', true);
-// listener: what this computer used last, else Pneuma's own (Cohere Transcribe 2 Nano for one whose key is missing)
+// listener: what this computer used last, else Pneuma's own (also for one that's gone from the list, or whose key is missing)
 let savedListener = null;
 try { savedListener = localStorage.getItem('pneuma-listener4'); } catch {}
 $('listener').value = LISTENERS[savedListener] ? savedListener : DEFAULT_LISTENER;
-if ($('listener').value === 'deepgram' && !ai.hasDeepgram) $('listener').value = 'cohereNano';
-if (LISTENERS[$('listener').value]?.kind === 'assemblyai' && !ai.hasAssembly) $('listener').value = 'cohereNano';
+if ($('listener').value === 'deepgram' && !ai.hasDeepgram) $('listener').value = DEFAULT_LISTENER;
+if (LISTENERS[$('listener').value]?.kind === 'assemblyai' && !ai.hasAssembly) $('listener').value = 'pneuma';
 readyOwnListener();
 // The listener works in any modern browser.
 loadSession(); // picks up the slide, transcript, Detected queue and passage context from before an accidental refresh

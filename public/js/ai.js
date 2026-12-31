@@ -12,7 +12,6 @@ export const ENGINES = {
   both: { label: 'Jev + Gemini (fastest)', kind: 'both' },
   gemini: { label: 'Gemini 3.5 Flash Lite', model: 'google/gemini-3.5-flash-lite', kind: 'chat' },
   jev: { label: 'Jev 1.14', model: 'typesafe/jev-1.14', kind: 'jev' },
-  haiku: { label: 'Claude Haiku 5.5', model: 'anthropic/claude-haiku-5.5', kind: 'chat' },
   off: { label: 'Off (rules only)', kind: 'off' },
 };
 const FALLBACK = 'gemini';
