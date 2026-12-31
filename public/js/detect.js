@@ -1,5 +1,6 @@
 // Turns live speech text into scripture references and Strong's lookups.
 // Pure rule-based: no paid AI, runs entirely in the browser.
+import { sayable } from './originals.js';
 import { BOOKS, AMBIGUOUS, bookAliases, chapterCount, verseCount, isOT, allStrongs } from './bible.js';
 
 /* ---------------- number words → digits ---------------- */
@@ -194,7 +195,7 @@ export function detectReferences(text, ctx = null) {
 /* ---------------- Strong's (Hebrew / Greek word studies) ---------------- */
 
 // Famous word-study terms preachers say out loud. Spoken form → Strong's ids.
-const FAMOUS = {
+export const FAMOUS = {
   agape: ['G26'], agapao: ['G25'], phileo: ['G5368'], philia: ['G5373'], storge: [],
   logos: ['G3056'], rhema: ['G4487'], pneuma: ['G4151'], dunamis: ['G1411'], dynamis: ['G1411'],
   charis: ['G5485'], eirene: ['G1515'], pistis: ['G4102'], ekklesia: ['G1577'], ecclesia: ['G1577'],
@@ -278,7 +279,11 @@ function buildIndexes() {
   phonIndex = [];
   englishIndex = new Map();
   for (const [id, e] of Object.entries(all)) {
-    if (e.x) phonIndex.push({ id, key: phon(e.x) });
+    if (e.x) {
+      const key = phon(e.x), said = phon(sayable(id, e.x)); // "rûwach" and the way it is said, "ruach"
+      phonIndex.push({ id, key });
+      if (said !== key) phonIndex.push({ id, key: said });
+    }
     const kjvWords = e.k.toLowerCase().replace(/\([^)]*\)/g, ' ').split(/[^a-z]+/).filter(Boolean);
     const defFirst = (e.d.toLowerCase().match(/[a-z]+/g) || []).slice(0, 4).filter((w) => !['to', 'a', 'an', 'the', 'be', 'i', 'e'].includes(w));
     const add = (w, s) => {

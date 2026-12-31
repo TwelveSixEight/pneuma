@@ -1,9 +1,11 @@
 // Listeners. DeepgramListener streams live (words as they're spoken). ProListener records the mic, cuts the audio at natural pauses (every ~3–6 s), sends each piece to a
 // speech-to-text model through the local server (OpenRouter), and hands back the text in order.
+import { hearOriginals } from './originals.js';
 
 export const LISTENERS = {
-  // Pneuma's own: a small speech model on this computer (js/listenworker.js). Tried on 3 minutes of a sermon (Dec 2026):
-  // a word shows ~0.7 s after it's said, ~10% of words differ from the transcript, never more than 0.1 s behind on a 2015 laptop.
+  // Pneuma's own: a small speech model on this computer (js/listenworker.js). Tried on two stretches of a sermon (31 Dec
+  // 2026) next to AssemblyAI: a word shows ~0.7 s after it's said (AssemblyAI ~0.9 s). Words that differ from the written
+  // transcript, on the harder stretch: 16% (AssemblyAI 3.7 Realtime 8%, 3.6 Pro 10%).
   pneuma: { label: 'Listener: Pneuma (on this computer, free)', kind: 'local' },
   deepgram: { label: 'Listener: Deepgram live (instant)', kind: 'deepgram' },
   // AssemblyAI, tried on a recorded sermon (Nov 2026): all three show a word ~0.9 s after it's said. 3.7 Agent's first
@@ -876,6 +878,11 @@ export class AssemblyAIListener {
 // The model and engine (36 MB) download once and stay in the browser's cache; the Worker is kept between starts, so
 // only the first start waits. It hears everything once: a word never changes after the next one has begun.
 let ownWorker = null, ownReady = null, ownLoaded = false, ownPct = 0, ownListener = null;
+// WebAssembly with 128-bit SIMD and gzip in the browser: every Chrome, Edge, Firefox and Safari since 2023
+const SIMD_CHECK = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+export function ownListenerWorks() {
+  try { return typeof AudioWorkletNode === 'function' && typeof DecompressionStream === 'function' && WebAssembly.validate(SIMD_CHECK); } catch { return false; }
+}
 const ownWaiting = new Set(); // told how far the download is
 export function loadOwnListener(onPct) {
   if (onPct && !ownLoaded) { ownWaiting.add(onPct); onPct(ownPct); }
@@ -893,6 +900,7 @@ export function loadOwnListener(onPct) {
   });
   return ownReady;
 }
+const WORD_WAIT_MS = 3500;
 const BEHIND_MS = 3000; // this far behind for a while: the computer can't keep up
 export class PneumaListener {
   constructor({ onInterim, onFinal, onStatus, onError, onSlow, onLoading }) {
@@ -904,12 +912,22 @@ export class PneumaListener {
     this.running = true;
     await loadOwnListener((pct) => { if (this.running) this.onLoading?.(pct); });
     if (!this.running) return; // stopped while it downloaded
-    Object.assign(this, { open: [], tail: [], given: null, heard: 0, grewAt: 0, slow: 0 });
+    Object.assign(this, { open: [], tail: [], past: [], given: null, heard: 0, grewAt: 0, slow: 0 });
     ownListener = this;
     this.pipe = new AudioPipe({ chunkMs: 80, ringSec: 0, worker: ownWorker });
     await this.pipe.start(stream);
     if (!this.running) { this.pipe.stop(); return; }
     this.onStatus?.('connected');
+  }
+  /** what to compare his words with by sound (js/originals.js): the Greek/Hebrew behind the verse on screen, and its English */
+  setOriginals(expect, plain) { this.expect = expect; this.plain = plain; }
+  // "remission is our faces in the creek" → "remission is aphesis in the Greek"
+  hearOriginals() {
+    if (!this.expect?.length || !this.open.length) return;
+    const fixed = (w) => ({ ...w, fixed: true }); // handed over already, or still growing: only read, not changed
+    const now = hearOriginals([...this.past.map(fixed), ...this.open, ...this.tail.map(fixed)], this.expect, this.plain).filter((w) => !w.fixed);
+    for (const w of now) if (w.heard && !this.open.includes(w)) logListen('original', { heard: w.heard, text: w.text });
+    this.open = now;
   }
   // m.done: words that are final now; m.tail: the newest word, which may still grow
   words(m) {
@@ -924,6 +942,7 @@ export class PneumaListener {
       const all = [...this.open, ...this.tail];
       if (all.length) logListen('own', { text: all.slice(-12).map((w) => w.text).join(' '), heard: Math.round(m.heard), behind: m.behind });
     }
+    if (done.length) this.hearOriginals();
     this.settle(!!(done.length || m.tail));
     this.slow = m.behind > BEHIND_MS ? this.slow + 1 : 0;
     if (this.slow === 25) this.onSlow?.(m.behind);
@@ -940,6 +959,9 @@ export class PneumaListener {
     }
     let k = 0;
     while (k < this.open.length && this.open[k].end * 1000 <= this.heard - SETTLE_MS) k++;
+    // "the word …": what follows ("in the Greek") may yet say which word that was, so it stays open a little longer
+    const word = this.open.findIndex((w) => /^words?$/.test(norm(w.text)) && w.end * 1000 > this.heard - WORD_WAIT_MS);
+    if (word >= 0) k = Math.min(k, word);
     k = safeCut([...this.open, ...this.tail].map((w) => w.text), k);
     if (k >= SETTLE_MIN) { this.handOver(this.open.splice(0, k)); changed = true; }
     if (changed) this.onInterim?.([...this.open, ...this.tail].map((w) => w.text).join(' '));
@@ -947,6 +969,7 @@ export class PneumaListener {
   handOver(list) {
     if (!list.length) return;
     this.lagMs = Math.max(0, Math.round(this.heard - list[list.length - 1].end * 1000));
+    this.past = [...this.past, ...list].slice(-8);
     const text = list.map((w) => w.text).join(' ');
     logListen('white', { text, own: true });
     this.onFinal?.(text, { soft: !/[.?!]$/.test(text) });

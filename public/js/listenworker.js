@@ -3,7 +3,8 @@
 // heard once, in one streaming pass, and the words go to the page. No audio leaves the computer, and once the files
 // are in the browser's cache it needs no internet.
 const BASE = new URL('../vendor/listener/', import.meta.url).href;
-const CACHE = 'pneuma-listener-1'; // a new engine or model: raise the number, the old files are dropped
+const CACHE = 'pneuma-listener-1'; // a new model: raise the number, the old files are dropped
+const ENGINE = '?2'; // a new engine: raise this one; the model, 34 of the 36 MB, stays
 const now = () => performance.now() / 1000;
 
 let x = null, models = 0, loading = null; // the engine's exports, the loaded model
@@ -43,15 +44,17 @@ const unzip = async (...parts) => new Uint8Array(await new Response(new Blob(par
 const TOTAL = 36.3e6; // what the files come to, for the progress shown while they download
 async function load() {
   for (const k of await caches.keys().catch(() => [])) if (k.startsWith('pneuma-listener-') && k !== CACHE) caches.delete(k);
+  const kept = await caches.open(CACHE).catch(() => null);
+  for (const r of (await kept?.keys()) || []) if (/engine/.test(r.url) && !r.url.endsWith(ENGINE)) kept.delete(r);
   let got = 0, shown = -1;
   const onBytes = (n) => {
     got += n;
     const pct = Math.min(99, Math.floor((100 * got) / TOTAL));
     if (pct !== shown) { shown = pct; postMessage({ type: 'loading', pct }); }
   };
-  const [relaxed, a, b, vad] = await Promise.all([file('engine-relaxed.wasm', onBytes), file('en.bin.0', onBytes), file('en.bin.1', onBytes), file('vad.bin', onBytes)]);
+  const [relaxed, a, b, vad] = await Promise.all([file(`engine-relaxed.wasm${ENGINE}`, onBytes), file('en.bin.0', onBytes), file('en.bin.1', onBytes), file('vad.bin', onBytes)]);
   // the faster build where the browser can run it (not Safari)
-  const wasm = WebAssembly.validate(relaxed) ? relaxed : await file('engine.wasm', () => {});
+  const wasm = WebAssembly.validate(relaxed) ? relaxed : await file(`engine.wasm${ENGINE}`, () => {});
   const [model, silero] = await Promise.all([unzip(a, b), unzip(vad)]);
   x = (await WebAssembly.instantiate(wasm, { env: { now } })).instance.exports;
   const m = put(model), v = put(silero), err = put(new Uint8Array(512));
@@ -70,6 +73,9 @@ function begin(port) {
   free(lang); free(err);
   if (!session) { postMessage({ type: 'failed', error: why || 'the listener couldn’t start' }); return; }
   x.tinyasr_session_set_single_pass(session, 1);
+  // four wordings are kept alive and the likeliest wins, each word settled within half a second: on two stretches of a
+  // sermon this got about a sixth fewer words wrong than taking the likeliest at every instant
+  x.tinyasr_session_set_beam(session, 4, 12);
   heard = 0; base = Infinity;
   port.onmessage = (e) => { if (session) chunk(e.data); };
 }

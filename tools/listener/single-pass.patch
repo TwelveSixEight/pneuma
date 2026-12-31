@@ -1,8 +1,8 @@
 diff --git a/src/ffi.rs b/src/ffi.rs
-index 4d4f8cc..6d24f56 100644
+index 4d4f8cc..19d8dc1 100644
 --- a/src/ffi.rs
 +++ b/src/ffi.rs
-@@ -486,6 +486,15 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
+@@ -486,6 +486,25 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
      s.s.set_context(&sources, score);
  }
  
@@ -15,26 +15,238 @@ index 4d4f8cc..6d24f56 100644
 +    }
 +}
 +
++/// Single pass only: search with `beam` wordings kept alive (0: greedy), each word settled after `settle` frames of
++/// 40 ms at the latest. Call before the first push.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_session_set_beam(s: *mut CSession, beam: i32, settle: i32) {
++    // SAFETY: s is null or came from tinyasr_session_new.
++    if let Some(s) = unsafe { s.as_mut() } {
++        s.s.set_beam(beam.clamp(0, 16) as usize, settle.max(0) as u32);
++    }
++}
++
  #[unsafe(no_mangle)]
  pub unsafe extern "C" fn tinyasr_session_free(s: *mut CSession) {
      if !s.is_null() {
+diff --git a/src/model.rs b/src/model.rs
+index d9b2588..4a13e6e 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -2218,6 +2218,30 @@ impl Model {
+         beam: usize,
+         ctx: Option<&crate::context::ContextGraph>,
+     ) -> Vec<Token> {
++        let mut done = self.beam_tdt_from(dur, enc, t, lang, self.start_beam(lang), 0, beam, ctx, false);
++        if let Some(cg) = ctx {
++            for h in &mut done {
++                h.logp += cg.finalize(h.ctx);
++            }
++        }
++        Model::best(&done)
++    }
++
++    /// `beam_tdt` going on from `start` (each at its own frame, `dec.skip`): the wordings that have passed frame `t`.
++    /// `stream`: they keep how far past it they are (`dec.skip`), for the next chunk; `frame0`: number of frame 0.
++    #[allow(clippy::too_many_arguments)]
++    fn beam_tdt_from(
++        &self,
++        dur: &Linear,
++        enc: &[f32],
++        t: usize,
++        lang: usize,
++        start: Vec<Hyp>,
++        frame0: u32,
++        beam: usize,
++        ctx: Option<&crate::context::ContextGraph>,
++        stream: bool,
++    ) -> Vec<Hyp> {
+         let ep = self.joiner.enc.apply(enc, t);
+         let mut ihc = IhCache::default();
+         let (out, ids) = &self.joiner.out[lang];
+@@ -2227,7 +2251,7 @@ impl Model {
+             dst.clear();
+             dst.extend(v.iter().map(|x| x - lse));
+         };
+-        let same = |a: &Hyp, b: &Hyp| a.toks.len() == b.toks.len() && a.toks.iter().zip(&b.toks).all(|(x, y)| x.id == y.id);
++        let same = |a: &Hyp, b: &Hyp| a.dec.skip == b.dec.skip && a.toks.len() == b.toks.len() && a.toks.iter().zip(&b.toks).all(|(x, y)| x.id == y.id);
+         // merge `hy` into `list` (log-add on equal text)
+         let push = |list: &mut Vec<Hyp>, hy: Hyp| {
+             if let Some(o) = list.iter_mut().find(|o| same(o, &hy)) {
+@@ -2240,14 +2264,23 @@ impl Model {
+         let mut buckets: Vec<Vec<Hyp>> = (0..t).map(|_| Vec::new()).collect();
+         let mut done: Vec<Hyp> = Vec::new();
+         if t == 0 {
+-            return Vec::new();
++            return start;
+         }
+         let mut lt: Vec<f32> = Vec::new();
+         let mut ld: Vec<f32> = Vec::new();
+         let mut pend: Vec<u32> = Vec::with_capacity(beam);
+         let mut top: Vec<(f32, usize)> = Vec::with_capacity(beam + 1);
+         let mut cand: Vec<(f32, usize, usize)> = Vec::with_capacity(beam + 1);
+-        buckets[0] = self.start_beam(lang);
++        for mut h in start {
++            let at = h.dec.skip;
++            if at >= t {
++                h.dec.skip -= t;
++                done.push(h);
++            } else {
++                h.dec.skip = 0;
++                buckets[at].push(h);
++            }
++        }
+         for i in 0..t {
+             let mut cur = core::mem::take(&mut buckets[i]);
+             for _round in 0..=TDT_MAX_SYM {
+@@ -2322,12 +2355,13 @@ impl Model {
+                             if let Some(cg) = ctx {
+                                 nh.ctx = cg.step(nh.ctx, id).0;
+                             }
+-                            nh.toks.push(Token { id, frame: i as u32, logp: lt[k] });
++                            nh.toks.push(Token { id, frame: frame0 + i as u32, logp: lt[k] });
+                             nh.pending = true;
+                         }
+                         if d == 0 {
+                             push(&mut stay, nh);
+                         } else if i + d >= t {
++                            nh.dec.skip = if stream { i + d - t } else { 0 };
+                             push(&mut done, nh);
+                         } else {
+                             push(&mut buckets[i + d], nh);
+@@ -2345,12 +2379,7 @@ impl Model {
+                 if i + 1 >= t { push(&mut done, hy) } else { push(&mut buckets[i + 1], hy) }
+             }
+         }
+-        if let Some(cg) = ctx {
+-            for h in &mut done {
+-                h.logp += cg.finalize(h.ctx);
+-            }
+-        }
+-        Model::best(&done)
++        done
+     }
+ 
+     fn start_beam(&self, lang: usize) -> Vec<Hyp> {
+@@ -2547,6 +2576,9 @@ pub struct Stream<'m> {
+     pub keep_enc: bool,
+     pub enc: Vec<f32>,
+     zap_feats: Vec<f32>, // sliding fbank window for Zapformer live streaming
++    beam: usize,         // wordings kept alive between chunks (`set_beam`)
++    settle: u32,
++    hyps: Vec<Hyp>,
+ }
+ 
+ impl<'m> Stream<'m> {
+@@ -2586,7 +2618,7 @@ impl<'m> Stream<'m> {
+             finished: false,
+             keep_enc: false,
+             enc: Vec::new(),
+-            zap_feats: Vec::new(),
++            beam: 0, settle: 0, hyps: Vec::new(), zap_feats: Vec::new(),
+         }
+     }
+ 
+@@ -2635,6 +2667,62 @@ impl<'m> Stream<'m> {
+         out
+     }
+ 
++    /// Search with `beam` wordings kept alive between chunks instead of greedily (0 or 1: greedy).
++    /// A token is settled, and returned, once every wording agrees on it or it is `settle` frames (40 ms) old.
++    pub fn set_beam(&mut self, beam: usize, settle: u32) {
++        self.beam = beam;
++        self.settle = settle;
++        if self.beam > 1 && self.hyps.is_empty() {
++            self.hyps = self.m.start_beam(self.lang);
++        }
++    }
++
++    /// The likeliest wording of what isn't settled yet.
++    pub fn unsettled(&self) -> &[Token] {
++        self.best().map_or(&[], |k| &self.hyps[k].toks)
++    }
++
++    fn best(&self) -> Option<usize> {
++        (0..self.hyps.len()).max_by(|&a, &b| self.hyps[a].logp.total_cmp(&self.hyps[b].logp))
++    }
++
++    fn decode(&mut self, enc: &[f32], te: usize, frame0: u32) -> Vec<Token> {
++        let m = self.m;
++        if self.beam < 2 {
++            return m.greedy(enc, te, self.lang, &mut self.dec, frame0);
++        }
++        if let Some(dur) = &m.dur {
++            let start = core::mem::take(&mut self.hyps);
++            self.hyps = m.beam_tdt_from(dur, enc, te, self.lang, start, frame0, self.beam, None, true);
++            self.hyps.sort_by(|a, b| b.logp.total_cmp(&a.logp));
++            self.hyps.truncate(self.beam);
++            for h in self.hyps.iter_mut().filter(|h| h.pending) {
++                let id = h.toks.last().map_or(0, |t| t.id); // read now: a settled token leaves `toks` below
++                m.advance(&mut h.dec, id);
++                h.pending = false;
++            }
++        } else {
++            m.beam_rnnt(enc, te, self.lang, &mut self.hyps, frame0, self.beam, None);
++        }
++        let Some(b) = self.best() else {
++            return Vec::new();
++        };
++        let old = (frame0 + te as u32).saturating_sub(self.settle);
++        let best = self.hyps[b].toks.clone();
++        let aged = best.iter().take_while(|t| t.frame < old).count();
++        self.hyps.retain(|h| h.toks.len() >= aged && h.toks[..aged].iter().zip(&best).all(|(x, y)| x.id == y.id));
++        let mut n = best.len();
++        for h in &self.hyps {
++            n = n.min(h.toks.iter().zip(&best).take_while(|(x, y)| x.id == y.id).count());
++        }
++        let top = self.hyps.iter().map(|h| h.logp).fold(f32::MIN, f32::max);
++        for h in &mut self.hyps {
++            h.toks.drain(..n);
++            h.logp -= top; // only the differences matter: no drift over a long sermon
++        }
++        best[..n].to_vec()
++    }
++
+     fn chunk(&mut self, feats: &[f32]) -> Vec<Token> {
+         let m = self.m;
+         let win = self.window();
+@@ -2665,7 +2753,8 @@ impl<'m> Stream<'m> {
+                 self.enc.extend_from_slice(slice);
+             }
+             let frame0 = (self.chunks * out_step) as u32;
+-            return m.greedy(slice, take, self.lang, &mut self.dec, frame0);
++            let enc = slice.to_vec();
++            return self.decode(&enc, take, frame0);
+         }
+         let Some(emb) = &m.embed else {
+             return Vec::new();
+@@ -2689,7 +2778,7 @@ impl<'m> Stream<'m> {
+             self.enc.extend_from_slice(&enc);
+         }
+         let frame0 = (self.chunks * t / 2) as u32;
+-        m.greedy(&enc, te, self.lang, &mut self.dec, frame0)
++        self.decode(&enc, te, frame0)
+     }
+ }
+ 
 diff --git a/src/session.rs b/src/session.rs
-index 21ba657..8046ea5 100644
+index 21ba657..44d283f 100644
 --- a/src/session.rs
 +++ b/src/session.rs
-@@ -88,6 +88,7 @@ pub struct Session<'m> {
+@@ -88,6 +88,8 @@ pub struct Session<'m> {
      last_frozen: Vec<(f64, String)>, // last few frozen words (end s, norm) to dedup late stream tail after freeze
      committed: Vec<Vec<Word>>, // kept only when tinypar is set, to format with full context at finish()
      ctx_graph: Option<crate::context::ContextGraph>, // context biasing for full-context re-decodes
 +    single: bool, // one streaming pass only (see `set_single_pass`)
++    shown: u64,   // the unsettled tokens last sent out
  }
  
  impl<'m> Session<'m> {
-@@ -140,9 +141,57 @@ impl<'m> Session<'m> {
+@@ -140,9 +142,73 @@ impl<'m> Session<'m> {
              last_frozen: Vec::new(),
              committed: Vec::new(),
              ctx_graph: None,
 +            single: false,
++            shown: 1,
          })
      }
  
@@ -57,11 +269,22 @@ index 21ba657..8046ea5 100644
 +        self.single_out(new, false);
 +    }
 +
++    /// Single pass only: search with `beam` wordings kept alive, settled after `settle` frames of 40 ms at the latest.
++    pub fn set_beam(&mut self, beam: usize, settle: u32) {
++        self.stream.set_beam(beam, settle);
++    }
++
 +    fn single_out(&mut self, new: Vec<Token>, all: bool) {
-+        if new.is_empty() && !all {
++        let key = self.stream.unsettled().iter().fold(1u64, |h, t| h.wrapping_mul(1_000_003).wrapping_add(t.id as u64 + 1));
++        if new.is_empty() && key == self.shown && !all {
 +            return;
 +        }
++        self.shown = key;
 +        self.stoks.extend(new);
++        if all {
++            let rest = self.stream.unsettled().to_vec();
++            self.stoks.extend(rest);
++        }
 +        let ws = self.stream_words();
 +        let done = if all { ws.len() } else { ws.len().saturating_sub(1) };
 +        if done > 0 {
@@ -80,7 +303,11 @@ index 21ba657..8046ea5 100644
 +            };
 +            self.stoks.drain(..k);
 +        }
-+        let ws = self.stream_words();
++        let mut toks = self.stoks.clone();
++        if !all {
++            toks.extend_from_slice(self.stream.unsettled());
++        }
++        let ws = words(&self.m.asr.pieces, &toks, 0.0);
 +        let tail = self.out(&ws, ws.iter().map(|w| w.w.clone()), self.last_end);
 +        self.ev.push(Event::Partial { open: Vec::new(), tail });
 +    }
@@ -88,7 +315,7 @@ index 21ba657..8046ea5 100644
      /// Bias full-context re-decodes toward rare / OOV words automatically extracted from prioritized raw text sources
      /// `(text, weight)`. Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear.
      pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
-@@ -202,6 +251,11 @@ impl<'m> Session<'m> {
+@@ -202,6 +268,11 @@ impl<'m> Session<'m> {
              self.frame(&rest);
          }
          self.finished = true;
@@ -100,7 +327,7 @@ index 21ba657..8046ea5 100644
          if !self.skip_stream {
              self.stream.finish();
          }
-@@ -517,6 +571,9 @@ impl<'m> Session<'m> {
+@@ -517,6 +588,9 @@ impl<'m> Session<'m> {
  
      /// One 40 ms frame (the last one of the audio may be shorter; it is zero padded).
      fn frame(&mut self, fr: &[f32]) {

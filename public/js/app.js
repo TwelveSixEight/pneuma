@@ -1,5 +1,6 @@
 import { BOOKS, loadData, versePayload, addedRanges, strongsPayload, refLabel, verseCount, chapterCount, strongsEntry, verseText, loadTags, verseWords, wordVersePayload, meaningsOf, findWord, loadXrefs, xrefsOf, verseId, refOfId, isOT } from './bible.js';
-import { detectReferences, detectStrongs, NEXT_RE, normalize, bookCue } from './detect.js';
+import { detectReferences, detectStrongs, FAMOUS, NEXT_RE, normalize, bookCue } from './detect.js';
+import { sayable } from './originals.js';
 import { decide, ENGINES, onScreenWords, anticipate, askWord, WORD_CUE, setPreachingNotes } from './ai.js';
 import * as store from './store.js';
 import { initStudio, LAYOUTS } from './studio.js';
@@ -13,7 +14,7 @@ import { initTelemetry, tagTelemetry, heardMark, newCheck, step as traceStep, en
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
 import { buildOpenings, verseByOpening, OPENING_LIST, OPENING_SURE } from './opening.js';
-import { ProListener, DeepgramListener, AssemblyAIListener, PneumaListener, loadOwnListener, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
+import { ProListener, DeepgramListener, AssemblyAIListener, PneumaListener, loadOwnListener, ownListenerWorks, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
 import { searchAll, searchSongs, searchSlides, warmUp } from './lookup.js';
 import { findSongs, nameSong, songHeard, matches, songsOnline, setSongsOnline } from './lyrics.js';
 import { icon, paintIcons } from './icons.js';
@@ -1179,6 +1180,22 @@ function originalWords(ref) {
   }
   return [...new Set(out)].slice(0, 60);
 }
+/** Pneuma's own listener compares what it hears with these by sound: the words behind the verse, and the famous ones */
+function giveOriginals(ref) {
+  if (!pro?.setOriginals) return;
+  const by = new Map(), plain = new Set();
+  for (let v = ref?.v1 || 1; ref && v <= Math.min(ref.v2 || ref.v1 || 1, (ref.v1 || 1) + 5); v++) {
+    for (const x of verseWords(ref.book, ref.ch, v)) {
+      const en = x.w.toLowerCase(), say = x.id && sayable(x.id, strongsEntry(x.id)?.x);
+      plain.add(en);
+      if (!say || say.length < 3) continue;
+      if (!by.has(say)) by.set(say, { say, en: [], lang: x.id[0] });
+      by.get(say).en.push(en);
+    }
+  }
+  for (const [say, ids] of Object.entries(FAMOUS)) if (ids.length && !by.has(say)) by.set(say, { say, en: [], lang: ids[0][0], famous: true });
+  pro.setOriginals([...by.values()], plain);
+}
 /** "remission" is one of the English words of the verse(s) on screen */
 function verseHasWord(live, word) {
   const re = new RegExp(`\\b${word.toLowerCase()}\\b`, 'i');
@@ -1305,7 +1322,7 @@ function project(it, { auto = false } = {}) {
   if (named) ai.namedAt = finalText !== null ? ai.words + countWords(finalText) : ai.heardWords;
   else if (!auto) ai.namedAt = -1e9; // the operator chose: no hold
   ai.projWords = ai.heardWords; // the meaning and quote checks start afresh from here
-  if (it.kind === 'verse') pro?.setKeyterms?.(originalWords(it.ref));
+  if (it.kind === 'verse') { pro?.setKeyterms?.(originalWords(it.ref)); giveOriginals(it.ref); }
   addProjectLine(it, auto, before);
 }
 // "▶ 1 John 2:12 · he said it" in the transcript, right where it happened: which verse went up, and why
@@ -1914,6 +1931,7 @@ async function startOwnListener(heard) {
     onSlow: (ms) => notify('warn', 'This computer is falling behind', `Words are ${(ms / 1000).toFixed(0)}s late. Close other programs, or pick another listener in quick settings.`, { key: 'slow' }),
     onError: (msg) => { stopListening(); showError(new Error(msg), { context: 'The listener stopped', actions: [{ label: 'Start again', run: () => $('micBtn').click() }] }); },
   });
+  giveOriginals(liveVerse());
   try { await mine.start(heard); } catch (err) {
     if (pro === mine) { showError(err, { context: 'Couldn’t start Pneuma’s listener', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); }
     return false;
@@ -3264,17 +3282,20 @@ fetch('data/meanings.json').then((r) => r.json()).then((d) => { buildMeaningInde
 enhanceSelects();
 $('tourBtn').onclick = () => { go('live'); setTimeout(() => startTour(), 250); };
 
-// Defaults: AssemblyAI 3.6 Pro listening, and Jev and Gemini both deciding (14 Dec 2026): Jev answers in ~0.75s when
+// Listening: Pneuma's own listener for everyone since 31 Dec 2026 (free, on this computer), applied once to every
+// computer; a listener picked after that stays. A browser that can't run it takes AssemblyAI 3.6 Pro.
+// Deciding: Jev and Gemini both deciding (14 Dec 2026): Jev answers in ~0.75s when
 // the searches offer the verse, Gemini knows the verses they don't ("now all that I know I've told you… you are my
 // friend", John 15:15); the first confident answer goes up. On 14 of Dec 13's moments Jev alone got 12, Gemini 13,
 // each missing one the other had. Applied once to computers that had other choices saved; after that, whatever the
 // operator picks in Settings is remembered.
-const DEFAULT_ENGINE = 'both', DEFAULT_LISTENER = 'assembly36';
+const DEFAULT_ENGINE = 'both', DEFAULT_LISTENER = ownListenerWorks() ? 'pneuma' : 'assembly36';
 try {
-  if (!/^2026-12/.test(localStorage.getItem('pneuma-defaults') || '')) localStorage.setItem('pneuma-listener4', DEFAULT_LISTENER);
-  if (localStorage.getItem('pneuma-defaults') !== '2026-12-14') {
-    localStorage.setItem('pneuma-engine', DEFAULT_ENGINE); // the listener the operator chose since stays
-    localStorage.setItem('pneuma-defaults', '2026-12-14');
+  const had = localStorage.getItem('pneuma-defaults') || '';
+  if (had !== '2026-12-31') {
+    localStorage.setItem('pneuma-listener4', DEFAULT_LISTENER);
+    if (had !== '2026-12-14') localStorage.setItem('pneuma-engine', DEFAULT_ENGINE); // the AI the operator chose since stays
+    localStorage.setItem('pneuma-defaults', '2026-12-31');
   }
 } catch {}
 // AI engine picker (remembered per computer)
@@ -3291,7 +3312,7 @@ try {
   if (st.projectorUrl) $('openDisplay').title = `Projector link: open ${globalThis.PNEUMA_CHANNEL ? projectorLink() : st.projectorUrl} there`;
 } catch { ai.hasKey = false; }
 if (!ai.hasKey) setAIStatus('AI off: start with start.sh and put your OpenRouter key in .env', true);
-// listener: what this computer used last, else AssemblyAI 3.6 Pro (Cohere Transcribe 2 Nano if there's no AssemblyAI key)
+// listener: what this computer used last, else Pneuma's own (Cohere Transcribe 2 Nano for one whose key is missing)
 let savedListener = null;
 try { savedListener = localStorage.getItem('pneuma-listener4'); } catch {}
 $('listener').value = LISTENERS[savedListener] ? savedListener : DEFAULT_LISTENER;
