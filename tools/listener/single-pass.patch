@@ -1,0 +1,112 @@
+diff --git a/src/ffi.rs b/src/ffi.rs
+index 4d4f8cc..6d24f56 100644
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -486,6 +486,15 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
+     s.s.set_context(&sources, score);
+ }
+ 
++/// One streaming pass only (on != 0): see `Session::set_single_pass`. Call before the first push.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_session_set_single_pass(s: *mut CSession, on: i32) {
++    // SAFETY: s is null or came from tinyasr_session_new.
++    if let Some(s) = unsafe { s.as_mut() } {
++        s.s.set_single_pass(on != 0);
++    }
++}
++
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn tinyasr_session_free(s: *mut CSession) {
+     if !s.is_null() {
+diff --git a/src/session.rs b/src/session.rs
+index 21ba657..8046ea5 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -88,6 +88,7 @@ pub struct Session<'m> {
+     last_frozen: Vec<(f64, String)>, // last few frozen words (end s, norm) to dedup late stream tail after freeze
+     committed: Vec<Vec<Word>>, // kept only when tinypar is set, to format with full context at finish()
+     ctx_graph: Option<crate::context::ContextGraph>, // context biasing for full-context re-decodes
++    single: bool, // one streaming pass only (see `set_single_pass`)
+ }
+ 
+ impl<'m> Session<'m> {
+@@ -140,9 +141,57 @@ impl<'m> Session<'m> {
+             last_frozen: Vec::new(),
+             committed: Vec::new(),
+             ctx_graph: None,
++            single: false,
+         })
+     }
+ 
++    /// One streaming pass and nothing else: no re-decodes, no VAD, no end-of-turn head, no audio kept. A word is
++    /// final (`Commit`) once the next one begins; the newest word is the `tail` of a `Partial`. About a third of the
++    /// work, always the same amount per second of audio, for a slow computer that must never fall behind.
++    pub fn set_single_pass(&mut self, on: bool) {
++        self.single = on;
++    }
++
++    /// Frames of the last 30 s are all that word timing looks back on.
++    fn single_frame(&mut self, fr: &[f32]) {
++        self.pos += FR;
++        self.vf.push(true);
++        if self.vf.len() > 1500 {
++            self.vf.drain(..750);
++            self.aud0 += 750 * FR;
++        }
++        let new = self.stream.accept(fr);
++        self.single_out(new, false);
++    }
++
++    fn single_out(&mut self, new: Vec<Token>, all: bool) {
++        if new.is_empty() && !all {
++            return;
++        }
++        self.stoks.extend(new);
++        let ws = self.stream_words();
++        let done = if all { ws.len() } else { ws.len().saturating_sub(1) };
++        if done > 0 {
++            let words = self.out(&ws[..done], ws[..done].iter().map(|w| w.w.clone()), self.last_end);
++            self.last_end = words.last().map_or(self.last_end, |w| w.end as f64);
++            self.ev.push(Event::Commit(words));
++            // only the newest word's own pieces stay (a word can begin with a bare "▁", which alone is no word yet)
++            let first = |t: &Token| self.m.asr.pieces.get(t.id as usize).is_some_and(|p| p.starts_with('▁'));
++            let k = if all {
++                self.stoks.len()
++            } else {
++                (0..self.stoks.len())
++                    .rev()
++                    .find(|&k| first(&self.stoks[k]) && !crate::text::words(&self.m.asr.pieces, &self.stoks[k..], 0.0).is_empty())
++                    .unwrap_or(0)
++            };
++            self.stoks.drain(..k);
++        }
++        let ws = self.stream_words();
++        let tail = self.out(&ws, ws.iter().map(|w| w.w.clone()), self.last_end);
++        self.ev.push(Event::Partial { open: Vec::new(), tail });
++    }
++
+     /// Bias full-context re-decodes toward rare / OOV words automatically extracted from prioritized raw text sources
+     /// `(text, weight)`. Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear.
+     pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
+@@ -202,6 +251,11 @@ impl<'m> Session<'m> {
+             self.frame(&rest);
+         }
+         self.finished = true;
++        if self.single {
++            let rest = self.stream.finish();
++            self.single_out(rest, true);
++            return core::mem::take(&mut self.ev);
++        }
+         if !self.skip_stream {
+             self.stream.finish();
+         }
+@@ -517,6 +571,9 @@ impl<'m> Session<'m> {
+ 
+     /// One 40 ms frame (the last one of the audio may be shorter; it is zero padded).
+     fn frame(&mut self, fr: &[f32]) {
++        if self.single {
++            return self.single_frame(fr);
++        }
+         let mut f = vec![0.0; FR as usize];
+         f[..fr.len()].copy_from_slice(fr);
+         self.aud.extend_from_slice(&f);

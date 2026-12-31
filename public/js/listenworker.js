@@ -1,0 +1,106 @@
+// Pneuma's own listener, off the page's main thread: a small speech model (vendor/listener) that runs on this
+// computer. The audio thread hands its 16 kHz chunks straight to this Worker (see AudioPipe in listener.js); each is
+// heard once, in one streaming pass, and the words go to the page. No audio leaves the computer, and once the files
+// are in the browser's cache it needs no internet.
+const BASE = new URL('../vendor/listener/', import.meta.url).href;
+const CACHE = 'pneuma-listener-1'; // a new engine or model: raise the number, the old files are dropped
+const now = () => performance.now() / 1000;
+
+let x = null, models = 0, loading = null; // the engine's exports, the loaded model
+let session = 0, heard = 0, base = Infinity;
+
+const mem = () => new Uint8Array(x.memory.buffer);
+const put = (b) => { const p = x.tinyasr_alloc(b.length); mem().set(b, p); return [p, b.length]; };
+const free = ([p, n]) => x.tinyasr_dealloc(p, n);
+const cstr = (s) => put(new TextEncoder().encode(`${s}\0`));
+function str(p) {
+  if (!p) return '';
+  const m = mem(); let e = p;
+  while (m[e]) e++;
+  return new TextDecoder().decode(m.slice(p, e));
+}
+
+async function file(name, onBytes) {
+  const url = BASE + name;
+  let cache = null;
+  try { cache = await caches.open(CACHE); } catch {} // private windows may refuse
+  const kept = await cache?.match(url);
+  if (kept) { const b = new Uint8Array(await kept.arrayBuffer()); onBytes(b.length); return b; }
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`the listener’s files couldn’t be downloaded (${r.status})`);
+  const parts = [];
+  for (const rd = r.body.getReader(); ;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    parts.push(value); onBytes(value.length);
+  }
+  const blob = new Blob(parts);
+  await cache?.put(url, new Response(blob)).catch(() => {}); // a full disk: it works, but downloads again next time
+  return new Uint8Array(await blob.arrayBuffer());
+}
+const unzip = async (...parts) => new Uint8Array(await new Response(new Blob(parts).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+
+const TOTAL = 36.3e6; // what the files come to, for the progress shown while they download
+async function load() {
+  for (const k of await caches.keys().catch(() => [])) if (k.startsWith('pneuma-listener-') && k !== CACHE) caches.delete(k);
+  let got = 0, shown = -1;
+  const onBytes = (n) => {
+    got += n;
+    const pct = Math.min(99, Math.floor((100 * got) / TOTAL));
+    if (pct !== shown) { shown = pct; postMessage({ type: 'loading', pct }); }
+  };
+  const [relaxed, a, b, vad] = await Promise.all([file('engine-relaxed.wasm', onBytes), file('en.bin.0', onBytes), file('en.bin.1', onBytes), file('vad.bin', onBytes)]);
+  // the faster build where the browser can run it (not Safari)
+  const wasm = WebAssembly.validate(relaxed) ? relaxed : await file('engine.wasm', () => {});
+  const [model, silero] = await Promise.all([unzip(a, b), unzip(vad)]);
+  x = (await WebAssembly.instantiate(wasm, { env: { now } })).instance.exports;
+  const m = put(model), v = put(silero), err = put(new Uint8Array(512));
+  models = x.tinyasr_load(m[0], m[1], v[0], v[1], err[0], 512);
+  const why = str(err[0]);
+  free(m); free(v); free(err);
+  if (!models) throw new Error(why || 'the speech model couldn’t be opened');
+}
+const ready = () => (loading ||= load().then(() => postMessage({ type: 'ready' }), (e) => { loading = null; postMessage({ type: 'failed', error: String(e.message || e) }); throw e; }));
+
+function begin(port) {
+  end();
+  const lang = cstr('en'), err = put(new Uint8Array(512));
+  session = x.tinyasr_session_new(models, lang[0], 0, 1, 1, err[0], 512);
+  const why = str(err[0]);
+  free(lang); free(err);
+  if (!session) { postMessage({ type: 'failed', error: why || 'the listener couldn’t start' }); return; }
+  x.tinyasr_session_set_single_pass(session, 1);
+  heard = 0; base = Infinity;
+  port.onmessage = (e) => { if (session) chunk(e.data); };
+}
+function chunk(pcm) {
+  const n = pcm.length, p = x.tinyasr_alloc(n * 4), f = new Float32Array(x.memory.buffer, p, n);
+  for (let i = 0; i < n; i++) f[i] = pcm[i] / 32768;
+  const ev = JSON.parse(str(x.tinyasr_session_push(session, p, n)) || '[]');
+  x.tinyasr_dealloc(p, n * 4);
+  heard += n / 16;
+  // the quickest chunk so far is "on time"; anything later than that is this computer falling behind
+  const late = performance.now() - heard;
+  base = Math.min(base, late);
+  say(ev, Math.round(late - base));
+}
+function say(ev, behind, last = false) {
+  const done = [];
+  let tail = null;
+  for (const e of ev) { if (e.type === 'commit') done.push(...e.words); else if (e.type === 'partial') tail = e.tail; }
+  postMessage({ type: 'words', done, tail, heard, behind, last });
+}
+function end() {
+  if (!session) return;
+  const ev = JSON.parse(str(x.tinyasr_session_finish(session)) || '[]');
+  x.tinyasr_session_free(session);
+  session = 0;
+  say(ev, 0, true);
+}
+
+onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'load') ready().catch(() => {});
+  else if (m.type === 'init') ready().then(() => begin(m.port)).catch(() => {});
+  else if (m.type === 'stop') end();
+};

@@ -81,6 +81,7 @@ Pick the listener in the console’s quick settings. Keys stay on the server; th
 
 | Listener | Key | Notes |
 | --- | --- | --- |
+| **Pneuma** | none | Runs in the browser on this computer (`js/listenworker.js`): a word shows about 0.7 s after it’s said, no audio leaves, and it keeps going without internet. 36 MB, downloaded when first picked and then kept by the browser. A verse can go up from its opening words (`js/opening.js`). Engine and licences: `public/vendor/listener`, built by `tools/listener/build.sh`. |
 | **AssemblyAI 3.6 Pro** (default) | `ASSEMBLYAI_API_KEY` | Streams live, a word shows about a second after it’s said. About 30¢ an hour. |
 | AssemblyAI 3.7 Agent / 3.7 Realtime | `ASSEMBLYAI_API_KEY` | Agent shows first words soonest (about 45¢ an hour). |
 | **Deepgram live** | `DEEPGRAM_API_KEY` | Streams live, about 26¢ an hour. |

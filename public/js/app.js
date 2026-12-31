@@ -12,7 +12,8 @@ import { startMeaningSearch, searchByMeaning, meaningSearchReady } from './meani
 import { initTelemetry, tagTelemetry, heardMark, newCheck, step as traceStep, endCheck, verseShown } from './telemetry.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
-import { ProListener, DeepgramListener, AssemblyAIListener, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
+import { buildOpenings, verseByOpening, OPENING_LIST, OPENING_SURE } from './opening.js';
+import { ProListener, DeepgramListener, AssemblyAIListener, PneumaListener, loadOwnListener, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
 import { searchAll, searchSongs, searchSlides, warmUp } from './lookup.js';
 import { findSongs, nameSong, songHeard, matches, songsOnline, setSongsOnline } from './lyrics.js';
 import { icon, paintIcons } from './icons.js';
@@ -552,6 +553,7 @@ function handleInterim(text) {
   interimTimer = setTimeout(() => handleText(`${tail} ${text}`, { interim: true, fresh: text }), endsOpenNumber(text) ? 1200 : 400);
   followAlong(text);
   quickQuote(text);
+  openingWords(text);
   meaningCheck(text);
   songFollow(text);
   nextCommand(text, ai.words, { interim: true });
@@ -641,6 +643,24 @@ function quickQuote(text) {
   }
   // a slower AI answer about what came before must not pull an older verse back over this one
   ingest([{ kind: 'verse', ref, confidence: 'high', heard: 'quoted' }], { onProject: () => { ai.lastProjectedSeq = ai.seq + 1; } });
+}
+
+// Opening words (js/opening.js): the verse goes up while he is still saying it. With Pneuma's own listener only, whose
+// words come sooner and rougher. A strong match goes up; a weaker one waits in Detected. On a recorded sermon the
+// wrong ones all scored under OPENING_SURE.
+function openingWords(text) {
+  if (!localMode() || !$('auto').checked) return;
+  const since = ai.words + countWords(text) - ai.projWords; // words since the screen last changed
+  if (since < 4) return;
+  const said = `${ai.finals.slice(-2).join(' ')} ${text}`.split(/\s+/).filter(Boolean).slice(-Math.min(14, since)).join(' ');
+  const a = verseByOpening(said, state.ctx);
+  if (!a || a.score < OPENING_LIST.score || a.lead < OPENING_LIST.lead) return;
+  const ref = fixJohn({ book: a.book, ch: a.ch, v1: a.v, v2: null }, said);
+  if (insideLive(ref) || readingLive(said)) return;
+  const sure = a.score >= OPENING_SURE.score && a.lead >= OPENING_SURE.lead;
+  const held = namedHold(ai.words + countWords(text));
+  ingest([{ kind: 'verse', ref, confidence: sure && !held ? 'high' : 'low', heard: sure && held ? 'opening words (he named another verse just now)' : 'opening words' }],
+    { onProject: () => { ai.lastProjectedSeq = ai.seq + 1; } });
 }
 
 // Follow along: the pastor keeps reading (or retelling) the verses after the one on screen.
@@ -1056,6 +1076,7 @@ function onFinal(text, { soft = false } = {}) {
     const found = handleText(`${tail} ${text}`, { fresh: text, open: soft });
     followAlong(text);
     quickQuote(text);
+    openingWords(text);
     addFinal(text, found, { soft });
   } finally { finalText = null; }
   tail = `${tail} ${text}`.trim().split(/\s+/).slice(-8).join(' '); // across short pieces: "so that we come back to the | verse 9"
@@ -1242,7 +1263,7 @@ function project(it, { auto = false } = {}) {
     engine: it.engine, confidence: it.aiConfidence ?? it.confidence, heard: it.heard || it.why, evidence: it.evidence } : { by: 'operator', did: 'picked from Detected' };
   // telemetry: a verse that went up by itself without the AI (a reference he named, the meaning check, "next verse")
   if (auto && !/^AI /.test(it.heard || '')) verseShown(lastHeard, { 'pneuma.verse': it.kind === 'verse' ? refLabel(it.ref) : it.id || '', 'pneuma.session': currentRecord()?.id || '',
-    'pneuma.by': /meaning/.test(it.heard || '') ? 'meaning check' : /next|previous/i.test(it.heard || '') ? 'next verse' : 'reference he named' });
+    'pneuma.by': /meaning/.test(it.heard || '') ? 'meaning check' : /opening words/.test(it.heard || '') ? 'opening words' : /next|previous/i.test(it.heard || '') ? 'next verse' : 'reference he named' });
   // the operator chose something: give them the screen for a while, even if the system thinks it heard better
   if (!auto) ai.operatorHoldUntil = Date.now() + OPERATOR_HOLD_MS;
   // whatever goes up (by him, the AI, or the operator's click) counts as shown: heard again later it never comes back
@@ -1294,6 +1315,7 @@ function projectReason(it, auto) {
   const h = it.heard || it.why || '';
   if (h === 'next') return 'he said “next”';
   if (h === 'quoted') return 'he quoted it word for word';
+  if (h === 'opening words') return 'he began to say it';
   if (h === 'reading on') return 'he read on';
   if (/^AI\b/.test(h)) return `AI understood it (${h.replace(/^AI\s*/, '')} sure)`;
   if (/meaning/.test(h)) return `matched what he said (${h})`;
@@ -1764,7 +1786,8 @@ let pro = null, voice = null;
 const liveKind = () => LISTENERS[$('listener').value]?.kind;
 const dgMode = () => liveKind() === 'deepgram' && ai.hasDeepgram;
 const asMode = () => liveKind() === 'assemblyai' && ai.hasAssembly;
-const liveMode = () => dgMode() || asMode();
+const localMode = () => liveKind() === 'local';
+const liveMode = () => dgMode() || asMode() || localMode();
 const proMode = () => liveMode() || (!liveKind() && ai.hasKey);
 
 async function startListening() {
@@ -1809,8 +1832,10 @@ async function startListening() {
       lease.onEnd = leaseEnded;
       if (r.left < 1800) notice(`${Math.max(1, Math.round(r.left / 60))} minutes of live listening left this month. Add hours in Account so it doesn’t switch to the free listener.`);
     } else if (r.reason === 'no_hours') {
-      freeMode = true;
+      freeMode = !localMode(); // Pneuma's own listener costs nothing: it carries on
       outOfHours(r.plan);
+    } else if (localMode() && navigator.onLine === false) {
+      // no internet: it listens anyway, without the AI
     } else {
       showError(r.reason === 'room_busy' ? `${r.room} is already listening: Someone is running it on another computer. Pick another room in Settings, or stop it there first.`
         : r.reason === 'rooms_full' ? `All rooms are busy: Your plan listens in ${r.rooms} room${r.rooms === 1 ? '' : 's'} at once${r.rooms === 1 ? '. Ministry listens in up to 4.' : '. Stop one first.'}`
@@ -1836,7 +1861,10 @@ async function startListening() {
     showError('No speech key found: add OPENROUTER_API_KEY=... to the .env file for Cohere Transcribe, then reload this page (Ctrl+Shift+R).');
     stopListening(); return;
   }
-  if (dgMode()) {
+  if (localMode()) {
+    // Pneuma's own listener: the words are worked out on this computer
+    if (!(await startOwnListener(heard))) return;
+  } else if (dgMode()) {
     // Deepgram live: stable words stream in as they settle (like AssemblyAI)
     pro = new DeepgramListener({
       onInterim: (t) => liveInterim(t),
@@ -1877,12 +1905,28 @@ async function startListening() {
   netWatch(true);
 }
 
+async function startOwnListener(heard) {
+  const mine = pro = new PneumaListener({
+    onInterim: (t) => liveInterim(t),
+    onFinal: (t, o) => liveFinal(t, o),
+    onLoading: (pct) => setStatus(pct ? `Getting the listener ready · ${pct}%` : 'Getting the listener ready', true),
+    onStatus: (s) => { if (s === 'connected') netSay('connected'); setStatus(`Listening · Pneuma, on this computer${s === 'connected' ? '' : ` · ${s}`}`, true); },
+    onSlow: (ms) => notify('warn', 'This computer is falling behind', `Words are ${(ms / 1000).toFixed(0)}s late. Close other programs, or pick another listener in quick settings.`, { key: 'slow' }),
+    onError: (msg) => { stopListening(); showError(new Error(msg), { context: 'The listener stopped', actions: [{ label: 'Start again', run: () => $('micBtn').click() }] }); },
+  });
+  try { await mine.start(heard); } catch (err) {
+    if (pro === mine) { showError(err, { context: 'Couldn’t start Pneuma’s listener', actions: [{ label: 'Try again', run: () => $('micBtn').click() }] }); stopListening(); }
+    return false;
+  }
+  return pro === mine; // false: stopped while it downloaded
+}
+
 /* ---------------- live hours: the free browser listener when they run out ---------------- */
 let freeMode = false;
 function outOfHours(plan) {
   const paid = plan === 'church' || plan === 'ministry';
   notify('warn', paid ? 'Live hours used up' : 'Free live hours used up',
-    `Pneuma switched to the free browser listener: spoken references still go up; quotes, paraphrases and word studies wait. ${paid ? 'Add hours' : 'Choose a plan'} in Account to switch back.`,
+    `${localMode() ? 'Pneuma keeps listening on this computer' : 'Pneuma switched to the free browser listener'}: spoken references still go up; quotes, paraphrases and word studies wait. ${paid ? 'Add hours' : 'Choose a plan'} in Account to switch back.`,
     { key: 'hours', sticky: true, actions: [{ label: paid ? 'Add hours' : 'See plans', run: () => go('account') }] });
 }
 async function startBrowserListener() {
@@ -1912,6 +1956,7 @@ async function leaseEnded(reason) {
     }
   }
   const was = lease.plan;
+  if (localMode()) { if (reason === 'no_hours') outOfHours(was); return; } // it needs no hours
   pro?.stop();
   pro = null;
   freeMode = true;
@@ -1925,7 +1970,7 @@ const net = { down: false, slow: 0, slowShown: false, lostAt: 0, lostShown: fals
 const OFFLINE_TEXT = 'Check the Wi-Fi or cable. Search, the Bible and verses you click keep working; listening and the AI wait until it’s back.';
 addEventListener('offline', () => {
   net.down = true;
-  notify('error', 'This computer is offline', OFFLINE_TEXT, { key: 'net', sticky: true });
+  notify('error', 'This computer is offline', localMode() ? 'Pneuma keeps listening on this computer: verses he names or begins to say still go up. The AI waits until the internet is back.' : OFFLINE_TEXT, { key: 'net', sticky: true });
 });
 addEventListener('online', () => {
   if (!net.down) return;
@@ -2133,8 +2178,16 @@ $('micBtn').onclick = () => {
 for (const [k, l] of Object.entries(LISTENERS)) $('listener').add(new Option(l.label, k));
 $('listener').onchange = () => {
   try { localStorage.setItem('pneuma-listener4', $('listener').value); } catch {}
+  readyOwnListener();
   if (listening) { stopListening(); startListening(); }
 };
+
+// picked: its files download now, not when the service starts
+function readyOwnListener() {
+  if (!localMode()) return;
+  loadOwnListener().catch((err) => console.warn('Pneuma’s listener:', err.message)); // said to the operator when they start it
+  setTimeout(buildOpenings, 300);
+}
 
 /* ---------------- search bar ---------------- */
 // One box for everything: references (with the Bible box's typing help and a look at the verses around), Bible text,
@@ -3244,5 +3297,6 @@ try { savedListener = localStorage.getItem('pneuma-listener4'); } catch {}
 $('listener').value = LISTENERS[savedListener] ? savedListener : DEFAULT_LISTENER;
 if ($('listener').value === 'deepgram' && !ai.hasDeepgram) $('listener').value = 'cohereNano';
 if (LISTENERS[$('listener').value]?.kind === 'assemblyai' && !ai.hasAssembly) $('listener').value = 'cohereNano';
+readyOwnListener();
 // The listener works in any modern browser.
 loadSession(); // picks up the slide, transcript, Detected queue and passage context from before an accidental refresh

@@ -2,6 +2,9 @@
 // speech-to-text model through the local server (OpenRouter), and hands back the text in order.
 
 export const LISTENERS = {
+  // Pneuma's own: a small speech model on this computer (js/listenworker.js). Tried on 3 minutes of a sermon (Dec 2026):
+  // a word shows ~0.7 s after it's said, ~10% of words differ from the transcript, never more than 0.1 s behind on a 2015 laptop.
+  pneuma: { label: 'Listener: Pneuma (on this computer, free)', kind: 'local' },
   deepgram: { label: 'Listener: Deepgram live (instant)', kind: 'deepgram' },
   // AssemblyAI, tried on a recorded sermon (Nov 2026): all three show a word ~0.9 s after it's said. 3.7 Agent's first
   // words come soonest and it reads about as well as 3.6 Pro; 3.7 Realtime misheard most ("goats and bulls" → "God and Bush").
@@ -141,8 +144,9 @@ const blobURL = (code) => URL.createObjectURL(new Blob([code], { type: 'applicat
 const clock = () => performance.timeOrigin + performance.now();
 
 class AudioPipe {
-  constructor({ chunkMs = 100, ringSec = 12, toMain = false, onChunk, onMessage, onClose, onReplayed }) {
-    Object.assign(this, { chunkMs, ringSec, toMain, onChunk, onMessage, onClose, onReplayed });
+  constructor({ chunkMs = 100, ringSec = 12, toMain = false, worker = null, onChunk, onMessage, onClose, onReplayed }) {
+    // worker: one that takes the audio itself instead of sending it off (Pneuma's own listener); it's kept when we stop
+    Object.assign(this, { chunkMs, ringSec, toMain, own: worker, onChunk, onMessage, onClose, onReplayed });
     this.ids = 0; this.waiting = new Map();
   }
 
@@ -174,10 +178,13 @@ class AudioPipe {
     mute.gain.value = 0;
     head.connect(this.node).connect(mute).connect(this.ctx.destination); // keeps the node running, silently
     this.filterHead = head;
-    const wurl = blobURL(SOCKET_WORKER);
-    this.worker = new Worker(wurl);
-    URL.revokeObjectURL(wurl);
-    this.worker.onmessage = (e) => this.handle(e.data);
+    if (this.own) this.worker = this.own;
+    else {
+      const wurl = blobURL(SOCKET_WORKER);
+      this.worker = new Worker(wurl);
+      URL.revokeObjectURL(wurl);
+      this.worker.onmessage = (e) => this.handle(e.data);
+    }
     const ch = new MessageChannel();
     this.node.port.postMessage({ port: ch.port1 }, [ch.port1]);
     this.worker.postMessage({ type: 'init', port: ch.port2, ringSec: this.ringSec, toMain: this.toMain }, [ch.port2]);
@@ -213,6 +220,7 @@ class AudioPipe {
     const w = this.worker;
     this.worker = null;
     if (!w) return;
+    if (this.own) { w.postMessage({ type: 'stop' }); return; }
     w.onmessage = null;
     w.postMessage({ type: 'stop', delayMs });
     setTimeout(() => w.terminate(), delayMs + 500);
@@ -863,6 +871,97 @@ export class AssemblyAIListener {
     this.tokens?.stop();
   }
 }
+
+/* ---------------- Pneuma's own listener, on this computer ---------------- */
+// The model and engine (36 MB) download once and stay in the browser's cache; the Worker is kept between starts, so
+// only the first start waits. It hears everything once: a word never changes after the next one has begun.
+let ownWorker = null, ownReady = null, ownLoaded = false, ownPct = 0, ownListener = null;
+const ownWaiting = new Set(); // told how far the download is
+export function loadOwnListener(onPct) {
+  if (onPct && !ownLoaded) { ownWaiting.add(onPct); onPct(ownPct); }
+  ownReady ||= new Promise((ok, fail) => {
+    ownWorker = new Worker(new URL('./listenworker.js', import.meta.url), { type: 'module' });
+    const failed = (msg) => { ownWorker?.terminate(); ownWorker = null; ownReady = null; ownLoaded = false; ownPct = 0; ownWaiting.clear(); ownListener?.lost(msg); fail(new Error(msg)); };
+    ownWorker.onmessage = ({ data: m }) => {
+      if (m.type === 'words') ownListener?.words(m);
+      else if (m.type === 'loading') { ownPct = m.pct; for (const f of ownWaiting) f(m.pct); }
+      else if (m.type === 'ready') { ownLoaded = true; ownWaiting.clear(); ok(); }
+      else if (m.type === 'failed') failed(m.error);
+    };
+    ownWorker.onerror = (e) => failed(e.message || 'the listener stopped');
+    ownWorker.postMessage({ type: 'load' });
+  });
+  return ownReady;
+}
+const BEHIND_MS = 3000; // this far behind for a while: the computer can't keep up
+export class PneumaListener {
+  constructor({ onInterim, onFinal, onStatus, onError, onSlow, onLoading }) {
+    Object.assign(this, { onInterim, onFinal, onStatus, onError, onSlow, onLoading });
+    this.running = false;
+    this.buffered = 0; // nothing is uploaded
+  }
+  async start(stream) {
+    this.running = true;
+    await loadOwnListener((pct) => { if (this.running) this.onLoading?.(pct); });
+    if (!this.running) return; // stopped while it downloaded
+    Object.assign(this, { open: [], tail: [], given: null, heard: 0, grewAt: 0, slow: 0 });
+    ownListener = this;
+    this.pipe = new AudioPipe({ chunkMs: 80, ringSec: 0, worker: ownWorker });
+    await this.pipe.start(stream);
+    if (!this.running) { this.pipe.stop(); return; }
+    this.onStatus?.('connected');
+  }
+  // m.done: words that are final now; m.tail: the newest word, which may still grow
+  words(m) {
+    if (!this.running || m.last) return; // (stop() has already handed everything over)
+    this.heard = m.heard;
+    const done = m.done.map(tidy);
+    // the newest word was handed over in a pause: here it is again, final
+    if (this.given !== null && done.length) { if (norm(done[0].text) === this.given) done.shift(); this.given = null; }
+    this.open.push(...done);
+    if (m.tail) { this.tail = this.given === null ? m.tail.map(tidy) : []; this.grewAt = m.heard; }
+    if (m.done.length || m.tail) {
+      const all = [...this.open, ...this.tail];
+      if (all.length) logListen('own', { text: all.slice(-12).map((w) => w.text).join(' '), heard: Math.round(m.heard), behind: m.behind });
+    }
+    this.settle(!!(done.length || m.tail));
+    this.slow = m.behind > BEHIND_MS ? this.slow + 1 : 0;
+    if (this.slow === 25) this.onSlow?.(m.behind);
+    if (m.heard - (this.saidAt || 0) >= 1000) { this.saidAt = m.heard; this.onStatus?.(m.behind > 500 ? `${(m.behind / 1000).toFixed(1)}s behind` : 'connected'); }
+  }
+  // words old enough go over as finished (the rest stay grey), never cut inside a spoken reference; in a pause, all
+  settle(changed) {
+    if (this.heard - this.grewAt > SETTLE_MS && (this.open.length || this.tail.length)) {
+      if (this.tail.length) this.given = norm(this.tail[this.tail.length - 1].text);
+      this.handOver([...this.open, ...this.tail]);
+      this.open = []; this.tail = [];
+      this.onInterim?.('');
+      return;
+    }
+    let k = 0;
+    while (k < this.open.length && this.open[k].end * 1000 <= this.heard - SETTLE_MS) k++;
+    k = safeCut([...this.open, ...this.tail].map((w) => w.text), k);
+    if (k >= SETTLE_MIN) { this.handOver(this.open.splice(0, k)); changed = true; }
+    if (changed) this.onInterim?.([...this.open, ...this.tail].map((w) => w.text).join(' '));
+  }
+  handOver(list) {
+    if (!list.length) return;
+    this.lagMs = Math.max(0, Math.round(this.heard - list[list.length - 1].end * 1000));
+    const text = list.map((w) => w.text).join(' ');
+    logListen('white', { text, own: true });
+    this.onFinal?.(text, { soft: !/[.?!]$/.test(text) });
+  }
+  lost(msg) { if (this.running) this.onError?.(msg); }
+  stop() {
+    if (!this.running) return;
+    this.running = false;
+    if (ownListener === this) ownListener = null;
+    if (this.open) this.handOver([...this.open, ...this.tail]);
+    this.pipe?.stop();
+  }
+}
+// its quotation marks are guesses («»), and it writes "John 1,9" for 1:9
+const tidy = (w) => ({ ...w, text: w.text.replace(/[«»„“”]/g, '').replace(/^(\d{1,3}),(\d{1,3})(?!\d)/, '$1:$2') });
 
 /* ---------------- the free browser listener (Chapel, or when a church's live hours run out) ---------------- */
 // The speech recognition built into Chrome, Edge and Safari: free and nothing to set up, but it hears the
