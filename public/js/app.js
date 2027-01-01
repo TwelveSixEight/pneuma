@@ -569,10 +569,45 @@ function writeRefs(text, { interim = false } = {}) {
   }
   const now = words.slice();
   for (const e of edits) now[e.at] = e.text;
+  for (const h of hits) {
+    const r = h.ref && notSure(h.ref);
+    if (!r) continue;
+    h.unsure = true;
+    const more = r.options.map(([ch, v1]) => ({ book: r.book, ch, v1, v2: null })).filter((o) => !sameVerse(o, h.ref) && !h.options.some((x) => sameVerse(x, o)));
+    h.options = [...more, ...h.options];
+  }
   if (!interim) for (const h of hits) if (h.options.length) {
     refs.waiting = [...refs.waiting, { hit: h, words: now.slice(0, h.end), said: now.slice(h.end) }].slice(-4);
   }
   return now.slice(n).filter(Boolean).join(' ');
+}
+// What the listener says of a number it has heard twice (js/numbers.js). Sure: the words already say that verse. Not sure
+// which of two it was: the verse is listed, and goes up once his next words are from one of them; a wrong verse on the
+// projector is worse than one a moment later.
+const NUMBER_KEPT_MS = 20000;
+let numbersHeard = [];
+function referenceHeard(r) {
+  const was = numbersHeard.find((x) => x.r.from === r.from), now = Date.now();
+  numbersHeard = [...numbersHeard.filter((x) => x !== was && now - x.at < NUMBER_KEPT_MS), { r, at: was?.at ?? now, done: was?.done }];
+  const mine = numbersHeard[numbersHeard.length - 1];
+  if (!r.closed || mine.done || r.kind !== 'book') return;
+  mine.done = true;
+  const ref = r.v ? { book: r.book, ch: r.ch, v1: r.v, v2: null } : null, label = ref && refLabel(ref);
+  if (ref && (!r.sure || (r.words && r.heard !== r.words.map((w) => w.text).join(' ')))) record.event('number', { heard: r.heard, verse: label, sure: r.sure, or: r.options.map(([ch, v1]) => refLabel({ book: r.book, ch, v1 })) });
+  // its book was white already, spelled as it sounded: the words can't say it, so it goes up from here
+  if (ref && r.sure && r.split) ingest([{ kind: 'verse', ref, confidence: 'high', heard: r.heard, again: false }], { onProject: () => { ai.lastProjectedSeq = ai.seq + 1; } });
+}
+const nameOnly = (book) => BOOKS[book].replace(/^\d /, '');
+/** the two or more verses a named one could be by its sound, or null when it is clear */
+function notSure(ref) {
+  const now = Date.now(), lately = numbersHeard.filter((x) => now - x.at < NUMBER_KEPT_MS);
+  for (const { r } of lately.reverse()) {
+    if (r.kind !== 'book') continue;
+    const mine = nameOnly(r.book) === nameOnly(ref.book) && r.ch === ref.ch && r.v === ref.v1;
+    if (mine && r.sure) return null;
+    if (!r.sure && (mine || (r.leave && (nameOnly(r.book) === nameOnly(ref.book) || ref.v1 === +(r.heard.match(/(\d+)\D*$/)?.[1] ?? -1))))) return r;
+  }
+  return null;
 }
 const verseWordsOf = (ref) => [passage([verseText(ref.book, ref.ch, ref.v1), ref.v1 < verseCount(ref.book, ref.ch) && verseText(ref.book, ref.ch, ref.v1 + 1)])];
 const sameVerse = (a, b) => !!a && !!b && a.book === b.book && a.ch === b.ch && a.v1 === b.v1;
@@ -582,8 +617,11 @@ function readOn(text, { final = false } = {}) {
     const said = [...w.said, ...text.split(/\s+/).filter(Boolean)].slice(0, REF_WAIT), to = readFrom(w.hit, said, verseWordsOf);
     if (final) w.said = said;
     if (!to) { if (final && said.length >= REF_WAIT) refs.waiting = refs.waiting.filter((x) => x !== w); continue; }
-    if (sameVerse(to, w.hit.ref)) { refs.waiting = refs.waiting.filter((x) => x !== w); continue; }
-    refIs(w, to, 'the words he read next are from it');
+    if (sameVerse(to, w.hit.ref)) {
+      refs.waiting = refs.waiting.filter((x) => x !== w);
+      if (!w.hit.unsure) continue;
+      numbersHeard = numbersHeard.filter((x) => notSure(to) !== x.r);
+    } else refIs(w, to, 'the words he read next are from it');
     ingest([{ kind: 'verse', ref: to, confidence: 'high', heard: `“${w.hit.heard}”, and he is reading it` }], { onProject: () => { ai.lastProjectedSeq = ai.seq + 1; } });
   }
 }
@@ -648,7 +686,14 @@ function handleInterim(text) {
     clearTimeout(interimTimer);
     interimSaid = said;
     // "Acts ten forty…" may still get its "three": a tens number at the end waits a little longer
-    interimTimer = setTimeout(() => handleText(`${tail} ${text}`, { interim: true, fresh: text }), endsOpenNumber(text) ? 1200 : 400);
+    // (in sermon heard, where the listener says how much: words delivered a moment late aren't a pause. "Acts 17, 4" went
+    // up 0.01 s before its "43")
+    const wait = endsOpenNumber(text) ? 1200 : 400, mine = pro, from = mine?.heard;
+    const go = () => {
+      if (from != null && pro === mine && mine.running && mine.heard - from < wait) { interimTimer = setTimeout(go, 50); return; }
+      handleText(`${tail} ${text}`, { interim: true, fresh: text });
+    };
+    interimTimer = setTimeout(go, wait);
   }
   followAlong(text);
   quickQuote(text);
@@ -944,7 +989,9 @@ function ingest(items, { allowAuto = true, onProject = () => {} } = {}) {
       if (why) it.waited = why;
       else if (it.older) it.waited = 'said before the verse now up';
     }
-    if ($('auto').checked && allowAuto && !autoDone && confident && !holding && !it.older && (his || Date.now() >= ai.operatorHoldUntil)) {
+    const doubt = it.kind === 'verse' && 'again' in it && notSure(it.ref);
+    if (doubt) it.waited = 'the number wasn’t clear: it goes up when he reads from it';
+    if ($('auto').checked && allowAuto && !autoDone && !doubt && confident && !holding && !it.older && (his || Date.now() >= ai.operatorHoldUntil)) {
       // "42 to 45" is up and he says "42" again: keep the range. Verses come newest first (the last one he said),
       // so when that one is already up, nothing older from the same breath may replace it ("chapter 3… verse 9…
       // go to verse 5": with 3:5 up, the 3:9 he mentioned before it stays in the list).
@@ -2076,10 +2123,13 @@ async function startListening() {
 }
 
 async function startOwnListener(heard) {
+  numbersHeard = []; // its clock starts again
   const mine = pro = new PneumaListener({
     onInterim: (t) => liveInterim(t),
     onFinal: (t, o) => liveFinal(t, o),
     onHeard: numberStands,
+    onReference: referenceHeard,
+    bookOpen: () => callCtx()?.book ?? null,
     onFix: verseFixed,
     onLoading: (pct) => setStatus(pct ? `Getting the listener ready · ${pct}%` : 'Getting the listener ready', true),
     onStatus: (s) => { if (s === 'connected') netSay('connected'); setStatus(`Listening · Pneuma, on this computer${s === 'connected' ? '' : ` · ${s}`}`, true); },

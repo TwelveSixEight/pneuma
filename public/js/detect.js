@@ -69,6 +69,8 @@ const CH_RE = new RegExp(String.raw`\bchapter\s+(\d+)(?:(?:\s+(?:and\s+)?(?:vers
 const CHV_RE = new RegExp(String.raw`(?<!verse\s)\b([2-9]|\d{2,3})\s+verse\s+(\d{1,3})${RANGE}\b`, 'g'); // not "verse 4 verse 4"
 // "we'll come back to the verse 1", "so that we come back to the verse 9": a verse for later, not now
 const LATER_RE = /\b(?:(?:will|ll|shall|going to|gonna)\s+(?:come|go|get|return)\s+(?:back\s+)?to|(?:so that|so|then|before|until|when)\s+we\s+(?:can\s+)?(?:come|go)\s+back\s+to)\s+(?:the\s+)?$/;
+// "Acts verse 43": the chapter wasn't heard. The verse is of that book, never of another one that is on screen
+const OF_BOOK_RE = new RegExp(String.raw`\b(${BOOK_RE})\s+$`);
 const VERSE_RE = new RegExp(String.raw`\b(?:verse|v)\s+(\d+)${RANGE}\b`, 'g');
 export const NEXT_RE = /\b(next verse|following verse|verse after that|next slide|(?:turn|move|go|push) (?:the verse |it |the slide )?forward)\b/;
 
@@ -182,6 +184,8 @@ export function detectReferences(text, ctx = null) {
       if (LATER_RE.test(t.slice(Math.max(0, m.index - 30), m.index))) continue; // "we'll come back to the verse 1" (later)
       const c = chapters.filter((x) => x.index < m.index).pop()?.ctx || at(m.index);
       if (!c) continue;
+      const of = t.slice(0, m.index).match(OF_BOOK_RE);
+      if (of && ALIASES.get(of[1]) !== c.book) continue;
       let ref = validate(c.book, c.ch, +m[1], m[2] ? +m[2] : null);
       if (!ref && +m[1] >= 20 && +m[1] <= 99) ref = validate(c.book, c.ch, 10 + Math.floor(+m[1] / 10), null);
       if (ref) found.push({ ref, confidence: ref.v1 === +m[1] ? 'high' : 'medium', heard: m[0], at: m.index });
@@ -196,10 +200,13 @@ export function detectReferences(text, ctx = null) {
 
 /** A reference ending on the newest word: may its number still be growing? Grey "verse 3" can turn out "verse 32", and "20"
  * "22"; but not "verse 7" of 1 John 1, which has 10 verses. Each longer number is tried as the whole call, so a range's end
- * ("5 to 1" → "5 to 10") and run-together numbers ("Acts 32" → "Acts 324") are judged the same way. */
+ * ("5 to 1" → "5 to 10") and run-together numbers ("Acts 32" → "Acts 324") are judged the same way. A bare "verse 4" may
+ * always grow: "verse 43" isn't in the chapter on screen, but he may have named another book the listener missed. So may a
+ * verse 2 to 7 of any chapter, half of a "thirty-two" or "thirteen" whose chapter was misheard (John 12:32 began as "2:3"). */
 export function mayGrow(text, r, ctx = null) {
   const t = normalize(text).trim(), n = t.match(/\d+$/)?.[0];
   if (!n) return false;
+  if (n.length === 1 && (/^v(?:erse)?\s+\d$/.test(r.heard) || (r.ref.v1 === +n && n >= 2 && n <= 7))) return true;
   const before = t.slice(0, -n.length), same = (a) => a.book === r.ref.book && a.ch === r.ref.ch && a.v1 === r.ref.v1 && a.v2 === r.ref.v2;
   const longer = [...'0123456789'].map((d) => n + d);
   if (n >= 20 && n % 10 === 0) for (let i = 1; i < 10; i++) longer.push(String(+n + i));

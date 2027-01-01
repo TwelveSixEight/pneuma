@@ -2,9 +2,11 @@
 // computer. The audio thread hands its 16 kHz chunks straight to this Worker (see AudioPipe in listener.js); each is
 // heard once, in one streaming pass, and the words go to the page. No audio leaves the computer, and once the files
 // are in the browser's cache it needs no internet.
+import { numberSpans, decide, written } from './numbers.js';
+
 const BASE = new URL('../vendor/listener/', import.meta.url).href;
 const CACHE = 'pneuma-listener-1'; // a new model: raise the number, the old files are dropped
-const ENGINE = '?4'; // a new engine: raise this one; the model, 34 of the 36 MB, stays
+const ENGINE = '?5'; // a new engine: raise this one; the model, 34 of the 36 MB, stays
 const now = () => performance.now() / 1000;
 
 let x = null, models = 0, loading = null; // the engine's exports, the loaded model
@@ -86,7 +88,7 @@ function begin(port, id) {
   // lost lines come back and as many words are right as before. At 0.7 it began to hear words in plain music.
   x.tinyasr_session_set_quiet_cost(session, 0.4, 40);
   if (hints) setHints(hints);
-  heard = 0; base = Infinity; tape = [];
+  heard = 0; base = Infinity; tape = []; recent = []; told = new Map(); sounded = new Map();
   port.onmessage = (e) => { if (session && from === port) chunk(e.data); };
 }
 // The words of the verse he is reading weigh a little more ("cleanses" over "clear sets"), as long as he says them: on a
@@ -116,7 +118,44 @@ function say(ev, behind, last = false) {
   const done = [];
   let tail = null;
   for (const e of ev) { if (e.type === 'commit') done.push(...e.words); else if (e.type === 'partial') tail = e.tail; }
-  postMessage({ type: 'words', run, done, tail, heard, behind, last });
+  postMessage({ type: 'words', run, done, tail, heard, behind, last, refs: last || !(done.length || tail) ? [] : references(done, tail || []) });
+}
+
+// The numbers of the references he says, heard again as verses only (js/numbers.js). A number is gone over each time more
+// of it has been heard, until the word after it: about 50 ms each, and only when he names a reference.
+let bible = null, place = null; // how many verses each chapter of each book has; the book he is in
+const RECENT = 28;
+let recent = [], told = new Map(), sounded = new Map();
+function references(done, tail) {
+  recent = [...recent, ...done].slice(-RECENT);
+  if (!bible) return [];
+  const words = [...recent, ...tail], out = [];
+  for (const s of numberSpans(words)) {
+    if (s.to < heard / 1000 - 4 || (recent.length === RECENT && s.at < 4)) continue; // (gone over already; the words before it are going)
+    const book = s.kind === 'chapter' ? place : s.book;
+    if (s.kind !== 'verse' && book == null) continue;
+    const counts = s.kind === 'verse' ? [176] : bible[book], until = Math.min(s.to, heard / 1000);
+    // the sound of the last moments is still on its way through the model: until it is in (a second), a result is only good
+    // for now
+    const got = Math.min(heard / 1000, until + 1).toFixed(2), key = `${s.kind}${book}@${s.from.toFixed(2)}-${until.toFixed(2)}/${got} ${words.slice(s.num, s.end).map((w) => w.text).join(' ')}`;
+    if (!told.has(key)) {
+      const t = performance.now(), sound = `${s.kind}${book}@${s.from.toFixed(2)}-${until.toFixed(2)}/${got}`; // the same stretch is gone over once
+      let ranked = sounded.get(sound);
+      if (!ranked) {
+        const p = x.tinyasr_alloc(counts.length * 4);
+        new Uint32Array(x.memory.buffer, p, counts.length).set(counts);
+        ranked = JSON.parse(str(x.tinyasr_session_refer(session, s.from, until, p, counts.length, s.kind === 'verse' ? 1 : 0, 5)) || '[]');
+        x.tinyasr_dealloc(p, counts.length * 4);
+        sounded.set(sound, ranked);
+        if (sounded.size > 20) sounded.delete(sounded.keys().next().value);
+      }
+      const d = decide(s, words, ranked, counts, until >= s.to), text = d && written(s, words, d);
+      told.set(key, d && { from: words[s.at].start, num: words[s.num].start, to: words[s.end - 1].start, heard: words.slice(s.at, s.end).map((w) => w.text).join(' '), kind: s.kind, book, sound: s.sound, closed: until >= s.to, ...d, words: text, ranked, ms: Math.round(performance.now() - t) });
+      if (told.size > 60) told.delete(told.keys().next().value);
+    }
+    if (told.get(key)) out.push(told.get(key));
+  }
+  return out;
 }
 function end() {
   // audio still queued from before a stop must not be heard by the next start
@@ -161,6 +200,8 @@ onmessage = (e) => {
   if (m.type === 'load') ready().catch(() => {});
   else if (m.type === 'init') ready().then(() => { if (m.run > stopped) begin(m.port, m.run); }).catch(() => {});
   else if (m.type === 'hints') setHints(m.lines);
+  else if (m.type === 'bible') bible = m.verses;
+  else if (m.type === 'place') place = m.book;
   else if (m.type === 'cut') { const c = cutTape(m.from, m.to); postMessage({ type: 'cut', id: m.id, ...c }, [c.pcm.buffer]); }
   else if (m.type === 'again') ready().then(() => again(m)).catch(() => {});
   else if (m.type === 'stop') { stopped = Math.max(stopped, m.run); if (m.run === run) end(); }

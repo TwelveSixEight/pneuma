@@ -1,5 +1,5 @@
 Pneuma's own listener runs on TinyASR (https://github.com/dkaraush/tinyasr, commit c2e03f2), Apache License 2.0
-(LICENSE.txt), engine and speech model. Changed by Pneuma: a single-pass mode, with a search that carries on between chunks, was added to the engine
+(LICENSE.txt), engine and speech model. Changed by Pneuma: a single-pass mode, with a search that carries on between chunks, and a second look at Bible references, were added to the engine
 (tools/listener/single-pass.patch). The model (en.bin.*: models/en-ru-uk.tzf.gz, cut in two) is unchanged; it was
 trained mainly on YODAS v3 (https://huggingface.co/datasets/espnet/yodas3, CC BY 3.0).
 vad.bin is Silero VAD (https://github.com/snakers4/silero-vad), MIT License, Copyright (c) 2020-present Silero Team.

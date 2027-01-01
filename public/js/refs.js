@@ -45,7 +45,7 @@ function bookBySound(w, n) {
 
 const LONG = NAMES.filter((x) => x.n && x.name.length > 7).map((x) => ({ ...x, say: ['', 'first', 'second', 'third'][x.n] + x.name }));
 /** the book named by the words ending just before `end` */
-function bookBefore(b, end) {
+export function bookBefore(b, end) {
   for (let n = Math.min(4, end); n >= 1; n--) {
     const w = b.slice(end - n, end), book = ALIASES.get(w.join(' '));
     if (book !== undefined) {

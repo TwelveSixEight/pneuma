@@ -2,7 +2,7 @@
 import { heardDifferently } from './again.js';
 import { hearOriginals } from './originals.js';
 import { readAlong, expected } from './reading.js';
-import { BOOKS } from './bible.js';
+import { BOOKS, chapterCount, verseCount } from './bible.js';
 
 export const LISTENERS = {
   // Pneuma's own: a small speech model on this computer (js/listenworker.js). Tried on two stretches of a sermon (31 Dec
@@ -782,8 +782,8 @@ const WORD_WAIT_MS = 3500;
 const LOOK_BACK = 40, READ_WINDOW = 14; // white words a verse just put up may still correct; words looked at together
 const BEHIND_MS = 3000; // this far behind for a while: the computer can't keep up
 export class PneumaListener {
-  constructor({ onInterim, onFinal, onStatus, onError, onSlow, onLoading, onFix, onHeard }) {
-    Object.assign(this, { onInterim, onFinal, onStatus, onError, onSlow, onLoading, onFix, onHeard });
+  constructor({ onInterim, onFinal, onStatus, onError, onSlow, onLoading, onFix, onHeard, onReference, bookOpen }) {
+    Object.assign(this, { onInterim, onFinal, onStatus, onError, onSlow, onLoading, onFix, onHeard, onReference, bookOpen });
     this.running = false;
     this.buffered = 0; // nothing is uploaded
   }
@@ -791,8 +791,10 @@ export class PneumaListener {
     this.running = true;
     await loadOwnListener((pct) => { if (this.running) this.onLoading?.(pct); });
     if (!this.running) return; // stopped while it downloaded
-    Object.assign(this, { open: [], tail: [], past: [], given: null, heard: 0, grewAt: 0, slow: 0, run: ++ownRuns, said: [], againTo: 0, asked: null, restUntil: 0 });
+    Object.assign(this, { open: [], tail: [], past: [], numbers: [], given: null, heard: 0, grewAt: 0, slow: 0, run: ++ownRuns, said: [], againTo: 0, asked: null, restUntil: 0 });
     ownListener = this;
+    ownWorker.postMessage({ type: 'bible', verses: BOOKS.map((_, b) => Array.from({ length: chapterCount(b) }, (_, c) => verseCount(b, c + 1))) });
+    this.place = null;
     this.pipe = new AudioPipe({ chunkMs: 80, ringSec: 0, worker: ownWorker, run: this.run });
     await this.pipe.start(stream);
     if (!this.running) { this.pipe.stop(); return; }
@@ -809,7 +811,7 @@ export class PneumaListener {
     if (!this.running || !this.past) return;
     let changed = false;
     for (let back = LOOK_BACK; back >= READ_WINDOW; back -= READ_WINDOW / 2) if (back - READ_WINDOW / 2 < this.past.length) changed = this.readAlong(back) || changed;
-    if (changed) this.onInterim?.([...this.open, ...this.tail].map((w) => w.text).join(' '));
+    if (changed) this.onInterim?.(this.asSaid([...this.open, ...this.tail]).map((w) => w.text).join(' '));
   }
   // "give all the prophets weakness that through his name" → "witness", with Acts 10:43 up. Words that have only just
   // turned white are put right as well (late): often the verse goes up a moment after he began it.
@@ -850,11 +852,14 @@ export class PneumaListener {
   words(m) {
     if (!this.running || m.last || m.run !== this.run) return; // (stop() has already handed everything over)
     this.heard = m.heard;
+    const open = this.bookOpen?.() ?? null;
+    if (open !== this.place) { this.place = open; ownWorker?.postMessage({ type: 'place', book: open }); }
     const done = m.done.map(tidy);
     // the newest word was handed over in a pause: here it is again, final
     if (this.given !== null && done.length) { if (norm(done[0].text) === this.given) done.shift(); this.given = null; }
     this.open.push(...done);
     if (m.tail) { this.tail = this.given === null ? m.tail.map(tidy) : []; this.grewAt = m.heard; }
+    for (const r of m.refs || []) this.reference(r);
     if (m.done.length || m.tail) {
       const all = [...this.open, ...this.tail];
       if (all.length) logListen('own', { text: all.slice(-12).map((w) => w.text).join(' '), heard: Math.round(m.heard), behind: m.behind });
@@ -867,6 +872,30 @@ export class PneumaListener {
     this.slow = m.behind > BEHIND_MS ? this.slow + 1 : 0;
     if (this.slow === 25) this.onSlow?.(m.behind);
     if (m.heard - (this.saidAt || 0) >= 1000) { this.saidAt = m.heard; this.onStatus?.(m.behind > 500 ? `${(m.behind / 1000).toFixed(1)}s behind` : 'connected'); }
+  }
+  // A reference whose number was heard again (js/numbers.js). The words are kept as heard: what is shown and handed over
+  // says the verse (asSaid), so a number still growing is never written over
+  reference(r) {
+    this.numbers = [...this.numbers.filter((x) => x.to < r.from - 0.001 || x.from > r.to + 0.001), r].slice(-8);
+    const all = [...this.open, ...this.tail], k = all.findIndex((w) => w.start >= r.from - 0.001);
+    // its book turned white before the number came, under another spelling: the transcript can't say it in one piece
+    const split = r.kind === 'book' && r.sound && (k < 0 || all[k].start > r.from + 0.001);
+    this.onReference?.({ ...r, split });
+  }
+  asSaid(list) {
+    for (const r of this.numbers) {
+      const within = (w) => w.start >= r.from - 0.001 && w.start <= r.to + 0.001, i = list.findIndex(within);
+      if (i < 0 || !r.words) continue;
+      let n = i;
+      while (n < list.length && within(list[n])) n++;
+      const old = list.slice(i, n), number = r.words.filter((w) => w.start >= r.num - 0.001);
+      if (old[old.length - 1].start < r.to - 0.001 || old[0].start > r.num + 0.001) continue; // only part of it is here
+      const now = old[0].start <= r.from + 0.001 ? r.words : old[0].start < r.num - 0.001 ? [{ ...old[0], text: r.words[r.words.length - number.length - 1].text }, ...number] : number;
+      const was = old.map((w) => w.text).join(' '), text = now.map((w) => w.text).join(' ');
+      if (was !== text && this.numberSaid !== was + text) { this.numberSaid = was + text; logListen('number', { heard: was, text, ms: r.ms, ranked: r.ranked.slice(0, 3) }); }
+      list = [...list.slice(0, i), ...now, ...list.slice(n)];
+    }
+    return list;
   }
   // words old enough go over as finished (the rest stay grey), never cut inside a spoken reference; in a pause, all
   settle(changed) {
@@ -883,11 +912,15 @@ export class PneumaListener {
     const word = this.open.findIndex((w) => /^words?$/.test(norm(w.text)) && w.end * 1000 > this.heard - WORD_WAIT_MS);
     if (word >= 0) k = Math.min(k, word);
     k = safeCut([...this.open, ...this.tail].map((w) => w.text), k);
+    // nor inside one put right: its name may hold ordinary words ("second is Salonians")
+    const all = [...this.open, ...this.tail];
+    for (const r of this.numbers) if (k > 0 && k < all.length && all[k - 1].start >= r.from - 0.001 && all[k].start <= r.to + 0.001) k = Math.max(0, all.findIndex((w) => w.start >= r.from - 0.001));
     if (k >= SETTLE_MIN) { this.handOver(this.open.splice(0, k)); changed = true; }
-    if (changed) this.onInterim?.([...this.open, ...this.tail].map((w) => w.text).join(' '));
+    if (changed) this.onInterim?.(this.asSaid([...this.open, ...this.tail]).map((w) => w.text).join(' '));
   }
   handOver(list) {
     if (!list.length) return;
+    list = this.asSaid(list);
     this.lagMs = Math.max(0, Math.round(this.heard - list[list.length - 1].end * 1000));
     this.past = [...this.past, ...list].slice(-LOOK_BACK);
     this.said = [...this.said, ...list].filter((w) => w.end * 1000 > this.heard - 30000);

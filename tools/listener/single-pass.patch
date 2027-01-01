@@ -1,5 +1,5 @@
 diff --git a/src/context.rs b/src/context.rs
-index b207410..8947672 100644
+index b207410..a9265ad 100644
 --- a/src/context.rs
 +++ b/src/context.rs
 @@ -83,6 +83,36 @@ impl ContextGraph {
@@ -39,11 +39,133 @@ index b207410..8947672 100644
      /// Build the Aho-Corasick automaton directly from token ID sequences (also used by unit tests).
      pub(crate) fn from_token_seqs(seqs: &[Vec<u32>], vocab_size: usize, score: f32) -> Self {
          let mut nodes = vec![Node { edges: Vec::new(), fail: 0, pending: 0.0, output: 0.0 }];
+@@ -595,3 +625,121 @@ mod tests {
+         assert_eq!(bpe.encode_word("Aviasales"), Some(vec![2, 3]));
+     }
+ }
++
++/// The verses a stretch of sound may name (`Stream::refer`): a graph of their letters, so the model may cut a number into
++/// pieces however it likes. Built from how many verses each chapter has; every way of saying one is in it: `4:32`,
++/// `4, 32`, `4 verse 32`, `chapter 4, verse 32`, `verse 32`, and a chapter alone.
++pub struct Only {
++    nodes: Vec<(Vec<(char, u16)>, u32)>, // (letter -> node), the verse that ends here: chapter << 16 | verse
++    pieces: Vec<(usize, Vec<char>)>,     // the pieces these texts can use (index in the output layer)
++}
++
++impl Only {
++    /// `verses[c - 1]`: how many verses chapter c has. `loose`: no chapter was named, `verse n` of any (chapter 0).
++    pub fn new(pieces: &[String], allowed: &[u32], verses: &[u32], loose: bool) -> Self {
++        let mut o = Only { nodes: vec![(Vec::new(), 0)], pieces: Vec::new() };
++        if loose {
++            let v = o.say(0, "▁verse▁");
++            o.numbers(v, verses.iter().copied().max().unwrap_or(0), 0);
++        } else {
++            let n = o.say(0, "▁");
++            let ch = o.say(n, "chapter▁");
++            let mut firsts: Vec<(u16, u16)> = Vec::new();
++            for (c, &many) in verses.iter().enumerate() {
++                let c = c as u32 + 1;
++                let num = c.to_string();
++                let at = o.say(n, &num);
++                o.nodes[at as usize].1 = c << 16;
++                let v = o.node();
++                o.numbers(v, many, c);
++                let gap = o.node(); // "4 32", "4 verse 32"
++                o.nodes[gap as usize].0 = o.nodes[v as usize].0.clone();
++                let w = o.say(gap, "verse");
++                o.nodes[w as usize].0.push(('▁', v));
++                for between in ["of▁the▁", "from▁the▁", "and▁the▁", "the▁", "and▁"] { // "chapter 2 of the verse 32"
++                    let b = o.say(gap, between);
++                    let to_verse = o.nodes[gap as usize].0.iter().find(|x| x.0 == 'v').map(|x| x.1);
++                    if let Some(n) = to_verse {
++                        if !o.nodes[b as usize].0.iter().any(|x| x.0 == 'v') {
++                            o.nodes[b as usize].0.push(('v', n));
++                        }
++                    }
++                }
++                let comma = o.node();
++                o.nodes[comma as usize].0.push(('▁', gap));
++                o.nodes[at as usize].0.extend([(':', v), ('.', v), ('▁', gap), (',', comma)]);
++                if num.len() == 1 {
++                    firsts.push((num.as_bytes()[0] as u16, at));
++                }
++            }
++            for (d, at) in firsts {
++                o.nodes[ch as usize].0.push((d as u8 as char, at));
++            }
++            if verses.len() == 1 { // "Jude 14", "Jude verse 14"
++                let v = o.say(n, "verse▁");
++                o.numbers(v, verses[0], 1);
++                o.numbers(n, verses[0], 1);
++            }
++        }
++        let used: Vec<char> = "▁0123456789:.,?chapterverseofmnd".chars().collect();
++        o.pieces = allowed.iter().enumerate().filter_map(|(i, &id)| {
++            let p: Vec<char> = pieces.get(id as usize)?.chars().collect();
++            (id != 0 && !p.is_empty() && p.iter().all(|c| used.contains(c))).then_some((i, p))
++        }).collect();
++        o
++    }
++
++    fn node(&mut self) -> u16 {
++        self.nodes.push((Vec::new(), 0));
++        (self.nodes.len() - 1).min(u16::MAX as usize) as u16
++    }
++
++    fn say(&mut self, mut at: u16, text: &str) -> u16 {
++        for c in text.chars() {
++            at = match self.nodes[at as usize].0.iter().find(|x| x.0 == c) {
++                Some(x) => x.1,
++                None => {
++                    let n = self.node();
++                    self.nodes[at as usize].0.push((c, n));
++                    n
++                }
++            };
++        }
++        at
++    }
++
++    fn numbers(&mut self, at: u16, many: u32, ch: u32) {
++        for v in 1..=many {
++            let n = self.say(at, &v.to_string());
++            self.nodes[n as usize].1 = ch << 16 | v;
++        }
++    }
++
++    fn walk(&self, at: u16, p: &[char]) -> Option<u16> {
++        let mut n = at;
++        for c in p {
++            let (kids, end) = &self.nodes[n as usize];
++            n = match kids.iter().find(|x| x.0 == *c) {
++                Some(x) => x.1,
++                None if *end != 0 && matches!(c, '.' | ',' | '?' | ':') => n, // a whole verse may be followed by a mark
++                None => return None,
++            };
++        }
++        Some(n)
++    }
++
++    /// The pieces that may come after `at`: (index in the output layer, where that leads).
++    pub fn after(&self, at: u16) -> impl Iterator<Item = (usize, u16)> + '_ {
++        self.pieces.iter().filter_map(move |(i, p)| self.walk(at, p).map(|n| (*i, n)))
++    }
++
++    pub fn next(&self, at: u16, i: usize) -> Option<u16> {
++        self.pieces.iter().find(|x| x.0 == i).and_then(|x| self.walk(at, &x.1))
++    }
++
++    /// (chapter, verse; 0: not named)
++    pub fn verse(&self, at: u16) -> Option<(u32, u32)> {
++        let v = self.nodes[at as usize].1;
++        (v != 0).then_some((v >> 16, v & 0xffff))
++    }
++}
 diff --git a/src/ffi.rs b/src/ffi.rs
-index 4d4f8cc..c7f4943 100644
+index 4d4f8cc..16b1d07 100644
 --- a/src/ffi.rs
 +++ b/src/ffi.rs
-@@ -486,6 +486,44 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
+@@ -486,6 +486,56 @@ pub unsafe extern "C" fn tinyasr_session_set_context(
      s.s.set_context(&sources, score);
  }
  
@@ -64,6 +186,18 @@ index 4d4f8cc..c7f4943 100644
 +    if let Some(s) = unsafe { s.as_mut() } {
 +        s.s.set_beam(beam.clamp(0, 16) as usize, settle.max(0) as u32);
 +    }
++}
++
++/// The verse named between `from` and `to` (seconds, as words are timed): `verses` holds how many verses each chapter of
++/// the book has; `loose`: only "verse n" was said. JSON, the likeliest first: [[chapter, verse, log-likelihood], ...].
++/// Valid until the next call on this session.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_session_refer(s: *mut CSession, from: f64, to: f64, verses: *const u32, n: usize, loose: i32, beam: i32) -> *const c_char {
++    let (Some(s), false) = (unsafe { s.as_mut() }, verses.is_null()) else { return core::ptr::null() };
++    let verses = unsafe { core::slice::from_raw_parts(verses, n) };
++    let heard = s.s.refer(from, to, verses, loose != 0, beam.max(1) as usize);
++    let list: Vec<String> = heard.iter().take(8).map(|((c, v), p)| format!("[{c},{v},{p:.2}]")).collect();
++    put(&mut s.out, &format!("[{}]", list.join(",")))
 +}
 +
 +/// Single pass with a beam only: `phrases`, one a line, that he may be about to say (see `Session::set_hints`).
@@ -89,7 +223,7 @@ index 4d4f8cc..c7f4943 100644
  pub unsafe extern "C" fn tinyasr_session_free(s: *mut CSession) {
      if !s.is_null() {
 diff --git a/src/model.rs b/src/model.rs
-index d9b2588..3c2124b 100644
+index d9b2588..8b58cc7 100644
 --- a/src/model.rs
 +++ b/src/model.rs
 @@ -1239,6 +1239,9 @@ impl Lstm {
@@ -112,7 +246,11 @@ index d9b2588..3c2124b 100644
          let id = id as usize;
          match self {
              Emb::F32(v, d) => out[..*d].copy_from_slice(&v[id * d..(id + 1) * d]),
-@@ -1306,6 +1312,7 @@ const TDT_MAX_SYM: usize = 5;
+@@ -1303,9 +1309,11 @@ impl IhCache {
+ /// Most zero-duration tokens on one frame in TDT greedy before it is forced on (the server scorer's max_sym).
+ const TDT_MAX_SYM: usize = 5;
+ 
++
  /// One beam-search hypothesis: decoder state, total log-probability, tokens, context graph state.
  #[derive(Clone)]
  pub struct Hyp {
@@ -120,7 +258,7 @@ index d9b2588..3c2124b 100644
      dec: Decoding,
      logp: f32,
      toks: Vec<Token>,
-@@ -2133,6 +2140,12 @@ impl Model {
+@@ -2133,6 +2141,12 @@ impl Model {
          crate::context::ContextGraph::from_phrases(&self.pieces, ids, phrases, score)
      }
  
@@ -133,11 +271,11 @@ index d9b2588..3c2124b 100644
      /// modified_beam_search (icefall beam_search.py): per frame, every hypothesis is extended by its log-softmax over the
      /// language's tokens; the `beam` best (hypothesis, token) pairs survive, blank keeping the text; at most one token
      /// per frame; hypotheses with the same tokens are merged (log-add). Continues from `hyps`.
-@@ -2218,16 +2231,50 @@ impl Model {
+@@ -2218,16 +2232,51 @@ impl Model {
          beam: usize,
          ctx: Option<&crate::context::ContextGraph>,
      ) -> Vec<Token> {
-+        let mut done = self.beam_tdt_from(dur, enc, t, lang, self.start_beam(lang), 0, beam, ctx, false, (0.0, 0));
++        let mut done = self.beam_tdt_from(dur, enc, t, lang, self.start_beam(lang), 0, beam, ctx, None, false, (0.0, 0));
 +        if let Some(cg) = ctx {
 +            for h in &mut done {
 +                h.logp += cg.finalize(h.ctx);
@@ -162,6 +300,7 @@ index d9b2588..3c2124b 100644
 +        frame0: u32,
 +        beam: usize,
 +        ctx: Option<&crate::context::ContextGraph>,
++        only: Option<&crate::context::Only>,
 +        stream: bool,
 +        quiet_cost: (f32, u32),
 +    ) -> Vec<Hyp> {
@@ -185,7 +324,7 @@ index d9b2588..3c2124b 100644
          // merge `hy` into `list` (log-add on equal text)
          let push = |list: &mut Vec<Hyp>, hy: Hyp| {
              if let Some(o) = list.iter_mut().find(|o| same(o, &hy)) {
-@@ -2240,14 +2287,23 @@ impl Model {
+@@ -2240,14 +2289,23 @@ impl Model {
          let mut buckets: Vec<Vec<Hyp>> = (0..t).map(|_| Vec::new()).collect();
          let mut done: Vec<Hyp> = Vec::new();
          if t == 0 {
@@ -211,21 +350,39 @@ index d9b2588..3c2124b 100644
          for i in 0..t {
              let mut cur = core::mem::take(&mut buckets[i]);
              for _round in 0..=TDT_MAX_SYM {
-@@ -2279,6 +2335,9 @@ impl Model {
+@@ -2279,6 +2337,14 @@ impl Model {
                  let (vn, dn) = (lgall.len() / nh, ldall.len() / nh);
                  for (hi, hy) in cur.iter().enumerate() {
                      lsm_into(&lgall[hi * vn..(hi + 1) * vn], &mut lt);
 +                    if quiet_cost.0 != 0.0 && (frame0 + i as u32).saturating_sub(hy.last) >= quiet_cost.1 {
 +                        lt.iter_mut().zip(&wordless).filter(|(_, w)| **w).for_each(|(v, _)| *v -= quiet_cost.0);
 +                    }
++                    if let Some(o) = only {
++                        let keep: Vec<(usize, f32)> = o.after(hy.ctx).map(|(j, _)| (j, lt[j])).collect();
++                        lt.iter_mut().zip(ids).filter(|(_, id)| **id != 0).for_each(|(v, _)| *v = f32::NEG_INFINITY);
++                        keep.into_iter().for_each(|(j, v)| lt[j] = v);
++                    }
                      lsm_into(&ldall[hi * dn..(hi + 1) * dn], &mut ld);
                      // this hypothesis' best `beam` (token, duration) pairs
                      let kk = beam.min(lt.len());
-@@ -2322,12 +2381,16 @@ impl Model {
+@@ -2305,6 +2371,9 @@ impl Model {
+                                 continue;
+                             }
+                             let score = hy.logp + biased + l;
++                            if score == f32::NEG_INFINITY {
++                                continue;
++                            }
+                             if cand.len() < beam || score.total_cmp(&cand.last().unwrap().0).is_gt() {
+                                 let pos = cand.iter().position(|c| score.total_cmp(&c.0).is_gt()).unwrap_or(cand.len());
+                                 cand.insert(pos, (score, k, d));
+@@ -2322,12 +2391,19 @@ impl Model {
                              if let Some(cg) = ctx {
                                  nh.ctx = cg.step(nh.ctx, id).0;
                              }
 -                            nh.toks.push(Token { id, frame: i as u32, logp: lt[k] });
++                            if let Some(o) = only {
++                                nh.ctx = o.next(nh.ctx, k).unwrap_or(nh.ctx);
++                            }
 +                            nh.toks.push(Token { id, frame: frame0 + i as u32, logp: lt[k] });
 +                            if !wordless.get(k).is_some_and(|w| *w) {
 +                                nh.last = frame0 + i as u32;
@@ -239,7 +396,7 @@ index d9b2588..3c2124b 100644
                              push(&mut done, nh);
                          } else {
                              push(&mut buckets[i + d], nh);
-@@ -2345,16 +2408,11 @@ impl Model {
+@@ -2345,16 +2421,11 @@ impl Model {
                  if i + 1 >= t { push(&mut done, hy) } else { push(&mut buckets[i + 1], hy) }
              }
          }
@@ -258,7 +415,7 @@ index d9b2588..3c2124b 100644
      }
  
      fn best(hyps: &[Hyp]) -> Vec<Token> {
-@@ -2513,7 +2571,10 @@ pub struct Decoding {
+@@ -2513,7 +2584,10 @@ pub struct Decoding {
  
  impl Decoding {
      fn new(m: &Model, lang: usize) -> Decoding {
@@ -270,7 +427,17 @@ index d9b2588..3c2124b 100644
          let n = m.lstm.as_ref().map_or(0, |l| l.hidden);
          let (mut h, mut c) = (vec![0.0; n], vec![0.0; n]);
          if let Some(l) = &m.lstm {  // training runs the LSTM over [blank] + labels: the start state has seen blank
-@@ -2547,6 +2608,11 @@ pub struct Stream<'m> {
+@@ -2528,6 +2602,9 @@ impl Decoding {
+ 
+ /// Feature frames per chunk window and per step: 2 * chunk + 13 (7 for the convolutions, 6 for ConvNeXt), and
+ /// 2 * chunk.
++/// How many encoder frames (40 ms) are kept for `Stream::refer`: 10 s.
++const HEARD: usize = 250;
++
+ pub struct Stream<'m> {
+     m: &'m Model,
+     lang: usize,
+@@ -2547,6 +2624,14 @@ pub struct Stream<'m> {
      pub keep_enc: bool,
      pub enc: Vec<f32>,
      zap_feats: Vec<f32>, // sliding fbank window for Zapformer live streaming
@@ -279,19 +446,23 @@ index d9b2588..3c2124b 100644
 +    quiet_cost: (f32, u32),
 +    hyps: Vec<Hyp>,
 +    hints: Option<crate::context::ContextGraph>,
++    heard: Vec<f32>, // the encoder's last frames (from frame `heard0`), for hearing a reference again (`refer`)
++    heard0: u32,
++    said: Vec<Token>, // the settled tokens of those frames
  }
  
  impl<'m> Stream<'m> {
-@@ -2586,7 +2652,7 @@ impl<'m> Stream<'m> {
+@@ -2586,7 +2671,8 @@ impl<'m> Stream<'m> {
              finished: false,
              keep_enc: false,
              enc: Vec::new(),
 -            zap_feats: Vec::new(),
 +            beam: 0, settle: 0, quiet_cost: (0.0, 0), hyps: Vec::new(), hints: None, zap_feats: Vec::new(),
++            heard: Vec::new(), heard0: 0, said: Vec::new(),
          }
      }
  
-@@ -2635,6 +2701,79 @@ impl<'m> Stream<'m> {
+@@ -2635,6 +2721,145 @@ impl<'m> Stream<'m> {
          out
      }
  
@@ -332,13 +503,79 @@ index d9b2588..3c2124b 100644
 +    }
 +
 +    fn decode(&mut self, enc: &[f32], te: usize, frame0: u32) -> Vec<Token> {
++        let d = if te == 0 { 0 } else { enc.len() / te };
++        self.heard.extend_from_slice(enc);
++        if d > 0 && self.heard.len() > 2 * HEARD * d {
++            let cut = self.heard.len() / d - HEARD;
++            self.heard.drain(..cut * d);
++            self.heard0 += cut as u32;
++            let h0 = self.heard0;
++            self.said.retain(|t| t.frame + 50 > h0);
++        }
++        let out = self.search_on(enc, te, frame0);
++        self.said.extend_from_slice(&out);
++        out
++    }
++
++    /// The same sound heard again as a verse only (`Only`), from frame `from` (the book's name ends there) to frame
++    /// `to`: [((chapter, verse), log-likelihood)], the likeliest first. Everything said before `from` is
++    /// taken as heard. Uses what the encoder already worked out, so it costs a few joiner steps and no audio.
++    pub fn refer(&self, from: u32, to: u32, verses: &[u32], loose: bool, beam: usize) -> Vec<((u32, u32), f32)> {
++        let m = self.m;
++        let Some(dur) = &m.dur else { return Vec::new() };
++        let d = self.joint_width();
++        let have = (self.heard.len() / d) as u32;
++        // everything written before it, to the end of the book's name: a last piece of that name ("…ans") written a moment
++        // later still belongs to it, or the number would have to explain its sound
++        let (mut before, mut from): (Vec<u32>, u32) = (Vec::new(), from);
++        for t in self.said.iter().chain(self.unsettled()) {
++            let p = m.pieces.get(t.id as usize).map_or("", |p| p.as_str());
++            if t.frame >= from && (t.frame > from + 6 || p.starts_with('▁') || !p.chars().any(char::is_alphabetic)) {
++                break;
++            }
++            before.push(t.id);
++            from = from.max(t.frame);
++        }
++        let (a, b) = (from.max(self.heard0) - self.heard0, to.min(self.heard0 + have).saturating_sub(self.heard0));
++        if b <= a {
++            return Vec::new();
++        }
++        let Some((_, ids)) = m.joiner.out.get(self.lang) else { return Vec::new() };
++        let trie = crate::context::Only::new(&m.pieces, ids, verses, loose);
++        let mut start = m.start_beam(self.lang);
++        before.drain(..before.len().saturating_sub(12));
++        for h in &mut start {
++            for &id in &before {
++                m.advance(&mut h.dec, id);
++            }
++        }
++        let enc = &self.heard[a as usize * d..b as usize * d];
++        let done = m.beam_tdt_from(dur, enc, (b - a) as usize, self.lang, start, 0, beam, None, Some(&trie), false, (0.0, 0));
++        let mut out: Vec<((u32, u32), f32)> = Vec::new();
++        for h in done {
++            if let Some(k) = trie.verse(h.ctx) {
++                match out.iter_mut().find(|x| x.0 == k) {
++                    Some(x) => x.1 = x.1.max(h.logp) + (1.0 + exp(-(x.1 - h.logp).abs())).ln(),
++                    None => out.push((k, h.logp)),
++                }
++            }
++        }
++        out.sort_by(|x, y| y.1.total_cmp(&x.1));
++        out
++    }
++
++    fn joint_width(&self) -> usize {
++        self.m.zap.as_ref().map_or_else(|| self.m.stacks.iter().map(|s| s.dim).max().unwrap_or(1), |z| z.enc_dim)
++    }
++
++    fn search_on(&mut self, enc: &[f32], te: usize, frame0: u32) -> Vec<Token> {
 +        let m = self.m;
 +        if self.beam < 2 {
 +            return m.greedy(enc, te, self.lang, &mut self.dec, frame0);
 +        }
 +        if let Some(dur) = &m.dur {
 +            let start = core::mem::take(&mut self.hyps);
-+            self.hyps = m.beam_tdt_from(dur, enc, te, self.lang, start, frame0, self.beam, self.hints.as_ref(), true, self.quiet_cost);
++            self.hyps = m.beam_tdt_from(dur, enc, te, self.lang, start, frame0, self.beam, self.hints.as_ref(), None, true, self.quiet_cost);
 +            self.hyps.sort_by(|a, b| b.logp.total_cmp(&a.logp));
 +            self.hyps.truncate(self.beam);
 +            for h in self.hyps.iter_mut().filter(|h| h.pending) {
@@ -371,7 +608,7 @@ index d9b2588..3c2124b 100644
      fn chunk(&mut self, feats: &[f32]) -> Vec<Token> {
          let m = self.m;
          let win = self.window();
-@@ -2665,7 +2804,8 @@ impl<'m> Stream<'m> {
+@@ -2665,7 +2890,8 @@ impl<'m> Stream<'m> {
                  self.enc.extend_from_slice(slice);
              }
              let frame0 = (self.chunks * out_step) as u32;
@@ -381,7 +618,7 @@ index d9b2588..3c2124b 100644
          }
          let Some(emb) = &m.embed else {
              return Vec::new();
-@@ -2689,7 +2829,7 @@ impl<'m> Stream<'m> {
+@@ -2689,7 +2915,7 @@ impl<'m> Stream<'m> {
              self.enc.extend_from_slice(&enc);
          }
          let frame0 = (self.chunks * t / 2) as u32;
@@ -391,7 +628,7 @@ index d9b2588..3c2124b 100644
  }
  
 diff --git a/src/session.rs b/src/session.rs
-index 21ba657..4eba17d 100644
+index 21ba657..1558faa 100644
 --- a/src/session.rs
 +++ b/src/session.rs
 @@ -88,6 +88,11 @@ pub struct Session<'m> {
@@ -406,7 +643,7 @@ index 21ba657..4eba17d 100644
  }
  
  impl<'m> Session<'m> {
-@@ -140,9 +145,95 @@ impl<'m> Session<'m> {
+@@ -140,9 +145,101 @@ impl<'m> Session<'m> {
              last_frozen: Vec::new(),
              committed: Vec::new(),
              ctx_graph: None,
@@ -461,6 +698,12 @@ index 21ba657..4eba17d 100644
 +        self.quiet_cost = (cost, after);
 +    }
 +
++    /// The verse named between `from` and `to` (seconds, as words are timed): see `Stream::refer`.
++    pub fn refer(&self, from: f64, to: f64, verses: &[u32], loose: bool, beam: usize) -> Vec<((u32, u32), f32)> {
++        let f = |s: f64| ((s + crate::text::lag()).max(0.0) * 25.0 + 0.5) as u32; // a word is written `lag` after it is said
++        self.stream.refer(f(from), f(to), verses, loose, beam)
++    }
++
 +    fn single_out(&mut self, new: Vec<Token>, all: bool) {
 +        let key = self.stream.unsettled().iter().fold(1u64, |h, t| h.wrapping_mul(1_000_003).wrapping_add(t.id as u64 + 1));
 +        if new.is_empty() && key == self.shown && !all {
@@ -502,7 +745,7 @@ index 21ba657..4eba17d 100644
      /// Bias full-context re-decodes toward rare / OOV words automatically extracted from prioritized raw text sources
      /// `(text, weight)`. Pass `score <= 0.0` for [`crate::DEFAULT_CONTEXT_SCORE`], or empty `sources` to clear.
      pub fn set_context(&mut self, sources: &[(&str, f32)], score: f32) {
-@@ -202,6 +293,11 @@ impl<'m> Session<'m> {
+@@ -202,6 +299,11 @@ impl<'m> Session<'m> {
              self.frame(&rest);
          }
          self.finished = true;
@@ -514,7 +757,7 @@ index 21ba657..4eba17d 100644
          if !self.skip_stream {
              self.stream.finish();
          }
-@@ -517,6 +613,9 @@ impl<'m> Session<'m> {
+@@ -517,6 +619,9 @@ impl<'m> Session<'m> {
  
      /// One 40 ms frame (the last one of the audio may be shorter; it is zero padded).
      fn frame(&mut self, fr: &[f32]) {
@@ -524,3 +767,21 @@ index 21ba657..4eba17d 100644
          let mut f = vec![0.0; FR as usize];
          f[..fr.len()].copy_from_slice(fr);
          self.aud.extend_from_slice(&f);
+diff --git a/src/text.rs b/src/text.rs
+index 6359e55..90618fa 100644
+--- a/src/text.rs
++++ b/src/text.rs
+@@ -202,11 +202,11 @@ pub fn spans(ws: &[W], mut from: f64, voiced: impl Fn(i64) -> Option<bool>) -> V
+ }
+ 
+ #[cfg(feature = "std")]
+-fn lag() -> f64 {
++pub(crate) fn lag() -> f64 {
+     std::env::var("TINYASR_LAG").ok().and_then(|v| v.parse().ok()).unwrap_or(LAG)
+ }
+ #[cfg(not(feature = "std"))]
+-fn lag() -> f64 {
++pub(crate) fn lag() -> f64 {
+     LAG
+ }
+ 
