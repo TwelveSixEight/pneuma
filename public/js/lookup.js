@@ -137,13 +137,19 @@ const ref = (book, ch, v1, v2 = null) => ({ kind: 'verse', ref: { book, ch, v1, 
 /* ---------------- verse text ---------------- */
 let verses = null; // [{ b, c, v, hay: ' normalized text ' }]
 let vocab = null;  // word → number of verses it's in
+let inVerses = null; // word → the verses it's in, so a search looks only at those and keeps up with the typing
 function buildVerses() {
   verses = [];
   vocab = new Map();
+  inVerses = new Map();
   for (let b = 0; b < BOOKS.length; b++) for (let c = 1; c <= chapterCount(b); c++) for (let v = 1; v <= verseCount(b, c); v++) {
     const hay = ' ' + norm(verseText(b, c, v)) + ' ';
+    for (const w of new Set(hay.trim().split(' '))) {
+      vocab.set(w, (vocab.get(w) || 0) + 1);
+      if (!inVerses.has(w)) inVerses.set(w, []);
+      inVerses.get(w).push(verses.length);
+    }
     verses.push({ b, c, v, hay });
-    for (const w of new Set(hay.trim().split(' '))) vocab.set(w, (vocab.get(w) || 0) + 1);
   }
 }
 // closest real KJV word for a typo ("rightousness" → righteousness)
@@ -187,6 +193,21 @@ function matchAt(hay, t) {
   return best;
 }
 
+// the verses that hold the term, found from the words the Bible uses (the same rules as matchAt)
+function versesWith(t) {
+  const ids = new Set();
+  for (const { f, free, whole } of t.forms) {
+    if (f.includes(' ')) { // "every man": two words, in that order
+      for (const id of inVerses.get(f.split(' ')[0]) || []) if (verses[id].hay.includes(` ${f} `)) ids.add(id);
+      continue;
+    }
+    for (const [w, list] of inVerses) {
+      if (w.startsWith(f) && (free || (whole ? w === f : ENDING.test(w.slice(f.length))))) for (const id of list) ids.add(id);
+    }
+  }
+  return ids;
+}
+
 function parseText(q) {
   const scope = { books: null, label: '' };
   const phrases = [], excl = [];
@@ -226,9 +247,12 @@ export function searchText(q, { ctx = null, limit = 60, scopeBook = null } = {})
   if (!terms.length && !phrases.length) return { items: [], total: 0 };
   const whole = words.length > 1 ? ' ' + words.join(' ') : null; // the words in order, as typed
 
+  const held = new Map(); // verse → how many of the terms it holds
+  for (const t of terms) for (const id of versesWith(t)) held.set(id, (held.get(id) || 0) + 1);
   const run = (need) => {
     const hits = [];
-    for (let id = 0; id < verses.length; id++) {
+    const ids = terms.length ? [...held].filter(([, n]) => n >= need).map(([id]) => id).sort((a, b) => a - b) : verses.keys();
+    for (const id of ids) {
       const vs = verses[id];
       if (scope.books && !scope.books(vs.b)) continue;
       const hay = vs.hay;

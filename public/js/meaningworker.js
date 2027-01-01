@@ -48,8 +48,23 @@ async function init() {
 async function search(texts, scopes) {
   const all = [];
   for (const t of texts) {
-    const q = (await embed((meta.query || '') + t, { pooling: meta.pooling, normalize: true })).data;
+    const q = await vector(t);
     all.push(scopes.map(({ limit = 8, lo = 0, hi = meta.count - 1 }) => nearest(q, limit, lo, hi)));
+  }
+  return all;
+}
+const said = new Map(); // text → its vector, for the last few: the same words are searched, then compared with the shortlist
+async function vector(t) {
+  if (!said.has(t)) said.set(t, (await embed((meta.query || '') + t, { pooling: meta.pooling, normalize: true })).data);
+  if (said.size > 12) said.delete(said.keys().next().value);
+  return said.get(t);
+}
+/** How near in meaning each of these verses is to each text, sims[text][verse] (0-1). */
+async function near(texts, ids) {
+  const all = [], D = meta.dims;
+  for (const t of texts) {
+    const q = await vector(t);
+    all.push(ids.map((id) => { let s = 0; for (let k = 0; k < D; k++) s += q[k] * vecs[id * D + k]; return +(s * scales[id]).toFixed(4); }));
   }
   return all;
 }
@@ -94,8 +109,9 @@ const ready = init();
 const judgeReady = ready.then(initJudge); // after the search: it is the one the first words need
 ready.then(() => postMessage({ ready: true }), (err) => postMessage({ failed: String(err?.message || err) }));
 judgeReady.then(() => postMessage({ judge: true }), (err) => postMessage({ noJudge: String(err?.message || err) }));
-onmessage = async ({ data: { id, texts, scopes, verses } }) => {
+onmessage = async ({ data: { id, texts, scopes, verses, ids } }) => {
   try {
+    if (ids) { await ready; postMessage({ id, scores: await near(texts, ids) }); return; }
     if (verses) { await judgeReady; postMessage({ id, scores: await weigh(texts, verses) }); return; }
     await ready; postMessage({ id, hits: await search(texts, scopes) }); }
   catch (err) { postMessage({ id, error: String(err?.message || err) }); }

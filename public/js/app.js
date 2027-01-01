@@ -1,7 +1,7 @@
 import { BOOKS, loadData, versePayload, addedRanges, strongsPayload, refLabel, verseCount, chapterCount, strongsEntry, verseText, loadTags, verseWords, wordVersePayload, meaningsOf, findWord, loadXrefs, xrefsOf, verseId, refOfId, isOT } from './bible.js';
-import { detectReferences, detectStrongs, FAMOUS, NEXT_RE, normalize, bookCue } from './detect.js';
+import { detectReferences, mayGrow, detectStrongs, FAMOUS, NEXT_RE, normalize, bookCue } from './detect.js';
 import { sayable } from './originals.js';
-import { decide, ENGINES, onScreenWords, anticipate, askWord, WORD_CUE, setPreachingNotes } from './ai.js';
+import { decide, MEANS, ENGINES, onScreenWords, anticipate, askWord, WORD_CUE, setPreachingNotes } from './ai.js';
 import * as store from './store.js';
 import * as scripture from './scripture.js';
 import { initNews, newsSeen } from './whatsnew.js';
@@ -12,12 +12,13 @@ import { flip } from './motion.js';
 import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus, signedIn, lease, startLease, stopLease, currentRoom, setRoom, addRoom, removeRoom } from './account.js';
 import { obChurch, obLook, obVerse, obReady, obDone, ACCENTS } from './onboard.js';
 import { notify, dismiss, showProblem } from './notify.js';
-import { startMeaningSearch, searchByMeaning, meaningSearchReady } from './meaning.js';
+import { startMeaningSearch, searchTyped, meaningSearchReady, meaningOfVerses } from './meaning.js';
 import { initTelemetry, tagTelemetry, heardMark, newCheck, step as traceStep, endCheck, verseShown } from './telemetry.js';
 import { buildSearchIndex, spokenTokens, searchVerses, buildMeaningIndex, meaningIndexReady, searchMeaningText } from './search.js';
 import { VERSIONS, loadYouVersion, inVersion, preload, prefetchNext, spokenVersion, versionKeyFor, verseInEvery } from './versions.js';
 import { buildOpenings, verseByOpening, OPENING_LIST, OPENING_SURE } from './opening.js';
 import { passage, swapWords } from './reading.js';
+import { swapAcross } from './again.js';
 import { hearReferences, editsFor, rewrite, readFrom } from './refs.js';
 import { DeepgramListener, AssemblyAIListener, PneumaListener, loadOwnListener, ownListenerWorks, BrowserListener, browserListenerWorks, LISTENERS, endsOpenNumber } from './listener.js';
 import { searchAll, searchSongs, searchSlides, warmUp } from './lookup.js';
@@ -537,7 +538,8 @@ function liveInterim(text) {
 }
 function liveFinal(text, { soft = false } = {}) {
   lastHeard = heardMark(pro?.lagMs);
-  clearTimeout(interimTimer);
+  clearTimeout(interimTimer); interimTimer = null;
+  dropGrowing();
   dropQueuedInterim();
   setInterim('');
   if (!text) return;
@@ -601,22 +603,53 @@ function refIs(w, ref, by) {
   }
   record.event('misheard', { heard: w.hit.heard, before: from, text: words.slice(w.hit.at).filter(Boolean).join(' '), verse: refLabel(ref), by });
 }
+// the reference that ends on the newest grey word, up now or as soon as its number can't grow any more
+function numberHeard(text) {
+  const all = `${tail} ${text}`, said = normalize(all).trim(), ctx = callCtx();
+  const last = /\d$/.test(said) && detectReferences(all, ctx).find((r) => r.ref.v1 && !r.passing && r.at != null && r.at + r.heard.trimEnd().length >= said.length);
+  const key = last && `${refLabel(last.ref)} ${ai.words}`;
+  if (growing && growing.key !== key) dropGrowing();
+  if (!last || growing) return;
+  const go = () => handleText(all, { interim: true, fresh: text, settled: false, atEnd: true });
+  if (!mayGrow(all, last, ctx)) { go(); return; }
+  // counted in sermon heard, not by the clock: words that come a little late can't beat the wait. (A listener that
+  // doesn't say how much it has heard: by the clock.)
+  const at = pro?.heard;
+  growing = at ? { key, go, until: at + GROW_MS } : { key, timer: setTimeout(go, GROW_MS) };
+  // its words in the version on screen are fetched meanwhile, so the wait isn't followed by another
+  if (version.key !== 'KJV') prefetchNext({ ...last.ref, v1: last.ref.v1 - 1, v2: null }, version.key, 1);
+}
+// this much of the sermon is heard, and the words in it are handled (or queued just before this)
+function numberStands(heard) {
+  if (!growing?.go || heard < growing.until) return;
+  setTimeout(() => { if (growing?.go && heard >= growing.until) { const { go } = growing; growing.go = null; go(); } }, 0);
+}
 // a finished sentence replaces its interim: never check the stale interim after it (a "next" in it would step twice)
 function dropQueuedInterim() { clearTimeout(queuedTimer); queuedTimer = null; queuedInterim = null; }
 
 // Mid-sentence detection. The listener streams "interim" words while the pastor talks.
-// A full reference ("John 3:16") fires at once; a bare chapter waits for another word after it,
-// so "John 3:1…" never fires before "…6" arrives. If the pastor pauses right after it, we fire after ~0.4s.
-let interimTimer = null;
+// A full reference goes up the moment its number is heard, still grey and still the last word, unless that number could
+// yet become another verse ("John 3:1" → "3:16"): then it has GROW_MS to do so (js/detect.js mayGrow). Over 32 stretches
+// of grey text the next digit always came one step of the listener later, 0.32 s. Everything else (a bare chapter, a word
+// study) waits for another word after it, or for 0.4 s without a new one.
+const GROW_MS = 320;
+let interimTimer = null, interimSaid = '', growing = null; // growing: { key, timer } the reference given that time
+function dropGrowing() { clearTimeout(growing?.timer); growing = null; }
 const spokenProj = { pos: null, at: 0 }; // where in the sermon the reference now on screen was said
 let tail = ''; // last few words of the previous piece: a reference is often split across two ("Song of" | "Solomon chapter five")
 function handleInterim(text) {
-  clearTimeout(interimTimer);
   ai.heardWords = ai.words + countWords(text);
   const words = text.trim().split(/\s+/);
   if (words.length > 1) handleText(`${tail} ${words.slice(0, -1).join(' ')}`, { interim: true, fresh: words.slice(0, -1).join(' '), settled: false, ahead: words[words.length - 1] });
-  // "Acts ten forty…" may still get its "three": a tens number at the end waits a little longer
-  interimTimer = setTimeout(() => handleText(`${tail} ${text}`, { interim: true, fresh: text }), endsOpenNumber(text) ? 1200 : 400);
+  numberHeard(text);
+  // the listener sends the same words again every 0.3 s while nothing new is said: that doesn't start the wait over
+  const said = normalize(text);
+  if (said !== interimSaid || !interimTimer) {
+    clearTimeout(interimTimer);
+    interimSaid = said;
+    // "Acts ten forty…" may still get its "three": a tens number at the end waits a little longer
+    interimTimer = setTimeout(() => handleText(`${tail} ${text}`, { interim: true, fresh: text }), endsOpenNumber(text) ? 1200 : 400);
+  }
   followAlong(text);
   quickQuote(text);
   openingWords(text);
@@ -754,7 +787,7 @@ function followAlong(text) {
   if (best) ingest([{ kind: 'verse', ref: { book: r.book, ch: r.ch, v1: best, v2: null }, confidence: 'high', heard: 'reading on' }]);
 }
 
-function handleText(text, { interim = false, fresh = text, settled = true, ahead = '', open = false } = {}) {
+function handleText(text, { interim = false, fresh = text, settled = true, ahead = '', open = false, atEnd = false } = {}) {
   if (!interim) askedVersion(fresh, text.slice(0, text.length - fresh.length));
   let items = [];
   // the words carried over from the last piece only complete a reference split across the cut ("Song of" |
@@ -786,10 +819,10 @@ function handleText(text, { interim = false, fresh = text, settled = true, ahead
     }
     // said again just now ("let's go back to Hebrews 10:4"), not just re-read from the end of the last piece
     const again = !interim && r.confidence === 'high' && normalize(fresh).includes(r.heard);
-    // An interim is only a guess at the words. A chapter change in the book already being preached is almost
-    // always a misheard number ("Isaiah sixty-one" → "Isaiah fifty-one") unless he is sending them there: let the
-    // finished words decide, so one bad guess can't anchor every bare "verse 4" after it to the wrong chapter.
-    if (interim && live && r.ref.v1 && r.ref.book === live.book && r.ref.ch !== live.ch && !MOVE_CUE.test(fresh)) continue;
+    // An interim is only a guess at the words. A chapter that sounds like the one being preached ("Isaiah sixty-one" →
+    // "Isaiah fifty-one") is almost always that one misheard, unless he is sending them there: let the finished words
+    // decide, so one bad guess can't anchor every bare "verse 4" after it to the wrong chapter.
+    if (interim && live && r.ref.v1 && r.ref.book === live.book && soundAlike(r.ref.ch, live.ch) && !MOVE_CUE.test(fresh)) continue;
     const pos = posOf(r);
     // The finished copy of earlier words can arrive after the grey words already put a newer verse up ("That's the
     // verse 1. Why the verse 4?": 4 went up mid-speech, then the finished "verse 1" pulled 1 back, then 4 again —
@@ -800,7 +833,7 @@ function handleText(text, { interim = false, fresh = text, settled = true, ahead
   // several verses in one breath: the one said last is where he's going ("So 1 John 1:9 can't mean that… come to
   // chapter 3, go to verse 5" → 1 John 3:5), so it goes first and is the one put on screen
   items.sort((x, y) => (y.at ?? -1) - (x.at ?? -1));
-  let words = detectStrongs(text, state.ctx);
+  let words = atEnd ? [] : detectStrongs(text, state.ctx);
   // If we clearly heard the word itself, drop weaker guesses; never flood the queue
   if (words.some((s) => s.score >= 8)) words = words.filter((s) => s.score >= 6);
   for (const s of words.slice(0, 3)) {
@@ -836,21 +869,21 @@ function handleText(text, { interim = false, fresh = text, settled = true, ahead
   // (wordSwapCheck: it reads him for exactly that). A sound or "original" near a word only says he may be: those go
   // to Detected and wake the reader now. With no verse up there is nothing to read against, and the card can go up.
   const inLive = (it) => it.kind === 'strongs' && live && verseHas(live, it.id);
-  if (items.some(inLive)) {
+  if (!atEnd && items.some(inLive)) {
     for (const it of items) if (inLive(it)) Object.assign(it, { confidence: 'low', waited: 'the word reader decides' });
     wakeWordReader(interim ? text : '');
   }
   // Partial speech can still change, so only act on it when we're sure; the final text catches the rest
-  if (interim) items = items.filter((it) => it.confidence === 'high');
+  if (interim) items = items.filter((it) => it.confidence === 'high' && (!atEnd || it.kind === 'verse')); // (atEnd: its last word may be half said, only the number counts)
   // still talking: a bare chapter with fewer than 2 words after it may still turn into a survey
   // ("Leviticus 4, 5" → ", 6 on to 21") or a range; it goes up once he's moved on, or after a short
   // pause (the 0.4s timer). A full reference ("John 3:16") goes up the instant it's heard.
   if (interim && !settled) {
     const said = normalize(text);
     const wordsAfter = (heard) => countWords(said.slice(said.lastIndexOf(heard) + heard.length));
-    // "Leviticus 4, 5" (two bare numbers, no "verse" or colon) may be the start of "4, 5, 6 on to 21": it waits too
-    const bare = (h) => /\d+ \d+$/.test(h) && !/[:.]|verse|chapter/.test(h);
-    items = items.filter((it) => it.kind !== 'verse' || ((it.ref.v1 && !bare(it.heard || '')) || !it.heard || wordsAfter(it.heard) >= 2));
+    // "Leviticus 4, 5" (two bare numbers in a row, no "verse" or colon) may be the start of "4, 5, 6 on to 21": it waits too
+    const bare = (h, r) => r.v1 === r.ch + 1 && /\d+ \d+$/.test(h) && !/[:.]|verse|chapter/.test(h);
+    items = items.filter((it) => it.kind !== 'verse' || ((it.ref.v1 && !bare(it.heard || '', it.ref)) || !it.heard || wordsAfter(it.heard) >= 2));
   }
   // "…from verse 5 to (verse)" with the rest still to come (grey words, or a piece cut mid-speech): the range ends
   // in what follows — showing 5 now would flash 5, then 5–9
@@ -1056,7 +1089,7 @@ async function runAI({ win, seq, heard }) {
   try {
     await Promise.all(engines.map(async (k) => {
       try {
-        const r = await decide(k, win, onScreen, ctx, { fallback: engines.length === 1, named, check });
+        const r = await decide(k, win, onScreen, ctx, { fallback: engines.length === 1, named, cue, check });
         if (r && !r.skipped) Object.assign(outcome, { 'pneuma.asked': true, [`pneuma.${k}.engine`]: r.engine, [`pneuma.${k}.ms`]: r.ms ?? null,
           [`pneuma.${k}.verse`]: r.verses?.[0] ? refLabel(r.verses[0].ref) : '', [`pneuma.${k}.confidence`]: r.verses?.[0]?.confidence ?? 0 });
         const shown = handleAIResult(r, seq, k, win, check);
@@ -1289,8 +1322,8 @@ function giveReading() {
 }
 // A word was put right from the verse: kept in the service's record with what was heard, and changed in the transcript
 // if it had already turned white.
-function verseFixed({ heard, text, late, before, after }) {
-  record.event('misheard', { heard, text, before, by: `the verse he is reading (${[...new Set([liveVerse(), reading.opening].filter(Boolean).map(refLabel))].join(' or ')})` });
+function verseFixed({ heard, text, late, before, after, again }) {
+  record.event('misheard', { heard, text, before, by: again ? 'heard again once he had finished' : `the verse he is reading (${[...new Set([liveVerse(), reading.opening].filter(Boolean).map(refLabel))].join(' or ')})` });
   if (!late) return;
   // found by the words around it, so another "work" nearby isn't touched
   const old = heard.split(/\s+/), lead = before.split(/\s+/).filter(Boolean).slice(-2);
@@ -1299,16 +1332,14 @@ function verseFixed({ heard, text, late, before, after }) {
   if (leads[1].join(' ') === leads[0].join(' ')) leads.pop();
   for (const l of leads) {
     record.fixLine(l, old, text);
-    for (let i = ai.finals.length - 1, n = 0; i >= 0 && n < 8; i--, n++) {
-      const now = swapWords(ai.finals[i], l, old, text);
-      if (now) { ai.finals[i] = now; break; }
-    }
+    const now = swapAcross(ai.finals, l, old, text);
+    if (now) ai.finals = now;
     if (fixWhite(l, old, text, after)) break;
   }
 }
 // the last place in the newest paragraphs where these words stand after those (marks between them don't count)
 function fixWhite(lead, heard, text, after) {
-  const ps = [...transcript.children].filter((p) => p.tagName === 'P' && !p.matches('.interim, .muted, .up, .ai')).slice(-12), words = [];
+  const ps = [...transcript.children].filter((p) => p.tagName === 'P' && !p.matches('.interim, .muted, .up, .ai')).slice(-40), words = [];
   for (const p of ps) {
     const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('.mark, .ts, time, button') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
     while (walk.nextNode()) for (const m of walk.currentNode.data.matchAll(/\S+/g)) words.push({ node: walk.currentNode, at: m.index, w: m[0] });
@@ -1395,8 +1426,14 @@ function meaningCheck(text, { final = false } = {}) {
   // matches). So the meaning check never puts a verse up itself: a clear match goes to Detected for the operator and
   // asks the AI to read his words now, instead of waiting for the next check.
   const strong = item.confidence === 'high';
-  record.event('meaning', { verse: refLabel(item.ref), score: Math.round((readyHit || a).score), expected: readyHit ? true : undefined, did: strong ? 'listed, AI asked now' : 'listed' });
-  ingest([{ kind: 'verse', ...item, confidence: 'low' }]);
+  // These matches are of words (the verse's own and its description's), and one rare word can be enough: the verse is
+  // listed only if its meaning is near what he said too.
+  const score = Math.round((readyHit || a).score), id = verseId(item.ref.book, item.ref.ch, item.ref.v1);
+  meaningOfVerses([words.slice(-12).join(' '), spoken], [id]).then((sims) => {
+    const near = sims ? Math.max(...sims.map(([s]) => s)) : 0, listed = near >= MEANS;
+    record.event('meaning', { verse: refLabel(item.ref), score, near, expected: readyHit ? true : undefined, did: `${listed ? 'listed' : 'not listed: another meaning'}${strong ? ', AI asked now' : ''}` });
+    if (listed) ingest([{ kind: 'verse', ...item, confidence: 'low' }]);
+  });
   if (strong && total > ai.checkedAt) { ai.checkedAt = total; scheduleAI(aiWindow(final ? '' : text), { final: true }); }
 }
 
@@ -2028,6 +2065,7 @@ async function startOwnListener(heard) {
   const mine = pro = new PneumaListener({
     onInterim: (t) => liveInterim(t),
     onFinal: (t, o) => liveFinal(t, o),
+    onHeard: numberStands,
     onFix: verseFixed,
     onLoading: (pct) => setStatus(pct ? `Getting the listener ready · ${pct}%` : 'Getting the listener ready', true),
     onStatus: (s) => { if (s === 'connected') netSay('connected'); setStatus(`Listening · Pneuma, on this computer${s === 'connected' ? '' : ` · ${s}`}`, true); },
@@ -2172,7 +2210,8 @@ function stopListening() {
   stopLease();
   freeMode = false;
   netWatch(false);
-  clearTimeout(interimTimer); // a held reference must not fire (and project) after stop
+  clearTimeout(interimTimer); interimTimer = null; // a held reference must not fire (and project) after stop
+  dropGrowing();
   dropQueuedInterim();
   pro?.stop();
   pro = null;
@@ -2456,7 +2495,6 @@ function byMeaning(q) {
   const words = text.split(/\s+/).filter((w) => /[a-z]/i.test(w));
   if (!['all', 'verse'].includes(omni.filter) || words.length < 2 || omni.groups.some((g) => g.key === 'ref')) return;
   const item = (h) => ({ kind: 'verse', ref: { book: h.book, ch: h.ch, v1: h.v, v2: null }, marks: [] });
-  const key = (h) => `${h.book}.${h.ch}.${h.v}`;
   const place = (items, note) => {
     omni.groups = omni.groups.filter((g) => g.key !== 'meaning');
     if (!items.length) return;
@@ -2470,12 +2508,9 @@ function byMeaning(q) {
   place(lexical.map(item), meaningSearchReady() ? '' : 'meaning model still loading');
   if (!meaningSearchReady()) return;
   meaningTimer = setTimeout(async () => {
-    const [[near] = [[]]] = await searchByMeaning([text], { limit: 12, minWords: 2, typed: true });
-    if (omni.q !== q || !near.length) return;
-    const seen = new Set(), items = [];
-    // vectors first (they read the whole sentence), then plain-meaning word matches they missed
-    for (const h of [...near, ...lexical]) if (!seen.has(key(h))) { seen.add(key(h)); items.push(item(h)); }
-    place(items.slice(0, 15), '');
+    const hits = await searchTyped(text, lexical, { still: () => omni.q === q });
+    if (!hits) return;
+    place(hits.map(item), '');
     keepSel(renderSearch);
   }, 180);
 }

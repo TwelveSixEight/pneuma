@@ -2,10 +2,10 @@
 // Gemini (default) reads the raw, often misheard transcript and works out what was meant from its own Bible
 // knowledge; local search results are passed along as hints. Jev (optional) can only choose among search results.
 // Every answer is checked against the local KJV/Strong's data before it can reach the screen.
-import { refLabel, verseText, strongsEntry, allStrongs, verseWords } from './bible.js';
+import { refLabel, verseText, verseId, strongsEntry, allStrongs, verseWords } from './bible.js';
 import { searchVerses, spokenTokens, searchMeaningText, meaningOf, searchChapter } from './search.js';
 import { detectReferences, detectStrongs, phon } from './detect.js';
-import { searchByMeaning, judgeVerses, verseJudgeProblem } from './meaning.js';
+import { searchByMeaning, judgeVerses, meaningOfVerses, verseJudgeProblem } from './meaning.js';
 import { step, request } from './telemetry.js';
 
 export const ENGINES = {
@@ -156,8 +156,27 @@ export async function weighVerses(win, cands, hits) {
   }
   const w = win.latest.split(/\s+/);
   const texts = [...new Set([w.slice(-12).join(' '), w.slice(-24).join(' '), w.join(' ')])];
-  const scores = await judgeVerses(texts, verses.map((v) => v.text));
-  return { verses, texts, scores };
+  const [scores, sims] = await Promise.all([judgeVerses(texts, verses.map((v) => v.text)),
+    meaningOfVerses(texts, verses.map(({ ref }) => verseId(ref.book, ref.ch, ref.v1)))]);
+  return { verses, texts, scores, sims };
+}
+// The judge was taught on web searches, so words in common win it over: "dominion over all the things he'd made" put
+// Judges 5:13 ("have dominion over the nobles") up, and "the spirit of man entered man's body" listed Acts 11:12. So
+// the verse must also MEAN what he says: how near its meaning is to his words (js/meaningworker.js near). On a service
+// of 1 Jan 2027, the verse he was on was 0.80 or nearer and mostly the nearest of all; words in common alone gave
+// 0.62 to 0.77. Further away than MEANS it isn't listed at all; short of MEANS_IT it can only be listed. In the
+// chapter he is preaching, or the book he just named, a little further will do.
+export const MEANS = 0.78;
+const MEANS_IT = 0.80, MEANS_HOME = 0.74, NEARNESS = 50;
+/** the one verse his words fit best, by both, or null: { ref, score, sure } (score: the judge's, moved by the meaning) */
+export function pick(verses, scores, sims, home = () => false) {
+  const nearness = verses.map((v, i) => Math.max(...sims.map((row) => row[i])));
+  const ranked = verses.map(({ ref }, i) => {
+    const sim = nearness[i], near = home(ref);
+    return { ref, sim, means: sim >= (near ? MEANS_HOME : MEANS), sure: sim >= (near ? MEANS_HOME : MEANS_IT),
+      score: Math.max(...scores.map((row) => row[i])) + (sim - MEANS_IT) * NEARNESS };
+  }).filter((x) => x.means).sort((a, b) => b.score - a.score);
+  return ranked.length ? { ...ranked[0], next: ranked[1]?.score } : null;
 }
 // The judge's number as the 0-1 the console works in (60% goes up, 45% in the passage he is preaching, 40% is listed).
 // From replaying a whole service (12 Dec 2026, 292 moments): the verse he was on scored mostly 6 to 11; talk on a theme
@@ -170,19 +189,20 @@ export function judged(score, next = -Infinity) {
   const c = 1 / (1 + Math.exp(-(score - JUDGE_SURE) / JUDGE_SPREAD - Math.log(0.6 / 0.4)));
   return score - next < JUDGE_TIE ? Math.min(c, 0.44) : c;
 }
-async function askLocal(win, cands, hits) {
+async function askLocal(win, cands, hits, home) {
   const t = Date.now();
-  const { verses, scores } = await weighVerses(win, cands, hits);
-  if (!scores) {
+  const { verses, scores, sims } = await weighVerses(win, cands, hits);
+  if (!scores || !sims) {
     if (verseJudgeProblem()) throw new Error(`this computer can't run the verse judge: ${verseJudgeProblem()}`);
     return { skipped: true }; // still loading, or nothing to weigh
   }
-  const ranked = verses.map((v, i) => ({ ref: v.ref, score: Math.max(...scores.map((row) => row[i])) })).sort((a, b) => b.score - a.score);
-  const [top, next] = ranked;
+  const top = pick(verses, scores, sims, home);
+  if (!top) return { ms: Date.now() - t, verse: null, word: null };
   const live = win.liveRef, onScreen = (r) => live && r.book === live.book && r.ch === live.ch && r.v1 >= live.v1 && r.v1 <= (live.v2 || live.v1);
   const now = Math.max(-Infinity, ...verses.flatMap((v, i) => (onScreen(v.ref) ? scores.slice(0, 2).map((row) => row[i]) : []))); // his last 24 words
   if (now >= JUDGE_SURE - JUDGE_STAY && now >= top.score - JUDGE_STAY) return { ms: Date.now() - t, verse: null, word: null };
-  return { ms: Date.now() - t, verse: { ref: top.ref, confidence: judged(top.score, next?.score) }, word: null };
+  const confidence = judged(top.score, top.next);
+  return { ms: Date.now() - t, verse: { ref: top.ref, confidence: top.sure ? confidence : Math.min(confidence, 0.44), sim: top.sim }, word: null };
 }
 
 /* ---------------- Jev: Choice over candidates + companion Noul ---------------- */
@@ -436,7 +456,7 @@ export async function meaningHits(said, named = null) {
 }
 
 /** Runs one AI decision. Falls back to Gemini if Jev is unavailable. */
-export async function decide(engineKey, win, onScreen, ctx, { fallback = true, named = null, check = null } = {}) {
+export async function decide(engineKey, win, onScreen, ctx, { fallback = true, named = null, cue = null, check = null } = {}) {
   const engine = ENGINES[engineKey];
   if (!engine || engine.kind === 'off') return null;
   if (win.latest.split(/\s+/).length < 3) return { skipped: true }; // "amen", "hallelujah"
@@ -446,7 +466,7 @@ export async function decide(engineKey, win, onScreen, ctx, { fallback = true, n
   t = Date.now();
   const cands = buildCandidates(win, ctx, onScreen, named, { hits, inCh });
   step(check, 'pneuma.search', 'word search + options', t, Date.now(), { 'pneuma.options': cands.verses.length, 'pneuma.strong': cands.strong });
-  if (engine.kind === 'local') return { ...await askLocal(win, cands, [...hits, ...inCh]), engine: engine.label };
+  if (engine.kind === 'local') return { ...await askLocal(win, cands, [...hits, ...inCh], (r) => (!!ctx && r.book === ctx.book && r.ch === ctx.ch) || (!!cue && r.book === cue.book)), engine: engine.label };
   // Jev can only choose among the verses the searches offer. When none fits well it is not asked, except when he is
   // plainly calling for a verse ("there's a verse that Jesus spoke…", "you know that verse?"): then the model that
   // knows the whole Bible is asked, since his words may share nothing with the KJV's ("now all that I know I've told

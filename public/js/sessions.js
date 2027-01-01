@@ -10,7 +10,7 @@ import { notify, showProblem } from './notify.js';
 import { ask } from './confirm.js';
 import { enter, flip } from './motion.js';
 import { uiScale, placePopover } from './scale.js';
-import { swapWords } from './reading.js';
+import { swapAcross } from './again.js';
 
 const CUR = 'pneuma-current-session';
 const CLOSING = 'pneuma-closing-sessions';
@@ -211,13 +211,11 @@ export const record = {
   },
   // a word of the last few lines, put right after it was written down (what was heard is kept in `events`)
   fixLine(lead, heard, text) {
-    for (const l of (cur?.lines || []).slice(-10).reverse()) {
-      const now = swapWords(l.text, lead, heard, text);
-      if (!now) continue;
-      l.text = now;
-      dirty = true; keepLocal(); changed();
-      return;
-    }
+    const last = (cur?.lines || []).slice(-40), now = swapAcross(last.map((l) => l.text), lead, heard, text);
+    if (!now) return;
+    last.forEach((l, i) => { l.text = now[i]; });
+    cur.lines = cur.lines.filter((l) => l.text);
+    dirty = true; keepLocal(); changed();
   },
   mic(on) {
     if (on && !micAt) { micAt = Date.now(); touch(); }

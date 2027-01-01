@@ -10,6 +10,8 @@ const now = () => performance.now() / 1000;
 let x = null, models = 0, loading = null; // the engine's exports, the loaded model
 let session = 0, heard = 0, base = Infinity;
 let hints = ''; // what he may be about to say, a phrase a line (setHints)
+let tape = []; // the last TAPE_S seconds of audio, [chunk, when it began (ms)], for hearing a stretch again (again())
+const TAPE_S = 32;
 let run = 0, from = null; // which start of the listener this is, and the port its audio comes through
 
 const mem = () => new Uint8Array(x.memory.buffer);
@@ -84,7 +86,7 @@ function begin(port, id) {
   // lost lines come back and as many words are right as before. At 0.7 it began to hear words in plain music.
   x.tinyasr_session_set_quiet_cost(session, 0.4, 40);
   if (hints) setHints(hints);
-  heard = 0; base = Infinity;
+  heard = 0; base = Infinity; tape = [];
   port.onmessage = (e) => { if (session && from === port) chunk(e.data); };
 }
 // The words of the verse he is reading weigh a little more ("cleanses" over "clear sets"), as long as he says them: on a
@@ -102,6 +104,8 @@ function chunk(pcm) {
   for (let i = 0; i < n; i++) f[i] = pcm[i] / 32768;
   const ev = JSON.parse(str(x.tinyasr_session_push(session, p, n)) || '[]');
   x.tinyasr_dealloc(p, n * 4);
+  tape.push([pcm, heard]);
+  while (tape[0][1] < heard - TAPE_S * 1000) tape.shift();
   heard += n / 16;
   // the quickest chunk so far is "on time"; anything later than that is this computer falling behind
   const late = performance.now() - heard;
@@ -124,11 +128,40 @@ function end() {
   say(ev, 0, true);
 }
 
+// A stretch he has finished, heard again in full by a second copy of this Worker: live, each word is settled half a second
+// after it is said; here the words before AND after it help ("he says he's black lenses as" → "Jesus' blood cleansers
+// us"). On 10 minutes of a sermon (8 stretches) 345 wrong words became 272. Same model and engine, nothing more to
+// download, and off this Worker so the live words never wait for it.
+function cutTape(fromMs, toMs) {
+  const parts = tape.filter(([c, at]) => at + c.length / 16 > fromMs && at < toMs);
+  const pcm = new Int16Array(parts.reduce((n, [c]) => n + c.length, 0));
+  let o = 0;
+  for (const [c] of parts) { pcm.set(c, o); o += c.length; }
+  return { pcm, at: parts[0]?.[1] ?? fromMs };
+}
+function again({ id, pcm, at }) {
+  const t = performance.now(), n = pcm.length, lang = cstr('en'), err = put(new Uint8Array(512)), words = [];
+  const f = x.tinyasr_file_new(models, lang[0], 4, err[0], 512);
+  free(lang); free(err);
+  if (f) {
+    const p = x.tinyasr_alloc(n * 4), a = new Float32Array(x.memory.buffer, p, n);
+    for (let i = 0; i < n; i++) a[i] = pcm[i] / 32768;
+    x.tinyasr_file_push(f, p, n);
+    x.tinyasr_dealloc(p, n * 4);
+    x.tinyasr_file_finish(f);
+    for (let s; (s = str(x.tinyasr_file_next(f)));) words.push(...JSON.parse(s).map((w) => ({ text: w.text, start: w.start + at / 1000, end: w.end + at / 1000 })));
+    x.tinyasr_file_free(f);
+  }
+  postMessage({ type: 'again', id, words, ms: Math.round(performance.now() - t) });
+}
+
 let stopped = 0; // a start stopped before it got going (the model was still loading) never begins
 onmessage = (e) => {
   const m = e.data;
   if (m.type === 'load') ready().catch(() => {});
   else if (m.type === 'init') ready().then(() => { if (m.run > stopped) begin(m.port, m.run); }).catch(() => {});
   else if (m.type === 'hints') setHints(m.lines);
+  else if (m.type === 'cut') { const c = cutTape(m.from, m.to); postMessage({ type: 'cut', id: m.id, ...c }, [c.pcm.buffer]); }
+  else if (m.type === 'again') ready().then(() => again(m)).catch(() => {});
   else if (m.type === 'stop') { stopped = Math.max(stopped, m.run); if (m.run === run) end(); }
 };

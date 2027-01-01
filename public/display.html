@@ -98,7 +98,7 @@
   .logo-screen .lead { margin-top: 5cqh; font-style: normal; }
   #frame * { --u: max(1cqw, calc(1cqh * 16 / 9)); }
   #stage { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center;
-    padding: 8cqh 7.5cqw 6cqh; box-sizing: border-box; transition: opacity .35s ease; }
+    padding: 8cqh 7.5cqw 6cqh; box-sizing: border-box; transition: opacity .12s ease; }
   #stage.hidden { opacity: 0; }
   /* the scripture reference: book in italic accent, chapter:verse upright, version small; no dash */
   .ref { display: flex; align-items: baseline; gap: .45em; font-family: var(--serif); font-size: calc(3.2 * var(--u)); line-height: 1; margin-bottom: 3.6cqh; }
@@ -614,7 +614,7 @@
         fit(stage.querySelector('.senses'), Math.round(frameW() * 0.025), 14);
       }
       stage.classList.remove('hidden');
-    }, STILL ? 0 : 200);
+    }, STILL ? 0 : 90);
   }
 
   // A picture or video from the console's Media library. Every TV plays the video from where the console says it is:

@@ -1,4 +1,5 @@
 // Listeners. PneumaListener hears on this computer; DeepgramListener and AssemblyAIListener stream to a service.
+import { heardDifferently } from './again.js';
 import { hearOriginals } from './originals.js';
 import { readAlong, expected } from './reading.js';
 import { BOOKS } from './bible.js';
@@ -742,6 +743,7 @@ export function loadOwnListener(onPct) {
     const failed = (msg) => { ownWorker?.terminate(); ownWorker = null; ownReady = null; ownLoaded = false; ownPct = 0; ownWaiting.clear(); ownListener?.lost(msg); fail(new Error(msg)); };
     ownWorker.onmessage = ({ data: m }) => {
       if (m.type === 'words') ownListener?.words(m);
+      else if (m.type === 'cut') secondWorker?.postMessage({ type: 'again', id: m.id, pcm: m.pcm, at: m.at }, [m.pcm.buffer]);
       else if (m.type === 'loading') { ownPct = m.pct; for (const f of ownWaiting) f(m.pct); }
       else if (m.type === 'ready') { ownLoaded = true; ownWaiting.clear(); ok(); }
       else if (m.type === 'failed') failed(m.error);
@@ -752,13 +754,36 @@ export function loadOwnListener(onPct) {
   });
   return ownReady;
 }
+// The second hearing (js/again.js): another copy of the same Worker, from the files already kept, started once he is being
+// heard. If it fails, the live words carry on without it.
+// Paused: it only tidies the transcript a few seconds later, so it never puts a verse up sooner, and it takes up to half a core.
+const SECOND_HEARING = false;
+let secondWorker = null, secondReady = false, secondOff = !SECOND_HEARING;
+function startSecond() {
+  if (secondWorker || secondOff) return;
+  secondWorker = new Worker(new URL('./listenworker.js', import.meta.url), { type: 'module' });
+  secondWorker.onmessage = ({ data: m }) => {
+    if (m.type === 'ready') secondReady = true;
+    else if (m.type === 'again') ownListener?.heardAgain(m);
+    else if (m.type === 'failed') stopSecond(m.error);
+  };
+  secondWorker.onerror = (e) => stopSecond(e.message);
+  secondWorker.postMessage({ type: 'load' });
+}
+function stopSecond(why) {
+  console.warn('second hearing off:', why);
+  secondWorker?.terminate();
+  secondWorker = null; secondReady = false; secondOff = true;
+}
+const AGAIN_MS = 12000, AGAIN_LEAST = 8000, AGAIN_MOST = 24000; // he doesn't pause: a stretch this long, cut at his widest gap
+const AGAIN_BEFORE = 2000, AGAIN_AFTER = 600; // heard with it, for the words at its ends
 let ownRuns = 0; // each start has a number: words of the one before, still on their way, aren't this one's
 const WORD_WAIT_MS = 3500;
 const LOOK_BACK = 40, READ_WINDOW = 14; // white words a verse just put up may still correct; words looked at together
 const BEHIND_MS = 3000; // this far behind for a while: the computer can't keep up
 export class PneumaListener {
-  constructor({ onInterim, onFinal, onStatus, onError, onSlow, onLoading, onFix }) {
-    Object.assign(this, { onInterim, onFinal, onStatus, onError, onSlow, onLoading, onFix });
+  constructor({ onInterim, onFinal, onStatus, onError, onSlow, onLoading, onFix, onHeard }) {
+    Object.assign(this, { onInterim, onFinal, onStatus, onError, onSlow, onLoading, onFix, onHeard });
     this.running = false;
     this.buffered = 0; // nothing is uploaded
   }
@@ -766,12 +791,13 @@ export class PneumaListener {
     this.running = true;
     await loadOwnListener((pct) => { if (this.running) this.onLoading?.(pct); });
     if (!this.running) return; // stopped while it downloaded
-    Object.assign(this, { open: [], tail: [], past: [], given: null, heard: 0, grewAt: 0, slow: 0, run: ++ownRuns });
+    Object.assign(this, { open: [], tail: [], past: [], given: null, heard: 0, grewAt: 0, slow: 0, run: ++ownRuns, said: [], againTo: 0, asked: null, restUntil: 0 });
     ownListener = this;
     this.pipe = new AudioPipe({ chunkMs: 80, ringSec: 0, worker: ownWorker, run: this.run });
     await this.pipe.start(stream);
     if (!this.running) { this.pipe.stop(); return; }
     this.onStatus?.('connected');
+    startSecond();
   }
   /** what to compare his words with by sound (js/originals.js): the Greek/Hebrew behind the verse on screen, and its English */
   setOriginals(expect, plain) { this.expect = expect; this.plain = plain; }
@@ -805,6 +831,7 @@ export class PneumaListener {
     for (const w of fresh) {
       const late = isWhite(w), i = now.indexOf(w);
       logListen('verse', { heard: w.heard, text: w.text, late });
+      if (late) this.resaid(w);
       this.onFix?.({ heard: w.heard, text: w.text, late, before: now.slice(Math.max(0, i - 3), i).map((x) => x.text).join(' '), after: now[i + 1]?.text || '' });
     }
     this.past = [...this.past.slice(0, from), ...now.filter(isWhite), ...(older ? whites.slice(READ_WINDOW) : [])];
@@ -834,6 +861,9 @@ export class PneumaListener {
     }
     if (done.length) { this.readAlong(); this.hearOriginals(); }
     this.settle(!!(done.length || m.tail));
+    this.onHeard?.(m.heard);
+    if (this.asked) this.worst = Math.max(this.worst, m.behind);
+    else if (m.behind < 300) this.hearAgain();
     this.slow = m.behind > BEHIND_MS ? this.slow + 1 : 0;
     if (this.slow === 25) this.onSlow?.(m.behind);
     if (m.heard - (this.saidAt || 0) >= 1000) { this.saidAt = m.heard; this.onStatus?.(m.behind > 500 ? `${(m.behind / 1000).toFixed(1)}s behind` : 'connected'); }
@@ -860,9 +890,53 @@ export class PneumaListener {
     if (!list.length) return;
     this.lagMs = Math.max(0, Math.round(this.heard - list[list.length - 1].end * 1000));
     this.past = [...this.past, ...list].slice(-LOOK_BACK);
+    this.said = [...this.said, ...list].filter((w) => w.end * 1000 > this.heard - 30000);
     const text = list.map((w) => w.text).join(' ');
     logListen('white', { text, own: true });
     this.onFinal?.(text, { soft: !/[.?!]$/.test(text) });
+  }
+  // a white word put right since: the second hearing mustn't change it back
+  resaid(w) {
+    const i = this.said.findIndex((x) => x.start >= w.start - 0.01);
+    this.said = this.said.filter((x) => x.start < w.start - 0.01 || x.start >= w.end);
+    if (i >= 0) this.said.splice(i, 0, w);
+  }
+  // He paused, or has gone on for 12 s: what he said since the last time is heard again in full, in the background
+  hearAgain() {
+    if (!secondReady || this.asked || performance.now() < this.restUntil) return;
+    let from = this.againTo;
+    const fresh = this.said.filter((w) => w.start * 1000 >= from);
+    if (fresh.length < 2) return;
+    const last = fresh[fresh.length - 1], paused = !this.open.length && !this.tail.length;
+    from = Math.max(from, fresh[0].start * 1000 - 100, last.end * 1000 - AGAIN_MOST);
+    let to = last.end * 1000 + 100;
+    if (!paused) {
+      if (last.end * 1000 - from < AGAIN_MS) return;
+      let widest = -1;
+      fresh.forEach((w, i) => {
+        const next = fresh[i + 1];
+        if (!next || w.end * 1000 - from < AGAIN_LEAST || next.start - w.end <= widest) return;
+        widest = next.start - w.end; to = ((w.end + next.start) / 2) * 1000;
+      });
+    }
+    this.asked = { id: `${this.run}.${Math.round(from)}`, from, to };
+    this.worst = 0;
+    ownWorker?.postMessage({ type: 'cut', id: this.asked.id, from: from - AGAIN_BEFORE, to: to + AGAIN_AFTER });
+  }
+  heardAgain({ id, words, ms }) {
+    const ask = this.asked;
+    if (!this.running || ask?.id !== id) return; // of a start before this one
+    this.asked = null; this.againTo = ask.to;
+    // at most half of one core; and where the live words fell behind meanwhile, this computer is busy: each time that
+    // happens it waits twice as long, up to two minutes, so the live words come first
+    this.wait = this.worst > 500 ? Math.min(120000, Math.max(ms, this.wait || 0) * 2) : ms;
+    this.restUntil = performance.now() + this.wait;
+    const within = (w) => { const mid = ((w.start + w.end) / 2) * 1000; return mid >= ask.from && mid < ask.to; };
+    const live = this.said.filter(within), fresh = words.map(tidy).filter((w) => within(w) && norm(w.text));
+    if (!live.length || !fresh.length) return;
+    const changes = heardDifferently(live, fresh, isNumberish);
+    logListen('again', { ms, sec: +((ask.to - ask.from) / 1000).toFixed(1), changed: changes.length });
+    for (const c of changes) this.onFix?.({ heard: c.heard, text: c.text, late: true, before: c.before, after: c.after, again: true });
   }
   lost(msg) { if (this.running) this.onError?.(msg); }
   stop() {

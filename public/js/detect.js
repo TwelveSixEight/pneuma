@@ -194,6 +194,18 @@ export function detectReferences(text, ctx = null) {
   return found.filter((f) => f.ref.v1 || !found.some((g) => g !== f && g.ref.v1 && g.ref.book === f.ref.book && g.ref.ch === f.ref.ch));
 }
 
+/** A reference ending on the newest word: may its number still be growing? Grey "verse 3" can turn out "verse 32", and "20"
+ * "22"; but not "verse 7" of 1 John 1, which has 10 verses. Each longer number is tried as the whole call, so a range's end
+ * ("5 to 1" → "5 to 10") and run-together numbers ("Acts 32" → "Acts 324") are judged the same way. */
+export function mayGrow(text, r, ctx = null) {
+  const t = normalize(text).trim(), n = t.match(/\d+$/)?.[0];
+  if (!n) return false;
+  const before = t.slice(0, -n.length), same = (a) => a.book === r.ref.book && a.ch === r.ref.ch && a.v1 === r.ref.v1 && a.v2 === r.ref.v2;
+  const longer = [...'0123456789'].map((d) => n + d);
+  if (n >= 20 && n % 10 === 0) for (let i = 1; i < 10; i++) longer.push(String(+n + i));
+  return longer.some((x) => detectReferences(before + x, ctx).some((f) => f.at === r.at && f.ref.v1 && !same(f.ref)));
+}
+
 /* ---------------- Strong's (Hebrew / Greek word studies) ---------------- */
 
 // Famous word-study terms preachers say out loud. Spoken form → Strong's ids.
