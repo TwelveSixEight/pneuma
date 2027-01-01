@@ -25,6 +25,14 @@ const STEPS = [
     text: 'Exactly what the congregation sees. <b>Prev</b> and <b>Next</b> step through the verses (or say “next” out loud), and the bin clears the screen.',
   },
   {
+    el: '#verseBtn', title: 'Choose how verses look',
+    text: 'Pick a template for scripture, then set where the reference, the version and the verse numbers go, and what’s behind the words.',
+  },
+  {
+    el: '.dock [data-dock="media"]', title: 'Videos and pictures, ready to use',
+    text: 'Your own, and an <b>online library</b> of moving backgrounds and free videos. Click one to put it on the screen.',
+  },
+  {
     el: '#openDisplay', title: 'Show it on the TV',
     text: 'Press this to send the slides to the church TV or projector: pick a screen plugged into this computer, or open the projector link on another one.',
   },

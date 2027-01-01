@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PUBLIC = os.path.join(ROOT, "public")  # the web app itself (also what Cloudflare serves)
@@ -106,6 +106,74 @@ def make_tls_context():
 
 
 TLS_CONTEXT = make_tls_context()
+
+
+# ---- the online library (Media tab): free videos and pictures. src/stock.js does the same for the hosted site and
+# explains the sources; keep the two alike.
+STOCK_UA = "church-projection/1.0"
+STOCK_HOSTS = {"upload.wikimedia.org", "videos.pexels.com", "images.pexels.com"}
+STOCK_CACHE = {}
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None  # a file is only ever fetched from the hosts above, never from where they point
+
+
+STOCK_OPEN = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=TLS_CONTEXT))
+
+
+def stock_allowed(u):
+    try:
+        x = urlparse(u)
+        return x.scheme == "https" and x.netloc in STOCK_HOSTS  # netloc: no port, no user name
+    except ValueError:
+        return False
+
+
+def stock_plain(s):
+    return " ".join(re.sub(r"<[^>]*>", "", str(s or "")).split())
+
+
+def stock_name(s):
+    return re.sub(r"\.[a-z0-9]{2,4}$", "", re.sub(r"^File:", "", stock_plain(s)), flags=re.I).replace("_", " ")[:90]
+
+
+def stock_pexels(d, kind):
+    if kind == "image":
+        return [{"id": f"pexels-{p['id']}", "kind": kind, "name": stock_name(p.get("alt")) or "Photo", "url": p["src"]["large2x"], "thumb": p["src"]["medium"],
+                 "w": p["width"], "h": p["height"], "credit": p.get("photographer", ""), "license": "Pexels", "page": p["url"]} for p in d.get("photos", [])]
+    out = []
+    for v in d.get("videos", []):
+        files = sorted((f for f in v.get("video_files", []) if f.get("file_type") == "video/mp4" and f.get("width") and stock_allowed(f["link"])), key=lambda f: f["width"])
+        best = [f for f in files if f["width"] <= 1920][-1:]
+        if not best:
+            continue
+        slug = unquote(([x for x in v.get("url", "").split("/") if x] or [""])[-1])
+        name = stock_name(re.sub(r"-?\d+$", "", slug).replace("-", " "))
+        out.append({"id": f"pexels-v{v['id']}", "kind": kind, "name": name[:1].upper() + name[1:] or "Video", "url": best[0]["link"], "preview": files[0]["link"], "thumb": v.get("image", ""),
+                    "w": best[0]["width"], "h": best[0]["height"], "dur": v.get("duration"), "credit": (v.get("user") or {}).get("name", ""), "license": "Pexels", "page": v["url"]})
+    return out
+
+
+def stock_search(kind, q, page, key):
+    """Pexels → { items, more, source }; raises when it doesn't answer. Without a key the console asks Wikimedia Commons itself."""
+    url = f"https://api.pexels.com/{'videos' if kind == 'video' else 'v1'}/search?" + urlencode({"query": q, "orientation": "landscape", "per_page": 24, "page": page})
+    hit = STOCK_CACHE.get(url)
+    if hit and time.time() - hit[0] < 24 * 3600:
+        return hit[1]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": STOCK_UA, "Authorization": key}), timeout=20, context=TLS_CONTEXT) as r:
+            d = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Pexels didn’t answer ({e.code}). Try again in a moment.")
+    except Exception:
+        raise RuntimeError("Pexels is busy right now. Try again in a moment.")
+    out = {"items": stock_pexels(d, kind), "more": bool(d.get("next_page")), "source": {"name": "Pexels", "url": "https://www.pexels.com"}}
+    if len(STOCK_CACHE) > 500:
+        STOCK_CACHE.clear()
+    STOCK_CACHE[url] = (time.time(), out)
+    return out
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -243,6 +311,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self.youversion()
         if self.path.startswith("/api/nlt/passage"):
             return self.nlt()
+        if self.path.startswith("/api/stock/"):
+            return self.stock_get()
+        if self.path.startswith("/loops/"):
+            return self.loop_file()
         if self.path == "/api/library":
             return self.library_get()
         if self.path.startswith("/library/media/"):
@@ -278,6 +350,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.library_post()
         if self.path == "/api/upload":
             return self.upload_post()
+        if self.path == "/api/stock/save":
+            return self.stock_save()
         if self.path == "/api/media/delete":
             return self.media_delete()
         if self.path.startswith("/api/sessions/"):
@@ -460,6 +534,54 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(400, {"error": f"The upload didn’t finish ({err})."})
         return self.send_json(200, {"url": f"/library/media/{name}"})
 
+    def stock_get(self):
+        """/api/stock/search: free videos and pictures on Pexels, when there's a key."""
+        u = urlparse(self.path)
+        if u.path != "/api/stock/search":
+            return self.send_json(404, {"error": "not found"})
+        key = read_env("PEXELS_API_KEY")
+        if not key:
+            return self.send_json(200, {"free": True})
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        words = " ".join(re.sub(r"[^\w '-]|_", " ", q.get("q", "")).split())[:80]
+        if not words:
+            return self.send_json(400, {"error": "Type what you’re looking for."})
+        page = int(q["page"]) if re.fullmatch(r"\d{1,2}", q.get("page", "")) else 1
+        try:
+            return self.send_json(200, stock_search("image" if q.get("kind") == "image" else "video", words, max(1, min(20, page)), key))
+        except RuntimeError as e:
+            return self.send_json(502, {"error": str(e)})
+
+    def stock_save(self):
+        """Copy a video from the online library into library/media, so Sunday doesn't depend on the internet."""
+        try:
+            url = str(json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 10_000))).get("url", ""))
+        except (ValueError, AttributeError):
+            return self.send_json(400, {"error": "bad request"})
+        ext = os.path.splitext(urlparse(url).path)[1].lower()
+        if not stock_allowed(url) or ext not in VIDEO_TYPES.values():
+            return self.send_json(400, {"error": "bad video address"})
+        os.makedirs(LIBRARY_MEDIA, exist_ok=True)
+        tmp, digest, size = os.path.join(LIBRARY_MEDIA, f".upload-{secrets.token_hex(6)}"), hashlib.sha1(), 0
+        try:
+            with STOCK_OPEN.open(urllib.request.Request(url, headers={"User-Agent": STOCK_UA}), timeout=30) as r, open(tmp, "wb") as f:
+                want = int(r.headers.get("Content-Length") or 0)
+                while chunk := r.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > 400 * 1024 * 1024:
+                        raise ValueError("over 400 MB")
+                    digest.update(chunk)
+                    f.write(chunk)
+                if want and size != want:
+                    raise ValueError("cut short")
+            name = digest.hexdigest()[:16] + ext
+            os.replace(tmp, os.path.join(LIBRARY_MEDIA, name))
+        except Exception as e:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            return self.send_json(502, {"error": f"That video couldn’t be saved ({e})."})
+        return self.send_json(200, {"url": f"/library/media/{name}", "size": size})
+
     def media_delete(self):
         """Remove a picture or video from library/media (the console checks nothing else still uses it)."""
         try:
@@ -480,9 +602,19 @@ class Handler(SimpleHTTPRequestHandler):
         name = self.path.split("?")[0][len("/library/media/"):]
         if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or name.startswith("."):
             return self.send_json(404, {"error": "not found"})
-        path = os.path.join(LIBRARY_MEDIA, name)
+        return self.send_ranged(os.path.join(LIBRARY_MEDIA, name))
+
+    def loop_file(self):
+        """Pneuma's own moving backgrounds (public/loops): in byte ranges too, which Safari needs to play a video at all."""
+        name = self.path.split("?")[0][len("/loops/"):]
+        if not MEDIA_NAME.match(name):
+            return self.send_json(404, {"error": "not found"})
+        return self.send_ranged(os.path.join(PUBLIC, "loops", name))
+
+    def send_ranged(self, path):
         if not os.path.isfile(path):
             return self.send_json(404, {"error": "not found"})
+        name = os.path.basename(path)
         ext = os.path.splitext(name)[1].lower()
         kind = {v: k for k, v in MEDIA_TYPES.items()}.get(ext, "application/octet-stream")
         total = os.path.getsize(path)

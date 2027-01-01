@@ -200,6 +200,45 @@
   .qrbox { background: #fff; width: 62cqh; height: 62cqh; }
   .qrbox svg { display: block; width: 100%; height: 100%; }
   @media (max-aspect-ratio: 1/1) { .sumwrap { grid-template-columns: minmax(0, 1fr); gap: 4cqh; } .qrwrap { grid-template-columns: 1fr; justify-items: center; text-align: center; } .qrwrap .skick { margin-inline: auto; } .qrwrap .lead { text-align: center; } .qrbox { width: 40cqh; height: 40cqh; } }
+  /* ---------- scripture design (the console's "Verse design", js/scripture.js): classes on #stage, around .sv ---------- */
+  .sv { display: flex; flex-direction: column; box-sizing: border-box; min-width: 0; width: 100%; }
+  #stage.custom-font .sv .text { font-family: var(--sfont); }
+  #stage.sv-center .sv { text-align: center; } #stage.sv-center .ref, #stage.sv-center .wordbar { justify-content: center; }
+  #stage.sv-center .text { text-wrap: balance; } #stage.sv-right .sv { text-align: right; } #stage.sv-right .ref, #stage.sv-right .wordbar { justify-content: flex-end; }
+  #stage.sv-vtop { justify-content: flex-start; } #stage.sv-vbottom { justify-content: flex-end; }
+  body.with-logo #stage.sv-vtop { padding-top: 16cqh; }
+  #stage { --rs: 1; }
+  .sv .ref { font-size: calc(3.2 * var(--u) * var(--rs)); }
+  #stage:is(.sv-center, .sv-right):not(.sv-side) .sv .ref { width: fit-content; max-width: 100%; align-self: center; } #stage.sv-right:not(.sv-side) .sv .ref { align-self: flex-end; }
+  #stage.sv-below .ref { order: 2; margin: 3.8cqh 0 0; } #stage.sv-below .wordbar { order: 3; }
+  #stage.sv-caps .ref, #stage.sv-pill .ref, #stage.sv-block .ref { font-family: 'Inter Tight', Inter, sans-serif; text-transform: uppercase; letter-spacing: .14em; font-size: calc(2 * var(--u) * var(--rs)); }
+  #stage.sv-caps .ref .cv, #stage.sv-caps .ref .bk, #stage.sv-pill .ref span, #stage.sv-block .ref span { font-weight: 700; }
+  #stage.sv-caps .ref .tr, #stage.sv-pill .ref .tr, #stage.sv-block .ref .tr { font-size: .68em; margin-left: .3em; }
+  #stage.sv-pill .ref, #stage.sv-block .ref { width: max-content; max-width: 100%; box-sizing: border-box; padding: .62em 1em .58em 1.1em; }
+  #stage.sv-pill .ref { border: 2px solid var(--accent); } #stage.sv-pill .ref span { color: var(--accent); }
+  #stage.sv-block .ref { background: var(--accent); } #stage.sv-block .ref span { color: var(--bg); }
+  #stage.sv-center.sv-pill .ref, #stage.sv-center.sv-block .ref { align-self: center; } #stage.sv-right.sv-pill .ref, #stage.sv-right.sv-block .ref { align-self: flex-end; }
+  #stage.sv-side .sv { display: grid; grid-template-columns: minmax(0, 27cqw) minmax(0, 1fr); column-gap: 5cqw; align-items: center; }
+  #stage.sv-side .ref { flex-direction: column; align-items: flex-start; gap: .12em; margin: 0; grid-row: 1 / span 2; width: auto; font-size: calc(4.6 * var(--u) * var(--rs)); }
+  #stage.sv-side.sv-caps .ref, #stage.sv-side.sv-pill .ref, #stage.sv-side.sv-block .ref { font-size: calc(2.9 * var(--u) * var(--rs)); letter-spacing: .06em; }
+  #stage.sv-side .ref .cv { font-size: 1.5em; } #stage.sv-side .ref .tr { align-self: flex-start; margin: .9em 0 0; font-size: .34em; }
+  #stage.sv-side .text, #stage.sv-side .wordbar { grid-column: 2; }
+  #stage.sv-corner { padding-bottom: calc(8.5cqh + 4.4 * var(--u) * var(--rs)); } /* room for the reference, at whatever size it is */
+  #stage.sv-corner .ref { position: absolute; left: 7.5cqw; bottom: 6.5cqh; margin: 0; }
+  #stage.sv-right.sv-corner .ref { left: auto; right: 7.5cqw; } #stage.sv-right .svtr { right: auto; left: 7.5cqw; }
+  .svtr { position: absolute; right: 7.5cqw; bottom: 6.5cqh; font-family: 'Inter Tight', Inter, sans-serif; font-weight: 600; letter-spacing: .18em; font-size: calc(1.3 * var(--u)); line-height: 1.4; color: var(--muted); }
+  #stage.sv-vercorner:not(.sv-corner, .sv-band) { padding-bottom: 14cqh; }
+  #stage.sv-box .sv { background: color-mix(in srgb, var(--bg) var(--shade), transparent); padding: 6.5cqh 4.5cqw; border-radius: calc(.9 * var(--u)); }
+  #stage.sv-frame .sv { border: 2px solid var(--accent); padding: 7cqh 5cqw; }
+  #stage.sv-band { padding: 0; justify-content: flex-end; }
+  #stage.sv-band .sv { background: color-mix(in srgb, var(--bg) var(--shade), transparent); padding: 4cqh 7.5cqw 4.6cqh; }
+  #stage.sv-band .ref { margin-bottom: 2cqh; } #stage.sv-band.sv-below .ref { margin: 2cqh 0 0; }
+  #stage.sv-band .wordbar { margin-top: 2.4cqh; padding-top: 2cqh; } #stage.sv-band .wordbar .wl { font-size: calc(3 * var(--u)); }
+  #stage.sv-band .svtr { bottom: 4.6cqh; }
+  #stage.sv-band.sv-vercorner .sv { padding-bottom: 9cqh; }
+  #stage.sv-band.sv-side .ref { font-size: calc(2.4 * var(--u) * var(--rs)); } #stage.sv-band.sv-side:is(.sv-caps, .sv-pill, .sv-block) .ref { font-size: calc(1.5 * var(--u) * var(--rs)); }
+  #stage.sv-band.sv-corner .sv { padding-bottom: calc(6cqh + 3.6 * var(--u) * var(--rs)); } #stage.sv-band.sv-corner:is(.sv-pill, .sv-block) .sv { padding-bottom: calc(6cqh + 4.9 * var(--u) * var(--rs)); } #stage.sv-band.sv-corner .ref { bottom: 4.6cqh; margin: 0; }
+  @media (max-aspect-ratio: 1/1) { #stage.sv-side .sv { grid-template-columns: minmax(0, 1fr); row-gap: 4cqh; } #stage.sv-side .text, #stage.sv-side .wordbar { grid-column: 1; } #stage.sv-side .ref { grid-row: auto; } }
   #hint { position: fixed; bottom: 2vh; left: 0; right: 0; text-align: center; font-family: Inter, sans-serif;
     color: #555; font-size: 14px; cursor: default; }
 </style>
@@ -230,11 +269,17 @@
 
   // shrink the font until the text fits the stage; runs again once web fonts arrive (they change the text's size)
   let lastFit = null;
-  function fit(el, maxPx, minPx) {
-    lastFit = [el, maxPx, minPx];
+  // box: measure this (a designed verse) against the room it has, instead of whether the stage overflows
+  function fit(el, maxPx, minPx, box = null, room = 1) {
+    lastFit = [el, maxPx, minPx, box, room];
     if (document.body.classList.contains('font-instrument')) maxPx = Math.round(maxPx * 1.18); // narrow letters: room to go bigger
     let size = maxPx;
     el.style.fontSize = size + 'px';
+    if (box) {
+      const cs = getComputedStyle(stage), max = (stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) * room;
+      while (size > minPx && box.offsetHeight > max) { size -= 2; el.style.fontSize = size + 'px'; }
+      return;
+    }
     while (size > minPx && stage.scrollHeight > stage.clientHeight) { size -= 2; el.style.fontSize = size + 'px'; }
   }
   // one line of text (the MoMo number) shrunk until it fits its box's width
@@ -305,11 +350,13 @@
     flush();
     return html;
   }
-  const verseBody = (p) => p.verses.map((v) => (p.verses.length > 1 ? `<sup>${v.n}</sup>` : '') + marked(v.t, 0, v)).join(' ');
+  // verse numbers: for several verses, unless the scripture design says always or never
+  const numOf = (p, v) => { const n = p.scripture?.nums; return n === 'all' || (n !== 'off' && p.verses.length > 1) ? `<sup>${v.n}</sup>` : ''; };
+  const verseBody = (p) => p.verses.map((v) => numOf(p, v) + marked(v.t, 0, v)).join(' ');
   function wordVerseBody(p) {
     return p.verses.map((v) => {
       let at = 0;
-      return (p.verses.length > 1 ? `<sup>${v.n}</sup>` : '') + v.parts.map((x) => {
+      return numOf(p, v) + v.parts.map((x) => {
         const h = x.hl ? `<span class="hl"><span class="orig">${esc(x.t)}</span><span class="new">${esc(p.swap || '')}</span></span>` : marked(x.t, at, v);
         at += x.t.length;
         return h;
@@ -318,13 +365,35 @@
   }
   // the same verse on screen with only its ruled-out words changed: redraw the text in place, the new ones closing up
   const textOf = (p) => JSON.stringify(p.verses.map((v) => [v.n, v.t ?? v.parts.map((x) => x.t).join('')]));
+  const sameLook = (a, b) => JSON.stringify(a?.scripture || {}) === JSON.stringify(b?.scripture || {});
   const sameVerseNewOut = (a, b) => a && b && a.type === b.type && (b.type === 'verse' || (b.type === 'wordverse' && sameWordSlide(a, b) && a.swap === b.swap))
-    && a.label === b.label && a.translation === b.translation && textOf(a) === textOf(b)
+    && a.label === b.label && a.translation === b.translation && sameLook(a, b) && textOf(a) === textOf(b)
     && JSON.stringify(a.verses.map((v) => v.out || [])) !== JSON.stringify(b.verses.map((v) => v.out || []));
+
+  // ---- the scripture design: p.scripture, a style from js/scripture.js ({} is the plain look scripture always had)
+  const SV = ['center', 'right', 'vtop', 'vbottom', 'below', 'side', 'corner', 'caps', 'pill', 'block', 'box', 'frame', 'band', 'vercorner'];
+  function scriptureLook(p) {
+    const d = (p && ['verse', 'wordverse'].includes(p.type) && p.scripture) || {};
+    const on = new Set([d.align, { top: 'vtop', bottom: 'vbottom' }[d.valign], { bottom: 'below', side: 'side', corner: 'corner' }[d.refAt], d.refLook, d.panel, d.ver === 'corner' ? 'vercorner' : '']);
+    for (const c of SV) stage.classList.toggle('sv-' + c, on.has(c));
+    stage.style.setProperty('--rs', (+d.refSize || 100) / 100);
+    stage.style.setProperty('--shade', `${Math.max(0, Math.min(100, +(d.shade ?? 80)))}%`);
+  }
+  const scriptureRef = (p) => refHTML(p.label, p.scripture?.ver ? '' : p.translation);
+  function scripture(p, inner, size) {
+    const d = p.scripture || {}, m = (d.size || 100) / 100;
+    stage.innerHTML = `<div class="sv">${inner}</div>${d.ver === 'corner' && p.translation ? `<div class="svtr">${esc(p.translation)}</div>` : ''}`;
+    const box = stage.firstChild, text = box.querySelector('.text');
+    if (d.weight) text.style.fontWeight = +d.weight;
+    if (d.quotes) { text.prepend('“'); text.append('”'); }
+    const designed = d.panel || d.refAt || d.valign || d.ver === 'corner';
+    fit(text, Math.round(frameW() * size * m), 16, designed ? box : null, d.panel === 'band' ? 0.5 : 1);
+    placeParts(d.pos, [['ref', '.ref'], ['title', '.text'], ['ver', '.svtr']]);
+  }
 
   function wordVerseHTML(p) {
     const body = wordVerseBody(p);
-    return `${refHTML(p.label, p.translation)}
+    return `${scriptureRef(p)}
       <div class="text ${p.swap ? 'swapped' : ''}">${body}</div>
       <div class="wordbar"><span class="wl ${langCls(p.lang)}" dir="${p.lang === 'Hebrew' ? 'rtl' : 'ltr'}">${esc(p.l)}</span>
         <span class="wmeta"><span class="wx">${esc(p.x)}<span>${esc(p.lang)} · ${esc(p.id)}</span></span>
@@ -407,8 +476,8 @@
   // offsets in % of the screen (cqw / cqh), so a slide made on a laptop lands in the same place on any projector
   const PARTS = [['kicker', '.pill'], ['title', '.title, .quote, .ltitle, .caption'], ['sub', '.lead, .qref'], ['items', '.items'],
     ['logo', '.welcome-logo, .logo-screen .slogo'], ['giving', '.gives, .offer > .momo']];
-  function placeParts(pos) {
-    for (const [k, sel] of PARTS) {
+  function placeParts(pos, parts = PARTS) {
+    for (const [k, sel] of parts) {
       const el = stage.querySelector(sel);
       if (!el) continue;
       el.dataset.mv = k;
@@ -434,18 +503,20 @@
     if (p.type === 'media') { current = p; hint.style.display = 'none'; stage.classList.add('hidden'); slideLook(null); showMedia(p); return; }
     hideMedia();
     const sl = p.type === 'slide' ? p.slide || {} : null;
-    const look = sl ? sl.style : p.type === 'song' ? p.style : null; // slides and songs can each have their own look
+    const scr = ['verse', 'wordverse', 'strongs'].includes(p.type) ? p.scripture : null; // scripture has one design for all of it
+    const look = sl ? sl.style : p.type === 'song' ? p.style : scr; // slides and songs can each have their own look
     document.body.classList.toggle('with-logo', p.type === 'offering' || p.type === 'summary' || p.type === 'qr' || (p.type === 'song' && p.style?.logo !== false) || (p.type === 'service' && p.quote)
-      || !!(sl && sl.style?.logo && !['title', 'logo'].includes(sl.layout || 'title')));
+      || !!scr?.logo || !!(sl && sl.style?.logo && !['title', 'logo'].includes(sl.layout || 'title')));
     if (sameVerseNewOut(current, p) && !stage.classList.contains('hidden')) {
       const text = stage.querySelector('.text'), before = new Set([...text.querySelectorAll('.out')].map((el) => el.dataset.at));
-      text.innerHTML = p.type === 'verse' ? verseBody(p) : wordVerseBody(p);
+      const q = p.scripture?.quotes;
+      text.innerHTML = (q ? '“' : '') + (p.type === 'verse' ? verseBody(p) : wordVerseBody(p)) + (q ? '”' : '');
       text.querySelectorAll('.out').forEach((el) => { if (!before.has(el.dataset.at) && !STILL) el.classList.add('going'); });
       current = p;
       return;
     }
     // same verse and word, new meaning: swap the word in place instead of redrawing the slide
-    if (sameWordSlide(current, p) && !stage.classList.contains('hidden')) {
+    if (sameWordSlide(current, p) && sameLook(current, p) && !stage.classList.contains('hidden')) {
       const text = stage.querySelector('.text');
       stage.querySelectorAll('.hl .new').forEach((el) => { el.textContent = p.swap || ''; });
       text.classList.toggle('swapped', !!p.swap);
@@ -458,8 +529,9 @@
     if (!STILL) stage.classList.add('hidden');
     setTimeout(() => {
       slideLook(look);
+      scriptureLook(p);
       stage.classList.toggle('center', ['service', 'logo'].includes(p.type) || (p.type === 'song' && look?.align !== 'left') || (sl && sl.style?.align !== 'left' && (sl.layout !== 'giving' || !(p.giving || []).some((x) => x.number || x.name))));
-      stage.classList.toggle('left', !!(look?.align === 'left') || p.type === 'summary' || p.type === 'qr');
+      stage.classList.toggle('left', !!(!scr && look?.align === 'left') || p.type === 'summary' || p.type === 'qr');
       if (sl) {
         const [html, fitSel, size, oneLine] = slideHTML(p);
         stage.innerHTML = html;
@@ -519,11 +591,9 @@
       } else if (p.type === 'logo') {
         stage.innerHTML = `<div class="logo-screen">${LOGO ? `<img class="slogo" src="${esc(LOGO)}" alt="${esc(p.name)}">` : `<div class="title">${esc(p.name || '')}</div>`}</div>`;
       } else if (p.type === 'verse') {
-        stage.innerHTML = `${refHTML(p.label, p.translation)}<div class="text">${verseBody(p)}</div>`;
-        fit(stage.querySelector('.text'), Math.round(frameW() * 0.046), 16);
+        scripture(p, `${scriptureRef(p)}<div class="text">${verseBody(p)}</div>`, 0.046);
       } else if (p.type === 'wordverse') {
-        stage.innerHTML = wordVerseHTML(p);
-        fit(stage.querySelector('.text'), Math.round(frameW() * 0.045), 16);
+        scripture(p, wordVerseHTML(p), 0.045);
       } else if (p.type === 'strongs') {
         const gloss = String(p.g || p.k.split(/[,;]/)[0] || '').replace(/^to\s+(?=\w)/, 'to ').replace(/["“”]/g, '').trim();
         const list = senses(p), kjv = p.m?.length || (Array.isArray(p.also) && p.also.length) ? [] : renderings(p.k, gloss); // Strong's KJV list only as a last resort

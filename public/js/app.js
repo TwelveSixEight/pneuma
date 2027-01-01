@@ -3,11 +3,13 @@ import { detectReferences, detectStrongs, FAMOUS, NEXT_RE, normalize, bookCue } 
 import { sayable } from './originals.js';
 import { decide, ENGINES, onScreenWords, anticipate, askWord, WORD_CUE, setPreachingNotes } from './ai.js';
 import * as store from './store.js';
+import * as scripture from './scripture.js';
+import { initNews, newsSeen } from './whatsnew.js';
 import { initStudio, LAYOUTS } from './studio.js';
 import { bibleBrowser, assistRef, offering, settle } from './biblepane.js';
 import { ask } from './confirm.js';
 import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus, signedIn, lease, startLease, stopLease, currentRoom, setRoom, addRoom, removeRoom } from './account.js';
-import { obChurch, obLook, obReady, obDone, ACCENTS } from './onboard.js';
+import { obChurch, obLook, obVerse, obReady, obDone, ACCENTS } from './onboard.js';
 import { notify, dismiss, showProblem } from './notify.js';
 import { startMeaningSearch, searchByMeaning, meaningSearchReady } from './meaning.js';
 import { initTelemetry, tagTelemetry, heardMark, newCheck, step as traceStep, endCheck, verseShown } from './telemetry.js';
@@ -28,7 +30,7 @@ import { initSummary, openSummary } from './summary.js';
 import { initPages, renderChurch, go, paymentReturn } from './pages.js';
 import { initQuick } from './quick.js';
 import { penLogo } from './logo.js';
-import { startTour, maybeTour } from './tour.js';
+import { startTour, maybeTour, tourSeen } from './tour.js';
 import { initMedia, droppedFiles } from './media.js';
 import { initImporter } from './importer.js';
 import { openSec } from './layout.js'; // resizable / collapsible panels
@@ -198,7 +200,7 @@ const version = { key: 'KJV', base: 'KJV', temp: false, askedAt: 0, home: null }
 const TEMP_VERSION_MS = 10 * 60000; // an asked-for version lasts this long at most, even in the same chapter
 let showSeq = 0, shownPayload = null;
 function broadcast() {
-  const payload = { ...(state.blank ? { blank: true } : (shownPayload || state.live || { blank: true })), theme: service.theme, font: service.font, brand: brand() };
+  const payload = { ...(state.blank ? { blank: true } : (shownPayload || state.live || { blank: true })), ...look() };
   channel.postMessage({ kind: 'show', payload });
   // also through the server, so a projector screen on another device (TV, laptop, iPad output) gets it too
   // (pictures kept inside this browser are left out there: they're too big to send each time)
@@ -2666,6 +2668,17 @@ const THEMES = { classic: ['slides', 'Classic slides'], dark: ['moon', 'Church d
 try { const t = localStorage.getItem('pneuma-theme2'); if (THEMES[t]) service.theme = t; } catch {}
 const brand = () => { const p = service.profile; return { name: p.name, logo: p.logo, logoOnDark: p.logoOnDark, colors: p.colors }; };
 
+// what goes with every slide: the look, the verse font, the church's logo and colours, and the scripture design
+const look = () => ({ theme: service.theme, font: service.font, brand: brand(), scripture: scripture.inUse(service.profile.scripture) });
+// the verses the scripture design is tried with in the editor
+function sampleVerse(kind) {
+  const at = (book, ch, v1, v2 = null) => versePayload({ book, ch, v1, v2 });
+  if (kind === 'now' && isVerseLike(state.live)) return shownPayload || state.live;
+  if (kind === 'long') return at(16, 8, 9); // Esther 8:9, the longest verse
+  if (kind === 'many') return at(18, 23, 1, 4);
+  return (kind === 'word' && wordVersePayload({ book: 42, ch: 3, v1: 16 }, 'G25')) || scripture.SAMPLE;
+}
+
 function setTheme(t) {
   service.theme = t;
   try { localStorage.setItem('pneuma-theme2', t); } catch {}
@@ -2719,9 +2732,14 @@ $('svcBtns').onclick = (e) => {
 // the slide editor and Church setup (js/studio.js)
 const studio = initStudio({
   service, store, icon, esc, slideIcon, showSlide, isLive: isLiveSlide,
-  payloadFor: (s) => ({ ...slidePayload(s), theme: service.theme, font: service.font, brand: brand() }),
+  payloadFor: (s) => ({ ...slidePayload(s), ...look() }),
+  scripturePayload: (kind, style) => ({ ...sampleVerse(kind), ...look(), scripture: style }),
+  hasLiveVerse: () => !state.blank && isVerseLike(state.live),
+  onScriptureChanged: () => { broadcast(); renderChurch(); },
+  scriptureUsed: (name) => { noteOperator(`changed the scripture design to ${name}`); record.event('design', { did: 'scripture template', name, by: 'operator' }); },
+  addStock: (x) => mediaCtl.addStock(x),
   lookName: () => THEMES[service.theme][1],
-  songPayload: (song, i, st) => ({ ...songPayload(song, i, st), theme: service.theme, font: service.font, brand: brand() }),
+  songPayload: (song, i, st) => ({ ...songPayload(song, i, st), ...look() }),
   parseLyrics, lyricsText,
   lyricsOffset: (text, per, i) => lyricSlides(text, per)[i]?.range,
   saveSong, deleteSong,
@@ -2764,6 +2782,13 @@ $('biblePane').append(biblePane.el);
 addEventListener('pneuma-sec', (e) => { if (e.detail.id === 'bible' && e.detail.open) { biblePane.refresh(); biblePane.reveal(); biblePane.focus(); } });
 $('addSlideBtn').onclick = (e) => { e.stopPropagation(); studio.newSlide(); };
 $('editSlidesBtn').onclick = (e) => { e.stopPropagation(); studio.openSlides(state.live?.type === 'slide' ? state.live.slide?.id : null); };
+$('verseBtn').onclick = () => studio.openScripture();
+// what's new since this computer last opened Pneuma (js/whatsnew.js)
+const news = initNews({ look, go(where) {
+  if (where === 'slides') return studio.openSlides();
+  if (where === 'verse') return studio.openScripture();
+  go('live'); openSec('media'); mediaCtl.openTab('online');
+} });
 $('nudgeBtn').onclick = () => studio.openSetup(!service.profile.name ? 'church' : !service.profile.logo ? 'logo' : 'colours');
 initSessions({ church: () => service.profile.name || '', reshow: (p) => { noteOperator(`put ${p.label} back up from a past session`); show(p, false, { by: 'operator', did: 'from a past session' }); },
   summarise: (s, save) => openSummary(s, save) });
@@ -2782,9 +2807,9 @@ $('sumBtn').onclick = () => {
   }
   openSummary(r, (sum) => record.setSummary(sum), { auto: true });
 };
-initPages({ service, where: store.where, plan: () => acct.church?.plan || 'free', openSetup: (section) => studio.openSetup(section), openSlides: () => studio.openSlides(), addSong: () => $('addSongBtn').click(),
+initPages({ service, where: store.where, plan: () => acct.church?.plan || 'free', openSetup: (section) => studio.openSetup(section), openSlides: () => studio.openSlides(), openVerse: () => studio.openScripture(), verseName: () => scripture.nameOf(service.profile.scripture), addSong: () => $('addSongBtn').click(),
   openSlide: (id) => studio.openSlides(id), openSong: (s) => studio.openSong(s), setTheme, slidePayload, versePayload, books: BOOKS,
-  look: (p, theme) => ({ ...p, theme: theme || service.theme, font: service.font, brand: brand() }) });
+  look: (p, theme) => ({ ...p, ...look(), theme: theme || service.theme }) });
 initQuick({ go });
 
 // what a song part looks like on the TVs: its words, the song's own look, and whether its name / part labels show
@@ -3068,6 +3093,8 @@ async function welcome() {
   });
   // they made it their own: show slides in the church's colours rather than the classic gold
   if (picked && (picked.logo || picked.accent.toLowerCase() !== ACCENTS[0][0])) service.theme = 'dark';
+  await obVerse({ look: look(), save: async (id) => { if (id !== 'classic') await saveProfile({ scripture: scripture.withUse(p.scripture, id) }); } });
+  newsSeen(); // all of it is new to them: the tour shows it
   const st = await serverStatus();
   await obReady({ name: p.name, projectorUrl: acct.on ? projectorLink() : st.projectorUrl || `${location.origin}/display.html` });
 }
@@ -3093,7 +3120,11 @@ async function loadService() {
   sessionsReady();
   if (document.body.dataset.view === 'church') renderChurch();
   obDone(); // everything is in place: fade the splash / onboarding away
-  if (document.body.dataset.view === 'live' || !document.body.dataset.view) maybeTour(); // first time here: a short walk through the console
+  mediaCtl.keepCopies();
+  if (document.body.dataset.view === 'live' || !document.body.dataset.view) {
+    // first time here: a short walk through the console; otherwise what's new, unless a service is under way
+    if (!tourSeen()) { newsSeen(); maybeTour(); } else setTimeout(() => { if (!state.live && !listening) news.maybe(); }, 900);
+  }
 }
 loadService();
 
@@ -3289,6 +3320,17 @@ mediaCtl = initMedia({
   update: (p) => { state.live = p; broadcast(); },
   clear: () => $('clearScreenBtn').click(),
   openImport: (files) => importer.open(files),
+  // a picture or video's own copy is saved at a new address: slides, songs and the scripture design using it follow
+  moved: async (to) => {
+    const walk = (v) => {
+      let n = 0;
+      for (const k of Object.keys(v || {})) { if (typeof v[k] === 'string') { if (Object.hasOwn(to, v[k])) { v[k] = to[v[k]]; n++; } } else if (v[k] && typeof v[k] === 'object') n += walk(v[k]); }
+      return n;
+    };
+    if (walk(service.slides)) await store.save('slides', service.slides);
+    if (walk(service.songs)) await store.save('songs', service.songs);
+    if (walk(service.profile.scripture)) { await store.save('profile', service.profile); broadcast(); }
+  },
 });
 const importer = initImporter({
   service, esc, icon, importSongs, media: mediaCtl,

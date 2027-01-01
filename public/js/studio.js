@@ -1,4 +1,4 @@
-// The slide editor ("Edit slides") and Church setup. Both save as you type, through js/store.js.
+// The slide editor ("Edit slides", a song, or "Verse design": how scripture looks) and Church setup. All save as you type, through js/store.js.
 //
 // A slide: { id, label, layout, kicker, title, sub, items, style: { font, size, weight, align, text, accent, bg,
 // bgImage, dim, logo } }. Layouts: title (heading + text), verse (a quote and its reference), list (notices),
@@ -10,6 +10,9 @@ import { bibleBrowser } from './biblepane.js';
 import { verseText, refLabel } from './bible.js';
 import { uiScale, placePopover } from './scale.js';
 import { probe } from './media.js';
+import { sliderHTML, setSlider, bindSliders } from './slider.js';
+import { stockBrowser, secs } from './stock.js';
+import * as scripture from './scripture.js';
 
 export const LAYOUTS = [
   ['title', 'Title', 'screen'], ['verse', 'Verse', 'quote'], ['list', 'List', 'playlist'],
@@ -25,6 +28,17 @@ const WORDS = {
   logo: { title: 'Line under the logo' },
   image: { title: 'Caption' },
 };
+// the scripture design's own choices (js/scripture.js says what each does); the first of each is the default
+const VERSE_OPTS = {
+  refAt: ['top', [['top', 'Above'], ['bottom', 'Below'], ['side', 'Beside'], ['corner', 'Corner']]],
+  refLook: ['plain', [['plain', 'Plain'], ['caps', 'Capitals'], ['pill', 'Outline'], ['block', 'Filled']]],
+  ver: ['ref', [['ref', 'By reference'], ['corner', 'Corner'], ['off', 'Hidden']]],
+  nums: ['auto', [['auto', 'If several'], ['all', 'Always'], ['off', 'Never']]],
+  valign: ['middle', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]],
+  panel: ['none', [['none', 'Nothing'], ['box', 'Box'], ['frame', 'Frame'], ['band', 'Band']]],
+};
+const optSeg = (k, label) => `<div class="st-f"><span>${label}</span><div class="seg" role="group" aria-label="${label}" data-sk="${k}">${VERSE_OPTS[k][1].map(([v, t]) => `<button type="button" data-v="${v}">${t}</button>`).join('')}</div></div>`;
+const SAMPLES = [['now', 'On screen'], ['short', 'Short'], ['long', 'Long'], ['many', 'Several verses'], ['word', 'Greek word']];
 const COLORS = [['text', 'Text'], ['accent', 'Accent'], ['bg', 'Background']];
 
 export function initStudio(d) {
@@ -56,7 +70,7 @@ export function initStudio(d) {
         <span class="se-div"></span>
         <div class="se-group" id="sWeight" title="Weight">${WEIGHTS.map(([v, t]) => `<button type="button" data-v="${v}" title="${t}" style="font-weight:${v}">Aa</button>`).join('')}</div>
         <span class="se-div"></span>
-        <div class="se-group" id="sAlign" title="Alignment"><button type="button" data-v="center" title="Centre">${icon('alignCenter', 16)}</button><button type="button" data-v="left" title="Left">${icon('alignLeft', 16)}</button></div>
+        <div class="se-group" id="sAlign" title="Alignment"><button type="button" data-v="center" title="Centre">${icon('alignCenter', 16)}</button><button type="button" data-v="left" title="Left">${icon('alignLeft', 16)}</button><button type="button" data-v="right" data-only="scripture" title="Right"><span class="flip">${icon('alignLeft', 16)}</span></button></div>
         <span class="se-div"></span>
         <div class="se-chips">${COLORS.map(([k, t]) => `<button type="button" class="se-chip" data-color="${k}" title="${t} colour"><i id="chip-${k}"></i>${t}</button>`).join('')}</div>
       </div>
@@ -76,10 +90,13 @@ export function initStudio(d) {
           <button type="button" class="se-opt" id="sShowTitle" aria-pressed="true" title="Song name: at the bottom of each slide"><i></i>Song name</button>
           <button type="button" class="se-opt" id="sShowParts" aria-pressed="true" title="Part names: Chorus / Bridge above those slides"><i></i>Chorus &amp; bridge labels</button>
         </div>
+        <div class="se-songopts" data-only="scripture"><span class="se-optlabel">Try it with</span>
+          <div class="seg se-samples" id="sSamples" role="group" aria-label="Sample verse">${SAMPLES.map(([v, t]) => `<button type="button" data-v="${v}">${t}</button>`).join('')}</div></div>
         <span class="sp"></span>
-        <button type="button" class="icon-btn" data-only="slides" id="stDup" title="Duplicate slide">${icon('layers', 16)}</button>
+        <button type="button" class="icon-btn" data-only="scripture" id="stReset" title="Put this template back as it came">${icon('restart', 16)}</button>
+        <button type="button" class="icon-btn" data-only="slides scripture" id="stDup" title="Duplicate slide">${icon('layers', 16)}</button>
         <button type="button" class="icon-btn danger" id="stDel" title="Delete slide">${icon('trash', 16)}</button>
-        <button type="button" class="primary" id="stShow">${icon('tv', 16)}Show on screen</button>
+        <button type="button" class="primary" id="stShow">${icon('tv', 16)}<span>Show on screen</span></button>
       </div>
     </section>
     <aside class="se-insp" id="stInsp">
@@ -97,12 +114,22 @@ export function initStudio(d) {
         <label class="st-f" data-w="sub"><span id="tSub">Bottom line</span><input id="sSub" autocomplete="off"></label>
         <p class="st-note" data-w="giving">Numbers and account names come from Church setup.<button type="button" data-setup="giving">Edit giving details</button></p>
       </div>
+      <div class="st-sec" data-only="scripture" id="vName" hidden><h4>Template</h4><label class="st-f">Name <input id="vNameIn" maxlength="28" autocomplete="off"></label></div>
+      <div class="st-sec" data-only="scripture"><h4>Reference</h4>
+        ${optSeg('refAt', 'Where it goes')}${optSeg('refLook', 'Style')}
+        <div class="sl">${sliderHTML('Size', 'data-sr="refSize" data-def="100"', { min: 60, max: 180, home: 100 })}</div></div>
+      <div class="st-sec" data-only="scripture"><h4>Version and verse numbers</h4>
+        ${optSeg('ver', 'Version name')}${optSeg('nums', 'Verse numbers')}</div>
+      <div class="st-sec" data-only="scripture"><h4>Verse</h4>
+        ${optSeg('valign', 'Place on the screen')}${optSeg('panel', 'Behind the words')}
+        <div class="sl" id="fShade">${sliderHTML('Solid', 'data-sr="shade" data-def="80"', { home: 80 })}</div>
+        <label class="switch"><input type="checkbox" id="vQuotes"><span class="track"></span>Quotation marks</label></div>
       <div class="st-sec"><h4>Background</h4>
         <div class="se-bg" id="seBg"><button type="button" class="se-bg-img" id="bgThumb" title="Choose a picture"></button>
           <div class="se-bg-side">
-            <div class="se-bg-btns"><button type="button" id="bgUp">${icon('image', 14)}Replace</button><button type="button" id="bgLib" title="From Media: a picture or video already there">${icon('layers', 14)}From Media</button><button type="button" class="icon-btn" id="bgDel" title="Remove the background">${icon('trash', 14)}</button></div>
-            <label class="se-dim" id="fDim" title="Darken: so the words stand out"><span>Darken</span><input type="range" id="sDim" min="0" max="85" step="5"><output id="oDim"></output></label>
+            <div class="se-bg-btns"><button type="button" id="bgUp">${icon('image', 14)}Replace</button><button type="button" id="bgLib" title="Library: moving backgrounds, your Media, and free videos and pictures online">${icon('layers', 14)}Library</button><button type="button" class="icon-btn" id="bgDel" title="Remove the background">${icon('trash', 14)}</button></div>
           </div></div>
+        <div class="sl" id="fDim" title="Darken: so the words stand out">${sliderHTML('Darken', 'id="sDim"', { max: 85, home: 40 })}</div>
         <input type="file" id="bgFile" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,.mov,.m4v" hidden>
       </div>
       <div class="st-sec"><h4>Logo</h4>
@@ -114,16 +141,23 @@ export function initStudio(d) {
   </div>
   <div class="se-pop" id="fontPop" popover="auto" role="listbox" aria-label="Typeface"></div>
   <div class="se-pop se-cpop" id="colorPop" popover="auto"></div>
-  <div class="se-pop se-mpop" id="mediaPop" popover="auto" aria-label="Backgrounds from Media"></div>`;
+  <div class="se-pop se-mpop" id="mediaPop" popover="auto" aria-label="Backgrounds"></div>`;
   document.body.append(dlg);
   const q = (id) => dlg.querySelector('#' + id);
   let cur = -1;
   // two kinds of thing are edited here: the service slides, or one song (its parts are the filmstrip, its look is
   // shared by all of them). target() is what the format bar, background and logo change.
-  let mode = 'slides', song = null;
+  // And how scripture looks: the filmstrip is the templates, each drawn with the same sample verse.
+  let mode = 'slides', song = null, sample = 'short';
+  const design = () => service.profile.scripture;
+  const verseT = () => scripture.all(design())[cur];
+  const verseTarget = { // reads and writes the picked template's style
+    get style() { return scripture.styleOf(design(), verseT()?.id); },
+    set style(st) { service.profile.scripture = scripture.withStyle(design(), verseT().id, st); },
+  };
   const slide = () => (mode === 'slides' ? service.slides[cur] : null);
-  const target = () => (mode === 'song' ? song : slide());
-  const items = () => (mode === 'song' ? song?.parts || [] : service.slides);
+  const target = () => (mode === 'song' ? song : mode === 'scripture' ? (verseT() ? verseTarget : null) : slide());
+  const items = () => (mode === 'song' ? song?.parts || [] : mode === 'scripture' ? scripture.all(design()) : service.slides);
   const SIZES = { min: 60, max: 160, step: 5 };
 
   // the 1600×900 slide scaled to whatever box it's in (the canvas, and each thumbnail)
@@ -131,8 +165,10 @@ export function initStudio(d) {
   const prev = q('stPrev');
   fitFrame(prev);
   // what the projector would get for item i (st: a look to try without saving it)
-  const payload = (i, st) => (mode === 'song' ? d.songPayload(song, i, st)
+  const payload = (i, st) => (mode === 'scripture' ? d.scripturePayload(sample, st || scripture.styleOf(design(), items()[i].id)) : mode === 'song' ? d.songPayload(song, i, st)
     : d.payloadFor(st ? { ...service.slides[i], style: st } : service.slides[i]));
+  // a dozen templates with moving backgrounds: on the filmstrip each shows its still
+  const stillOf = (i) => { const { bgVideo, ...st } = scripture.styleOf(design(), items()[i]?.id); return st.bgImage ? st : { ...st, bgVideo }; };
   const send = (f, i, st) => { try { if (items()[i]) f.contentWindow?.receive?.(payload(i, st)); } catch {} };
   const paint = () => send(prev, cur);
   prev.addEventListener('load', paint);
@@ -144,11 +180,11 @@ export function initStudio(d) {
   mvBox.className = 'se-mv';
   mvBox.hidden = true;
   pv.append(mvBox);
-  const PART_NAME = { kicker: 'Small heading', title: 'Main text', sub: 'Bottom line', items: 'Items', logo: 'Logo', giving: 'Giving' };
+  const PART_NAME = { kicker: 'Small heading', title: 'Main text', sub: 'Bottom line', items: 'Items', logo: 'Logo', giving: 'Giving', ref: 'Reference', ver: 'Version' };
   const frameDoc = () => { try { return prev.contentDocument; } catch { return null; } };
   function partAt(e) {
     const doc = frameDoc();
-    if (!doc || mode !== 'slides' || !slide()) return null;
+    if (!doc || mode === 'song' || !target()) return null;
     const r = prev.getBoundingClientRect(), k = r.width / 1600;
     const x = (e.clientX - r.left) / k, y = (e.clientY - r.top) / k;
     let best = null;
@@ -162,7 +198,7 @@ export function initStudio(d) {
     if (!el) { mvBox.hidden = true; return; }
     const b = el.getBoundingClientRect(), k = pv.clientWidth / 1600;
     Object.assign(mvBox.style, { left: `${b.left * k}px`, top: `${b.top * k}px`, width: `${b.width * k}px`, height: `${b.height * k}px` });
-    mvBox.dataset.name = PART_NAME[el.dataset.mv] || '';
+    mvBox.dataset.name = mode === 'scripture' && el.dataset.mv === 'title' ? 'Verse' : PART_NAME[el.dataset.mv] || '';
     mvBox.className = `se-mv ${cls}`;
     mvBox.hidden = false;
   }
@@ -180,7 +216,7 @@ export function initStudio(d) {
     if (!el) return;
     e.preventDefault();
     pv.setPointerCapture(e.pointerId);
-    const o = slide().style?.pos?.[el.dataset.mv] || {};
+    const o = target().style?.pos?.[el.dataset.mv] || {};
     const r = prev.getBoundingClientRect();
     drag = { el, key: el.dataset.mv, x0: e.clientX, y0: e.clientY, ox: +o.x || 0, oy: +o.y || 0, x: +o.x || 0, y: +o.y || 0, w: r.width, h: r.height, moved: false };
   });
@@ -204,7 +240,7 @@ export function initStudio(d) {
   pv.addEventListener('pointercancel', endDrag);
   pv.addEventListener('dblclick', (e) => { const el = partAt(e); if (el) setPos(el.dataset.mv, 0, 0); });
   function setPos(key, x, y) {
-    const s = slide();
+    const s = target();
     if (!s) return;
     const st = { ...(s.style || {}) };
     const pos = { ...(st.pos || {}) };
@@ -220,6 +256,7 @@ export function initStudio(d) {
   function saved(text, cls = '') { for (const el of document.querySelectorAll('.st-saved')) { el.textContent = text; el.className = `st-saved ${cls}`; } }
   function changed({ rows = false } = {}) {
     if (mode === 'song') return songChanged({ rows });
+    if (mode === 'scripture') return verseChanged({ rows });
     paint();
     if (rows) renderRows(); else updateRow(cur);
     d.onSlidesChanged();
@@ -232,22 +269,22 @@ export function initStudio(d) {
   }
 
   // filmstrip: each slide drawn by the projector page itself, so the thumbnail is exactly what the TVs show
-  const rowName = (it, i) => (mode === 'song' ? it.group || (i ? '' : 'Start') : it.label || 'Untitled');
+  const rowName = (it, i) => (mode === 'scripture' ? it.name : mode === 'song' ? it.group || (i ? '' : 'Start') : it.label || 'Untitled');
   function renderRows() {
-    const list = items(), song_ = mode === 'song';
+    const list = items(), song_ = mode === 'song', verse = mode === 'scripture', using = design()?.use || 'classic';
     const liveAt = song_ ? d.songLiveAt?.(song) ?? -1 : -1;
-    q('stRows').innerHTML = list.map((it, i) => `<div class="se-thumb ${i === cur ? 'on' : ''} ${(song_ ? i === liveAt : d.isLive(it)) ? 'live' : ''}" ${song_ ? '' : 'draggable="true"'} data-i="${i}" data-tip-all title="${esc(song_ ? it.lines.join(' / ') : rowName(it, i))}">
+    q('stRows').innerHTML = list.map((it, i) => `<div class="se-thumb ${i === cur ? 'on' : ''} ${(song_ ? i === liveAt : verse ? false : d.isLive(it)) ? 'live' : ''} ${verse && it.id === using ? 'using' : ''}" ${song_ || verse ? '' : 'draggable="true"'} data-i="${i}" data-tip-all title="${esc(song_ ? it.lines.join(' / ') : rowName(it, i))}">
       <span class="se-n">${i + 1}</span><div class="se-mini"><iframe src="display.html?still" tabindex="-1" aria-hidden="true" loading="lazy"></iframe></div>
       <b>${esc(rowName(it, i)) || '&nbsp;'}</b></div>`).join('');
     q('stCount').textContent = list.length ? `${list.length}` : '';
-    q('stRows').querySelectorAll('iframe').forEach((f, i) => { fitFrame(f); f.addEventListener('load', () => send(f, i)); });
+    q('stRows').querySelectorAll('iframe').forEach((f, i) => { fitFrame(f); f.addEventListener('load', () => send(f, i, verse ? stillOf(i) : undefined)); });
   }
   function updateRow(i) {
     const row = q('stRows').querySelector(`[data-i="${i}"]`), it = items()[i];
     if (!row || !it) return;
     row.querySelector('b').textContent = rowName(it, i);
-    if (mode === 'slides') row.title = rowName(it, i);
-    send(row.querySelector('iframe'), i);
+    if (mode !== 'song') row.title = rowName(it, i);
+    send(row.querySelector('iframe'), i, mode === 'scripture' ? stillOf(i) : undefined);
   }
   const repaintRows = () => items().forEach((_, i) => updateRow(i));
   function select(i) {
@@ -264,10 +301,11 @@ export function initStudio(d) {
     dlg.classList.toggle('song-mode', mode === 'song');
     q('stEmpty').hidden = !!items()[cur];
     q('stLook').textContent = d.lookName();
-    q('stTip').textContent = mode === 'song' ? `Changes save automatically ${store.where()}. The look applies to every slide of this song.`
+    q('stTip').textContent = mode === 'scripture' ? `Drag the verse, the reference or the version on the slide to move it; double-click one to put it back. Every verse and word study uses the template marked In use. Changes save automatically ${store.where()}.` : mode === 'song' ? `Changes save automatically ${store.where()}. The look applies to every slide of this song.`
       : `Drag the words or the logo on the slide to move them; double-click one to put it back. Drag the slides on the left to reorder the Service buttons. Changes save automatically ${store.where()}.`;
     if (!t) return;
     const st = t.style || (t.style = {});
+    if (mode === 'scripture') fillVerse(st);
     if (mode === 'song') {
       q('sLines').textContent = song.linesPer || 2;
       for (const b of dlg.querySelectorAll('[data-lines]')) b.disabled = +b.dataset.lines < 0 ? (song.linesPer || 2) <= 1 : (song.linesPer || 2) >= 6;
@@ -297,23 +335,72 @@ export function initStudio(d) {
     q('sSizeVal').classList.toggle('def', !st.size);
     for (const b of q('stTools').querySelectorAll('[data-size]')) b.disabled = (+b.dataset.size < 0 ? (st.size || 100) <= SIZES.min : (st.size || 100) >= SIZES.max);
     seg('sWeight', String(st.weight || ''));
-    seg('sAlign', st.align || 'center');
+    seg('sAlign', st.align || (mode === 'scripture' ? 'left' : 'center'));
     for (const [k] of COLORS) {
       q('chip-' + k).style.background = st[k] || d.lookColor(k);
-      q('stTools').querySelector(`[data-color="${k}"]`).classList.toggle('set', !!st[k]);
+      q('stTools').querySelector(`[data-color="${k}"]`).classList.toggle('has', !!st[k]);
     }
     const bg = q('bgThumb');
     bg.style.backgroundImage = st.bgImage ? `url("${String(st.bgImage).replace(/"/g, '')}")` : '';
-    bg.innerHTML = st.bgVideo ? `<b class="se-bg-vid">${icon('video', 12)}Moving</b>` : st.bgImage ? '' : `${icon('plus', 14)}<span>Add a background picture or video</span>`;
+    bg.innerHTML = st.bgVideo ? `<b class="se-bg-vid">${icon('video', 12)}Moving</b>` : st.bgImage ? '' : `${icon('plus', 14)}<span>Add your own</span>`;
     q('seBg').classList.toggle('empty', !st.bgImage && !st.bgVideo);
     q('bgDel').hidden = !st.bgImage && !st.bgVideo;
     q('fDim').hidden = !st.bgImage && !st.bgVideo;
-    q('bgLib').hidden = !(service.media || []).length;
-    q('sDim').value = st.dim ?? 40; q('oDim').textContent = `${st.dim ?? 40}%`;
+    setSlider(q('sDim'), st.dim ?? 40, own().dim ?? 40);
     q('sLogo').checked = mode === 'song' ? st.logo !== false : !!st.logo; // songs had the corner logo before they had a look
     q('noLogo').hidden = !!service.profile.logo;
   }
   function seg(id, v) { for (const b of q(id).querySelectorAll('button')) { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-pressed', String(b.dataset.v === v)); } }
+
+  // how the picked template came, before anything was changed: where a slider goes back to
+  const own = () => (mode === 'scripture' && scripture.TEMPLATES.find((t) => t.id === verseT()?.id)?.style) || {};
+  bindSliders(dlg);
+
+  // ---- the scripture design's own controls
+  function fillVerse(st) {
+    const t = verseT(), mine = t.id.startsWith('my-'), using = (design()?.use || 'classic') === t.id;
+    for (const g of dlg.querySelectorAll('[data-sk]')) {
+      const v = st[g.dataset.sk] || VERSE_OPTS[g.dataset.sk][0];
+      for (const b of g.querySelectorAll('button')) { b.classList.toggle('on', b.dataset.v === v); b.setAttribute('aria-pressed', String(b.dataset.v === v)); }
+    }
+    for (const i of dlg.querySelectorAll('[data-sr]')) setSlider(i, st[i.dataset.sr] ?? i.dataset.def, own()[i.dataset.sr] ?? i.dataset.def);
+    q('fShade').hidden = !['box', 'band'].includes(st.panel);
+    q('vQuotes').checked = !!st.quotes;
+    q('vName').hidden = !mine;
+    if (document.activeElement !== q('vNameIn')) q('vNameIn').value = t.name;
+    q('stDel').hidden = !mine;
+    q('stReset').hidden = mine || !scripture.edited(design(), t.id);
+    q('stShow').querySelector('span').textContent = using ? 'In use' : 'Use for scripture';
+    q('stShow').disabled = using;
+    seg('sSamples', sample);
+  }
+  for (const g of dlg.querySelectorAll('[data-sk]')) g.onclick = (e) => {
+    const v = e.target.closest('[data-v]')?.dataset.v; if (!v || !target()) return;
+    const k = g.dataset.sk;
+    mvBox.hidden = true; // the part it was around is about to move
+    style(k, v === VERSE_OPTS[k][0] ? '' : v);
+    // moving the reference or the verse somewhere new starts from that place, not from where it was dragged before
+    const st = { ...target().style };
+    if (st.pos && ['refAt', 'ver', 'valign', 'panel'].includes(k)) { const pos = { ...st.pos }; delete pos[{ refAt: 'ref', ver: 'ver' }[k] || 'title']; if (Object.keys(pos).length) st.pos = pos; else delete st.pos; target().style = st; }
+    fill(); changed();
+  };
+  for (const i of dlg.querySelectorAll('[data-sr]')) i.oninput = () => { style(i.dataset.sr, +i.value === +i.dataset.def ? '' : +i.value); changed(); };
+  q('vQuotes').onchange = () => { style('quotes', q('vQuotes').checked || ''); changed(); };
+  q('vNameIn').oninput = () => { service.profile.scripture = scripture.withName(design(), verseT().id, q('vNameIn').value.trim() || 'My template'); changed(); };
+  q('sSamples').onclick = (e) => {
+    const v = e.target.closest('[data-v]')?.dataset.v; if (!v) return;
+    sample = v; seg('sSamples', v); paint(); repaintRows();
+  };
+  q('stReset').onclick = () => { service.profile.scripture = scripture.withoutEdits(design(), verseT().id); fill(); changed(); };
+  function verseChanged({ rows = false } = {}) {
+    paint();
+    if (rows) renderRows(); else updateRow(cur);
+    if (q('stReset')) fillVerse(target().style);
+    d.onScriptureChanged(); // the verse on the TVs changes with it when this is the template in use
+    saved('Saving…');
+    clearTimeout(profT);
+    profT = setTimeout(saveProfile, 600);
+  }
 
   // ---- edits
   const text = (id, key) => q(id).addEventListener('input', () => {
@@ -336,7 +423,7 @@ export function initStudio(d) {
       style('size', n === 100 ? '' : n);
     } else if (b.id === 'sSizeVal') style('size', '');
     else if (b.closest('#sWeight')) style('weight', b.classList.contains('on') ? '' : b.dataset.v);
-    else if (b.closest('#sAlign')) style('align', b.dataset.v === 'center' ? '' : b.dataset.v);
+    else if (b.closest('#sAlign')) style('align', b.dataset.v === (mode === 'scripture' ? 'left' : 'center') ? '' : b.dataset.v);
     else if (b.id === 'sFontBtn') return openFonts();
     else if (b.dataset.color) return openColor(b);
     else return;
@@ -347,7 +434,7 @@ export function initStudio(d) {
   function popAt(pop, btn) {
     pop.showPopover();
     const r = btn.getBoundingClientRect(), z = uiScale();
-    const w = pop.offsetWidth, h = pop.offsetHeight, W = innerWidth / z, H = innerHeight / z;
+    const w = pop.offsetWidth, h = pop.offsetHeight, W = dlg.getBoundingClientRect().right / z, H = innerHeight / z;
     let top = r.bottom / z + 6;
     if (top + h > H - 8) top = Math.max(8, r.top / z - h - 6);
     placePopover(pop, top, Math.max(8, Math.min(r.left / z, W - w - 8)));
@@ -403,7 +490,7 @@ export function initStudio(d) {
     if (e.target.closest('[data-close]')) dlg.close();
     if (e.target.closest('[data-new]')) q('stNew').click();
   });
-  q('sDim').oninput = () => { style('dim', +q('sDim').value); q('oDim').textContent = `${q('sDim').value}%`; changed(); };
+  q('sDim').oninput = () => { style('dim', +q('sDim').value); changed(); };
   q('sLogo').onchange = () => { style('logo', mode === 'song' ? (q('sLogo').checked ? '' : false) : q('sLogo').checked || ''); changed(); };
   q('bgUp').onclick = () => q('bgFile').click();
   q('bgThumb').onclick = () => q('bgFile').click();
@@ -430,19 +517,27 @@ export function initStudio(d) {
     fill(); changed();
   }
   q('bgDel').onclick = () => { style('bgImage', ''); style('bgVideo', ''); fill(); changed(); };
-  // a picture or video already in the Media tab (imported from the old program, say)
+  // the library: what's in Media, Pneuma's moving backgrounds, and free videos and pictures online
+  let stock = null;
   q('bgLib').onclick = () => {
-    const items = (service.media || []).slice().sort((a, b) => (b.added || 0) - (a.added || 0));
-    q('mediaPop').innerHTML = `<div class="se-fgroup">Backgrounds from Media</div><div class="se-mgrid">${items.map((m) => `<button type="button" data-mid="${esc(m.id)}" title="${esc(m.name)}"
-      style="background-image:url('${esc(String(m.thumb || m.url).replace(/'/g, '%27'))}')">${m.kind === 'video' ? icon('video', 12) : ''}<span>${esc(m.name.replace(/\.[a-z0-9]{2,4}$/i, ''))}</span></button>`).join('')}</div>`;
+    stock ||= stockBrowser({ icon, esc, hint: 'Click to use it as the background', onPick: async (x) => useMedia(await d.addStock(x)) });
+    const mine = (service.media || []).slice().sort((a, b) => (b.added || 0) - (a.added || 0));
+    q('mediaPop').innerHTML = mine.length ? `<div class="se-fgroup">Your Media</div><div class="media-grid stock-grid">${mine.slice(0, 30).map((m) => `<div class="mtile" data-mid="${esc(m.id)}" role="button" tabindex="0" title="${esc(m.name)}">
+      <span class="mthumb" style="background-image:url('${esc(String(m.thumb || m.url).replace(/'/g, '%27'))}')">${m.kind === 'video' ? `<b class="mdur">${icon('play', 10)}${m.dur ? secs(m.dur) : ''}</b>` : ''}</span>
+      <span class="mname">${esc(m.name.replace(/\.[a-z0-9]{2,4}$/i, ''))}</span></div>`).join('')}</div><div class="se-fgroup">Online library</div>` : '';
+    q('mediaPop').append(stock.el);
     popAt(q('mediaPop'), q('bgLib'));
   };
-  q('mediaPop').onclick = (e) => {
-    const m = (service.media || []).find((x) => x.id === e.target.closest('[data-mid]')?.dataset.mid);
-    if (!m) return;
+  function useMedia(m) {
+    if (!m || !target()) return;
     q('mediaPop').hidePopover();
     setBg(m.kind === 'video' ? { bgVideo: m.url, bgImage: m.thumb || '' } : { bgImage: m.url, bgVideo: '' });
-  };
+  }
+  q('mediaPop').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-mid]')) { e.preventDefault(); e.target.click(); } });
+  q('mediaPop').addEventListener('click', (e) => {
+    const id = e.target.closest('[data-mid]')?.dataset.mid;
+    if (id) useMedia((service.media || []).find((x) => x.id === id));
+  });
 
   // ---- the Bible beside the canvas: click a verse to put it on the slide (shift-click for several)
   let bible = null;
@@ -491,6 +586,13 @@ export function initStudio(d) {
     q('sLabel').select();
   };
   q('stDup').onclick = () => {
+    if (mode === 'scripture') {
+      const [n, id] = scripture.withCopy(design(), verseT().id, `${verseT().name} copy`.slice(0, 28));
+      service.profile.scripture = n;
+      cur = items().findIndex((t) => t.id === id);
+      changed({ rows: true }); select(cur); q('vNameIn').select();
+      return;
+    }
     const s = slide(); if (!s) return;
     service.slides.splice(cur + 1, 0, { ...structuredClone(s), id: `my-${Date.now().toString(36)}`, label: `${s.label} copy`.slice(0, 22) });
     cur += 1; changed({ rows: true }); select(cur);
@@ -503,19 +605,35 @@ export function initStudio(d) {
       if (await d.deleteSong(song)) { song = null; dlg.close(); }
       return;
     }
+    if (mode === 'scripture') {
+      const t = verseT();
+      if (!t || !(await ask(q('stDel'), { title: `Delete the template “${t.name}”?`, body: 'Scripture goes back to Classic if this one is in use.' }))) return;
+      service.profile.scripture = scripture.without(design(), t.id);
+      cur = Math.min(cur, items().length - 1);
+      changed({ rows: true }); select(cur);
+      return;
+    }
     const s = slide(); if (!s || !(await ask(q('stDel'), { title: `Delete the slide “${s.label}”?`, body: 'Its Service button goes too.' }))) return;
     service.slides.splice(cur, 1);
     cur = Math.min(cur, service.slides.length - 1);
     changed({ rows: true }); select(cur);
   };
   q('stShow').onclick = async () => {
+    if (mode === 'scripture') {
+      const t = verseT(); if (!t) return;
+      service.profile.scripture = scripture.withUse(design(), t.id);
+      d.scriptureUsed(t.name);
+      for (const r of q('stRows').children) r.classList.toggle('using', +r.dataset.i === cur);
+      changed();
+      return;
+    }
     if (mode === 'song') { if (song?.parts[cur] && await saveSongNow()) { d.showSong(song, cur); renderRows(); select(cur); } return; }
     if (slide()) { d.showSlide(slide()); renderRows(); select(cur); }
   };
   q('stRows').onclick = (e) => { const r = e.target.closest('[data-i]'); if (r) select(+r.dataset.i); };
   q('stRows').addEventListener('dblclick', (e) => { if (e.target.closest('[data-i]')) q('stShow').click(); });
   let dragFrom = -1;
-  q('stRows').addEventListener('dragstart', (e) => { const r = e.target.closest('[data-i]'); if (!r || mode === 'song') return; dragFrom = +r.dataset.i; r.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+  q('stRows').addEventListener('dragstart', (e) => { const r = e.target.closest('[data-i]'); if (!r || mode !== 'slides') return; dragFrom = +r.dataset.i; r.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
   q('stRows').addEventListener('dragover', (e) => {
     const r = e.target.closest('[data-i]'); if (!r || dragFrom < 0) return;
     e.preventDefault();
@@ -542,10 +660,14 @@ export function initStudio(d) {
 
   function setMode(m) {
     mode = m;
-    for (const el of dlg.querySelectorAll('[data-only]')) el.hidden = el.dataset.only !== m;
-    q('stHead').textContent = m === 'song' ? 'Song' : 'Slides';
-    q('stDel').title = m === 'song' ? 'Delete song' : 'Delete slide';
-    if (m === 'song') toggleBible(false, { remember: false });
+    for (const el of dlg.querySelectorAll('[data-only]')) el.hidden = !el.dataset.only.split(' ').includes(m);
+    q('stHead').textContent = { song: 'Song', scripture: 'Verse design' }[m] || 'Slides';
+    q('stDel').title = { song: 'Delete song', scripture: 'Delete this template' }[m] || 'Delete slide';
+    q('stDup').title = m === 'scripture' ? 'Save a copy as your own template' : 'Duplicate slide';
+    q('stDel').hidden = false; q('stShow').disabled = false;
+    q('stShow').querySelector('span').textContent = 'Show on screen';
+    dlg.classList.toggle('verse-mode', m === 'scripture');
+    if (m !== 'slides') toggleBible(false, { remember: false });
   }
   function openSlides(id) {
     flushSong();
@@ -559,6 +681,19 @@ export function initStudio(d) {
     let wantBible = false;
     try { wantBible = !!localStorage.getItem('pneuma-editor-bible'); } catch {}
     toggleBible(wantBible);
+  }
+
+  // how scripture looks: pick a template, change anything about it
+  function openScripture(id) {
+    flushSong();
+    setMode('scripture');
+    sample = d.hasLiveVerse() ? 'now' : sample === 'now' ? 'short' : sample;
+    q('sSamples').querySelector('[data-v="now"]').hidden = !d.hasLiveVerse();
+    if (!dlg.open) dlg.showModal();
+    saved('');
+    cur = Math.max(0, items().findIndex((t) => t.id === (id || design()?.use || 'classic')));
+    renderRows();
+    select(cur);
   }
 
   /* ---- songs: the same canvas and look controls; the words on the right make the slides on the left ---- */
@@ -684,9 +819,10 @@ export function initStudio(d) {
     paint();
     saved('Saving…');
     clearTimeout(profT);
-    profT = setTimeout(async () => {
-      try { await store.save('profile', service.profile); saved(`Saved ${store.where()}`, 'ok'); } catch (err) { saved('Not saved', 'err'); showProblem(err, 'Changes not saved', { key: 'save' }); }
-    }, 600);
+    profT = setTimeout(saveProfile, 600);
+  }
+  async function saveProfile() {
+    try { await store.save('profile', service.profile); saved(`Saved ${store.where()}`, 'ok'); } catch (err) { saved('Not saved', 'err'); showProblem(err, 'Changes not saved', { key: 'save' }); }
   }
   function fillSetup() {
     const p = service.profile;
@@ -756,5 +892,5 @@ export function initStudio(d) {
   // the editor opened on a fresh slide, added after the last one
   function newSlide() { openSlides(service.slides.at(-1)?.id); q('stNew').click(); }
 
-  return { openSlides, newSlide, openSetup, openSong };
+  return { openScripture, openSlides, newSlide, openSetup, openSong };
 }

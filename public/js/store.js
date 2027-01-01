@@ -158,6 +158,16 @@ export async function uploadMedia(file, { onProgress = () => {} } = {}) {
   }
   return start.url;
 }
+// Keep the church's own copy of something from the online library, so Sunday doesn't depend on the internet: a video is
+// copied by the server straight into storage, a picture comes through here to be scaled for the projector.
+export const canKeep = () => mode !== 'browser';
+export async function keepRemote(url, kind, { maxW = 1920 } = {}) {
+  if (kind === 'video') return api('/api/stock/save', { url, ...(mode === 'cloud' ? { church: acct.church.id } : {}) });
+  const r = await fetch(url, { referrerPolicy: 'no-referrer' });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const blob = await r.blob();
+  return { url: await upload(new File([blob], 'picture', { type: blob.type }), { maxW }), size: blob.size };
+}
 // take an uploaded picture or video (and its thumbnail) off the server; a failure here leaves a stray file, nothing worse
 export async function removeMedia(url) {
   if (!url || url.startsWith('data:')) return;

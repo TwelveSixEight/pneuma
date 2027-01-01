@@ -4,6 +4,8 @@ DEEPGRAM_API_KEY=
 ASSEMBLYAI_API_KEY=
 YOUVERSION_API_KEY=
 NLT_API_KEY=
+# Online library (Media tab): free key from pexels.com/api. Empty: each console searches Wikimedia Commons (CC0 and public domain only).
+PEXELS_API_KEY=
 # Leave empty for local dev to skip the PIN gate.
 PNEUMA_PIN=
 

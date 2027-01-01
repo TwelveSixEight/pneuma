@@ -6,6 +6,7 @@ import { icon, paintIcons } from './icons.js';
 import { uiPref, setUiPref } from './scale.js';
 import { notify } from './notify.js';
 import { refreshList, sessionsThisMonth } from './sessions.js';
+import { SAMPLE } from './scripture.js';
 import { acct, billingStatus, checkout, verifyPayment, billingPortal } from './account.js';
 
 const $ = (id) => document.getElementById(id);
@@ -49,7 +50,7 @@ function hang(host, payload, loading = 'lazy') {
   frames.set(f, payload); f.addEventListener('load', () => paintFrame(f));
   host.append(f); fitted.observe(host);
 }
-function sample() { try { return o.versePayload({ book: o.books.indexOf('John'), ch: 3, v1: 16 }); } catch { return { type: 'logo', name: o.service.profile.name || '' }; } }
+function sample() { try { return o.versePayload({ book: o.books.indexOf('John'), ch: 3, v1: 16 }) || SAMPLE; } catch { return SAMPLE; } } // the same verse in KJV until the Bible has loaded
 
 export function renderChurch() {
   const s = o.service, p = s.profile, giving = p.giving || [];
@@ -75,6 +76,7 @@ export function renderChurch() {
           <span class="cz-sw" aria-hidden="true">${colours(k).map((c) => `<i style="background:${esc(c)}"></i>`).join('')}</span><span><b>${name}</b><em>${about}</em></span></button>`).join('')}</div>
         <h3>Make it yours</h3>
         <button type="button" class="cz-row" data-a="setup" data-sec="colours"><span>Colours</span><em>Dark and light</em>${icon('next', 14)}</button>
+        <button type="button" class="cz-row" data-a="verse"><span>Verse design</span><em>${esc(o.verseName())}</em>${icon('next', 14)}</button>
         <button type="button" class="cz-row" data-a="font"><span>Verse font</span><em>${esc(font)}</em>${icon('next', 14)}</button>
       </div>
     </div>
@@ -221,7 +223,7 @@ export async function paymentReturn() {
 }
 
 /* ---------------- start ---------------- */
-// o: { service, where, plan, openSetup, openSlides, addSong }
+// o: { service, where, plan, openSetup, openSlides, openVerse, verseName, addSong }
 export function initPages(opts) {
   o = opts;
   document.querySelector('.rail').addEventListener('click', (e) => {
@@ -237,6 +239,7 @@ export function initPages(opts) {
     const a = btn?.dataset.a;
     if (a === 'setup') o.openSetup(btn.dataset.sec || 'church');
     if (a === 'slides') o.openSlides();
+    if (a === 'verse') o.openVerse();
     if (a === 'song') o.addSong();
     customizeClick(btn, a);
   });

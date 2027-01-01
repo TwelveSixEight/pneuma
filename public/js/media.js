@@ -3,7 +3,10 @@
 // library/media, Supabase storage for pictures and R2 for videos online, this browser for pictures only), and the
 // list itself is the library's "media" part:
 //   { id, name, kind: 'image' | 'video', url, thumb, type, size, w, h, dur, added, fit, loop, muted, from }
+// Beside them, the online library (js/stock.js): one click puts a video or picture on the TVs and into Media. It plays
+// from where it was found at first (remote: true) while the church's own copy is saved (src: its id in the library).
 
+import { stockBrowser } from './stock.js';
 import { mediaKind, IMAGE_EXT, VIDEO_EXT } from './formats.js';
 
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
@@ -63,16 +66,74 @@ export function initMedia(d) {
     <div class="ph sub"><span class="dot c-pink"><i data-icon="image" data-size="13"></i></span><h2>Media</h2><span id="mediaCount" class="ph-aside"></span>
       <button id="mediaImportBtn" class="chip-btn" title="Import: songs, pictures and videos from EasyWorship, ProPresenter, OpenLP, FreeShow and others">${icon('download', 13)}Import</button>
       <button id="mediaAddBtn" class="chip-btn" title="Add pictures or videos">${icon('plus', 13)}Add</button></div>
+    <div class="seg media-tabs" id="mediaTabs" role="group" aria-label="Media library"><button type="button" data-tab="mine">${icon('folder', 14)}Yours</button><button type="button" data-tab="online">${icon('globe', 14)}Online library</button></div>
     <label class="filter" id="mediaFilter" hidden>${icon('search', 15)}<input id="mediaSearch" placeholder="Filter pictures and videos" autocomplete="off" spellcheck="false"></label>
     <div id="mediaNow" class="media-now" hidden></div>
     <div id="mediaUp" class="media-up" hidden></div>
     <div id="mediaGrid" class="media-grid"></div>
+    <div id="mediaOnline" hidden></div>
     <input type="file" id="mediaFile" multiple accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,video/mp4,video/webm,video/quicktime,.mov,.m4v" hidden>
     <div class="media-drop" aria-hidden="true">${icon('upload', 28)}<b>Drop to add to Media</b><span>Pictures and MP4, WebM or MOV videos</span></div>`;
   const list = () => d.service.media || (d.service.media = []);
   // uploads in progress, counted together: files and bytes for the whole batch, so one bar covers them all
   const NO_UP = () => ({ queue: [], done: 0, total: 0, bytes: 0, sent: 0, size: 0, frac: 0 });
   let up = NO_UP();
+
+  /* ---- yours, or the online library ---- */
+  let tab = 'mine';
+  const stock = stockBrowser({
+    icon, esc, hint: 'Click to put it on screen',
+    has: (x) => list().find((m) => m.src === x.id),
+    liveId: () => d.live()?.id,
+    onPick: (x) => addStock(x, { show: true }),
+    onAdd: (x) => addStock(x),
+  });
+  $('mediaOnline').append(stock.el);
+  function openTab(t) {
+    tab = t;
+    for (const b of $('mediaTabs').querySelectorAll('button')) { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-pressed', String(b.dataset.tab === t)); }
+    $('mediaOnline').hidden = t !== 'online';
+    $('mediaGrid').hidden = t === 'online';
+    render();
+  }
+  $('mediaTabs').onclick = (e) => { const t = e.target.closest('[data-tab]')?.dataset.tab; if (t) openTab(t); };
+  async function addStock(x, { show = false } = {}) {
+    let m = list().find((y) => y.src === x.id);
+    if (!m) {
+      m = { id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: x.name, kind: x.kind, url: x.url, thumb: x.thumb, w: x.w, h: x.h, ...(x.dur ? { dur: x.dur } : {}), added: Date.now(),
+        fit: 'cover', loop: x.kind === 'video', muted: x.kind === 'video', from: x.own ? 'Pneuma' : 'the online library', src: x.id, ...(x.page ? { page: x.page, credit: x.credit } : {}), ...(x.own ? {} : { remote: true }) };
+      list().push(m);
+      if (!show) d.noteOperator(`added ${m.name} to Media from the online library`);
+      saveList(true);
+    }
+    if (show) putUp(m); else render();
+    keepCopies();
+    return m;
+  }
+  // save our own copy of each one still playing from the internet, one at a time; anything using the old address follows
+  let keeping = null;
+  const failed = new Set();
+  function keepCopies() {
+    if (!d.store.canKeep()) return null;
+    return (keeping ||= (async () => {
+      for (let m; (m = list().find((x) => x.remote && !failed.has(x.id)));) {
+        const was = m.url, wasThumb = m.thumb;
+        try {
+          const r = await d.store.keepRemote(was, m.kind);
+          const thumb = m.kind === 'video' ? await d.store.keepRemote(wasThumb, 'image', { maxW: 480 }).then((t) => t.url).catch(() => wasThumb) : '';
+          if (!list().includes(m)) { for (const u of [r.url, thumb]) if (u !== wasThumb) d.store.removeMedia(u); continue; } // deleted meanwhile
+          Object.assign(m, { url: r.url, size: r.size, thumb });
+          delete m.remote;
+          await saveList(true);
+          await d.moved({ [was]: r.url, ...(wasThumb ? { [wasThumb]: thumb || r.url } : {}) });
+        } catch (err) {
+          failed.add(m.id); // tried again the next time the console opens
+          d.notify('warn', `${m.name} plays from the internet for now`, 'Your own copy couldn’t be saved. Pneuma tries again the next time you open it.', { key: 'media-keep', detail: err.message });
+        }
+        render();
+      }
+    })().finally(() => { keeping = null; }));
+  }
 
   /* ---- the grid ---- */
   function render() {
@@ -81,11 +142,12 @@ export function initMedia(d) {
     const shown = (q ? all.filter((m) => m.name.toLowerCase().includes(q)) : all).slice().sort((a, b) => (b.added || 0) - (a.added || 0));
     const live = d.live();
     $('mediaCount').textContent = q ? `${shown.length} of ${all.length}` : all.length ? `${all.length}` : '';
-    $('mediaFilter').hidden = all.length < 6;
+    $('mediaFilter').hidden = all.length < 6 || tab === 'online';
+    if (tab === 'online') stock.refresh();
     $('mediaGrid').innerHTML = shown.length ? shown.map((m) => `<div class="mtile ${live?.id === m.id ? 'live' : ''}" data-id="${esc(m.id)}" role="button" tabindex="0"
         title="${esc(m.name)} · ${m.kind === 'video' ? `video, ${fmt(m.dur)}` : 'picture'}${m.w ? ` · ${m.w}×${m.h}` : ''}${m.size ? ` · ${sizeOf(m.size)}` : ''}${m.from ? ` · from ${esc(m.from)}` : ''}">
         <span class="mthumb"${m.thumb || m.kind === 'image' ? ` style="background-image:url('${esc(String(m.thumb || m.url).replace(/'/g, '%27'))}')"` : ''}>
-          ${m.kind === 'video' ? `<b class="mdur">${icon('play', 10)}${fmt(m.dur)}</b>` : ''}
+          ${m.kind === 'video' ? `<b class="mdur">${icon('play', 10)}${fmt(m.dur)}</b>` : ''}${m.remote && live?.id !== m.id ? `<b class="mlive" title="${d.store.canKeep() && !failed.has(m.id) ? 'Your own copy is being saved' : 'Needs the internet to play'}">${keeping && !failed.has(m.id) ? 'Saving a copy…' : 'Online'}</b>` : ''}
           ${live?.id === m.id ? `<b class="mlive"><i class="mn-dot"></i>On screen</b>
             <button type="button" class="mfill ${live.fit === 'cover' ? 'on' : ''}" data-fill title="${live.fit === 'cover' ? 'Fit the screen (black bars where it doesn’t fit)' : 'Fill the whole screen (the edges may be cut off)'}">${icon('expand', 12)}Fill</button>` : ''}</span>
         <span class="mname">${esc(m.name.replace(/\.[a-z0-9]{2,4}$/i, ''))}</span>
@@ -94,16 +156,17 @@ export function initMedia(d) {
       : `<div class="song-empty">
           <span class="song-empty-art media-art" aria-hidden="true"><i></i><i></i><i></i>${icon('image', 22)}</span>
           <p><b>Your pictures and videos live here</b>Announcements, backgrounds, sermon illustrations and videos. Click one to put it on the TVs.</p>
-          <div class="se-acts"><button type="button" class="primary" data-add>${icon('plus', 14)}Add pictures or videos</button><button type="button" data-import>${icon('download', 14)}Import from another program</button></div>
+          <div class="se-acts"><button type="button" class="primary" data-add>${icon('plus', 14)}Add pictures or videos</button><button type="button" data-online>${icon('globe', 14)}Browse the online library</button><button type="button" data-import>${icon('download', 14)}Import from another program</button></div>
           <small>${d.store.canStoreVideo() ? 'Or drag files and folders here.' : 'Or drag pictures here. Videos need a Pneuma account.'}</small></div>`;
     renderNow();
   }
   $('mediaSearch').oninput = render;
   $('mediaAddBtn').onclick = (e) => { e.stopPropagation(); $('mediaFile').click(); };
   $('mediaImportBtn').onclick = (e) => { e.stopPropagation(); d.openImport(); };
-  $('mediaFile').onchange = () => { const f = [...$('mediaFile').files]; $('mediaFile').value = ''; addFiles(f); };
+  $('mediaFile').onchange = () => { const f = [...$('mediaFile').files]; $('mediaFile').value = ''; openTab('mine'); addFiles(f); };
   $('mediaGrid').onclick = async (e) => {
     if (e.target.closest('[data-add]')) return $('mediaFile').click();
+    if (e.target.closest('[data-online]')) return openTab('online');
     if (e.target.closest('[data-import]')) return d.openImport();
     if (e.target.closest('[data-fill]')) { const p = d.live(); if (p) setOpt('fit', p.fit === 'cover' ? 'contain' : 'cover'); return; }
     const del = e.target.closest('[data-del]');
@@ -121,6 +184,7 @@ export function initMedia(d) {
   sec.addEventListener('drop', async (e) => {
     e.preventDefault(); dragDepth = 0; sec.classList.remove('dropping');
     const files = await droppedFiles(e.dataTransfer);
+    openTab('mine');
     const media = files.filter((f) => mediaKind(f.name, f.type));
     // songs or another program's files dropped here go through the importer
     if (media.length < files.length) d.openImport(files); else addFiles(media);
@@ -167,7 +231,8 @@ export function initMedia(d) {
     const on = p.play?.state === 'play', dur = m.dur || 0;
     box.innerHTML = `<div class="mn-bar"><button type="button" class="icon-btn mn-play ${on ? 'on' : ''}" data-c="toggle" title="${on ? 'Pause (space)' : 'Play (space)'}">${icon(on ? 'pause' : 'play', 16)}</button>
         <button type="button" class="icon-btn" data-c="restart" title="From the start">${icon('restart', 15)}</button>
-        <input type="range" class="mn-seek" min="0" max="${Math.max(1, dur).toFixed(2)}" step="0.1" value="${position(p).toFixed(2)}" aria-label="Position">
+        <span class="seek" style="--p:${position(p) / Math.max(1, dur)}"><i></i><input type="range" class="mn-seek" min="0" max="${Math.max(1, dur).toFixed(2)}" step="0.1" value="${position(p).toFixed(2)}" aria-label="Position">
+          <span class="seek-tip"><video muted playsinline preload="auto"></video><b></b></span></span>
         <span class="mn-time"><span id="mnAt">${fmt(position(p))}</span> / ${fmt(dur)}</span></div>
       <button type="button" class="mn-opt ${p.loop ? 'on' : ''}" data-c="loop" title="Loop">${icon('repeat', 14)}Loop</button>
       <button type="button" class="mn-opt ${p.muted ? '' : 'on'}" data-c="sound" title="Sound: plays on the projector computer">${icon(p.muted ? 'volumeOff' : 'volume', 14)}${p.muted ? 'Silent' : 'Sound'}</button>`;
@@ -181,13 +246,32 @@ export function initMedia(d) {
     if (c === 'loop') setOpt('loop', !p.loop);
     if (c === 'sound') setOpt('muted', !p.muted);
   };
-  $('mediaNow').oninput = (e) => { if (e.target.classList.contains('mn-seek')) $('mnAt').textContent = fmt(+e.target.value); };
-  $('mediaNow').onchange = (e) => { if (e.target.classList.contains('mn-seek')) control(d.live()?.play?.state || 'pause', +e.target.value); };
+  const seekTo = (s, v) => { s.parentElement.style.setProperty('--p', v / s.max); $('mnAt').textContent = fmt(v); };
+  let seeking = false; // a hand on the playhead: the video's own time doesn't move it meanwhile
+  $('mediaNow').oninput = (e) => { if (e.target.classList.contains('mn-seek')) { seeking = true; seekTo(e.target, +e.target.value); } };
+  // pointing at the line shows that moment of the video under it
+  $('mediaNow').addEventListener('pointermove', (e) => {
+    const box = e.target.closest?.('.seek'), m = liveItem(); if (!box || !m) return;
+    const r = box.getBoundingClientRect(), at = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    const v = box.querySelector('video'), t = at * box.querySelector('.mn-seek').max;
+    box.style.setProperty('--at', at);
+    box.querySelector('b').textContent = fmt(t);
+    if (!v.src) { v.poster = m.thumb || ''; v.src = m.url; } // its still until the moment is ready
+    v.dataset.t = t;
+    if (!v.seeking) v.currentTime = t;
+    v.onloadedmetadata = v.onseeked = () => { if (Math.abs(v.currentTime - v.dataset.t) > .15) v.currentTime = +v.dataset.t; };
+  });
+  $('mediaNow').onchange = (e) => { if (e.target.classList.contains('mn-seek')) { seeking = false; const kept = document.activeElement === e.target; control(d.live()?.play?.state || 'pause', +e.target.value); if (kept) $('mediaNow').querySelector('.mn-seek')?.focus(); } };
+  (function glide() { // the playhead moves with the picture, not in jumps
+    requestAnimationFrame(glide);
+    const p = d.live(), s = !seeking && p?.play?.state === 'play' && !$('mediaNow').hidden && $('mediaNow').querySelector('.mn-seek');
+    if (s) s.parentElement.style.setProperty('--p', Math.min(1, position(p) / s.max));
+  })();
   setInterval(() => {
     const p = d.live();
     if (!p?.play || $('mediaNow').hidden) return;
     const seek = $('mediaNow').querySelector('.mn-seek');
-    if (seek && document.activeElement !== seek) { seek.value = position(p); $('mnAt').textContent = fmt(position(p)); }
+    if (seek && !seeking) { seek.value = position(p); seekTo(seek, position(p)); }
     // a video that's not looping has ended: show it as paused at the end
     const dur = liveItem()?.dur;
     if (p.play.state === 'play' && !p.loop && dur && position(p) >= dur) { d.update({ ...p, play: { ...p.play, state: 'pause', pos: dur, seq: p.play.seq } }); renderNow(); }
@@ -292,6 +376,7 @@ export function initMedia(d) {
     if (tile !== mark.tile) { mark.tile = tile; mark.key = key; render(); return; }
     if (key !== mark.key) { mark.key = key; renderNow(); }
   }
-  const ctl = { putUp, render, renderNow, mark, addFiles, blankChanged, busy: () => !!pumping, onProgress: null };
+  openTab('mine');
+  const ctl = { openTab, addStock, keepCopies, render, renderNow, mark, addFiles, blankChanged, busy: () => !!pumping, onProgress: null };
   return ctl;
 }

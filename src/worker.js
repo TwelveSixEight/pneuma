@@ -17,6 +17,7 @@
  *   /api/name              a short AI name for a service in the Sessions list
  *   /api/sermon            publish the sermon page the QR code opens (/s/<id>, src/sermon.js)
  *   /api/media/*           upload a church's videos to R2 (start, put, part, finish, abort, delete)
+ *   /api/stock/*           the online library: free videos and pictures (src/stock.js)
  *   /m/<church>/<file>     play them back (public, like the pictures in Supabase: TVs don't sign in)
  *
  * Keys live in Worker secrets and never reach the browser.
@@ -30,6 +31,7 @@
 
 import * as Sentry from "@sentry/cloudflare";
 import { billingRoute, requireLease, dailyBilling } from "./billing.js";
+import { handleStock } from "./stock.js";
 import { handleSummary, handleName, handleSermonSave, handleSermonPage, SermonStore } from "./sermon.js";
 
 export { SermonStore };
@@ -62,7 +64,8 @@ const escapeHtml = (s) =>
 const PUBLIC_FILES = new Set(["/", "/robots.txt", "/sitemap.xml", "/app/demo.html", "/app/demo/sermon.json", "/app/demo/sermon.mp3", "/app/display.html", "/app/css/console.css", "/app/js/icons.js", "/app/js/wave.js", "/app/js/fonts.js"]);
 const LEGAL = /^\/(privacy|terms|credits)\/?$/;  // privacy policy, terms of service, credits
 const SERMON_PAGE = /^\/s\/[a-z0-9]{10}(\.pdf|\.txt)?\/?$/; // a sermon page the congregation opens from the QR code
-const isPublicPage = (path) => PUBLIC_FILES.has(path) || SERMON_PAGE.test(path) || path === "/blog" || path.startsWith("/blog/") || path.startsWith("/og/") || path.startsWith("/shots/") || LEGAL.test(path);
+// the loops (public/loops) are public: a TV's projector page plays them without anyone signed in on it
+const isPublicPage = (path) => PUBLIC_FILES.has(path) || path.startsWith("/app/loops/") || SERMON_PAGE.test(path) || path === "/blog" || path.startsWith("/blog/") || path.startsWith("/og/") || path.startsWith("/shots/") || LEGAL.test(path);
 
 async function pinToken(pin) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -547,6 +550,9 @@ export default Sentry.withSentry(sentryOptions, {
     if (path === "/api/display/stream" && request.method === "GET") return handleDisplayStream(request, env, channelOf(url, accounts));
 
     if (path.startsWith("/api/media/")) return handleMedia(request, env, path.slice("/api/media/".length), url, user);
+    if (path.startsWith("/api/stock/")) {
+      return handleStock(request, env, url, { cache: { get: cacheGet, put: cachePut }, roomFor: (church, size) => noRoomFor(env, user, church, size) });
+    }
     if (path.startsWith("/m/") && (request.method === "GET" || request.method === "HEAD")) return serveMedia(request, env, decodeURIComponent(path.slice(3)));
 
     if (path.startsWith("/api/")) {
@@ -574,7 +580,8 @@ export default Sentry.withSentry(sentryOptions, {
     if (path.startsWith("/app/")) {
       const app = new URL(request.url);
       app.pathname = path === "/app/" ? "/index.html" : `/${path.slice("/app/".length)}`;
-      return env.ASSETS.fetch(new Request(app, request));
+      const res = await env.ASSETS.fetch(new Request(app, request));
+      return path.startsWith("/app/loops/") ? inRange(request, res) : res;
     }
     // blog posts live at /blog/<slug>/ and legal pages at /privacy/ etc. (an index.html each): add the slash the link left off
     if (path === "/blog" || /^\/blog\/[a-z0-9-]+$/.test(path) || /^\/(privacy|terms|credits)$/.test(path)) return redirect(`${path}/${url.search}`, 301);
@@ -584,6 +591,22 @@ export default Sentry.withSentry(sentryOptions, {
     return env.ASSETS.fetch(new Request(assetUrl, request));
   },
 });
+
+// Pneuma's own moving backgrounds are static files, and Safari only plays a video from a server that sends the byte
+// range it asks for. They're a few MB each, so the piece is cut out here.
+async function inRange(request, res) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("Range") || "");
+  if (!m || res.status !== 200 || !(m[1] || m[2])) return res;
+  const all = await res.arrayBuffer(), total = all.byteLength;
+  const start = m[1] ? +m[1] : Math.max(0, total - +m[2]);
+  const end = m[1] && m[2] ? Math.min(+m[2], total - 1) : total - 1;
+  const h = new Headers(res.headers);
+  h.set("Accept-Ranges", "bytes");
+  if (start > end) { h.set("Content-Range", `bytes */${total}`); h.delete("Content-Length"); return new Response(null, { status: 416, headers: h }); }
+  h.set("Content-Range", `bytes ${start}-${end}/${total}`);
+  h.set("Content-Length", String(end - start + 1));
+  return new Response(all.slice(start, end + 1), { status: 206, headers: h });
+}
 
 /* ---------------- signed-in people (Supabase access tokens) ---------------- */
 // The console sends "Authorization: Bearer <access token>". It's checked here, without calling Supabase each time:
@@ -672,6 +695,14 @@ async function churchBytes(env, church) {
   return total;
 }
 
+// may this person add a video of this size to this church? null when they may, else the refusal to send back
+async function noRoomFor(env, user, church, size) {
+  if (!(await isMemberOf(env, user, church))) return json({ error: "You’re not a member of that church." }, 403);
+  const used = await churchBytes(env, church);
+  if (used + size <= MEDIA_QUOTA) return null;
+  return json({ error: `Your church’s videos would pass ${MEDIA_QUOTA / 1024 ** 3} GB (${(used / 1024 ** 3).toFixed(1)} GB used). Delete some you no longer play first.` }, 413);
+}
+
 async function handleMedia(request, env, op, url, user) {
   if (!env.MEDIA || !user) return json({ error: "Videos need a Pneuma account on this site." }, 400);
   const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
@@ -680,11 +711,8 @@ async function handleMedia(request, env, op, url, user) {
     const type = String(body.type || ""), size = +body.size || 0;
     if (!VIDEO_EXT[type]) return json({ error: "Use an MP4, WebM or MOV video." }, 400);
     if (size <= 0 || size > MEDIA_MAX) return json({ error: "Videos can be up to 4 GB." }, 400);
-    if (!(await isMemberOf(env, user, body.church))) return json({ error: "You’re not a member of that church." }, 403);
-    const used = await churchBytes(env, body.church);
-    if (used + size > MEDIA_QUOTA) {
-      return json({ error: `Your church’s videos would pass ${MEDIA_QUOTA / 1024 ** 3} GB (${(used / 1024 ** 3).toFixed(1)} GB used). Delete some you no longer play first.` }, 413);
-    }
+    const refused = await noRoomFor(env, user, body.church, size);
+    if (refused) return refused;
     const id = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
     const k = `${body.church}/${id}.${VIDEO_EXT[type]}`;
     const out = { key: k, url: `/m/${k}` };

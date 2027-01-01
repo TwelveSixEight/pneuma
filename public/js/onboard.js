@@ -1,15 +1,16 @@
 // Onboarding: one full-screen page that is already there at first paint (index.html #boot), so the console never
 // shows before we know who's signed in and which church this is. It walks a new church through
-//   Sign in → Your church → Look (logo, colour) → Ready
+//   Sign in → Your church → Look (logo, colour) → Verses (a template for scripture) → Ready
 // and a returning one straight through the splash. The console only appears when obDone() sends the logo to its place.
 // Beside the form the wind of letters writes what the step is about, the church's name as they type it included, and
 // then clears for their own welcome slide.
 
 import { friendly } from './notify.js';
 import { icon } from './icons.js';
+import { TEMPLATES, SAMPLE } from './scripture.js';
 import { startWind, word, envelope } from './wind.js';
 
-const STEPS = ['Your church', 'Its look', 'Ready']; // signing in isn't one of them: most people signing in are done after it
+const STEPS = ['Your church', 'Its look', 'Verses', 'Ready']; // signing in isn't one of them: most people signing in are done after it
 export const ACCENTS = [
   ['#e8c07a', 'Gold'], ['#f4f1ea', 'Ivory'], ['#7cc4ff', 'Sky'], ['#9fd8a8', 'Sage'], ['#f2a7a0', 'Rose'], ['#b9a2ff', 'Lilac'],
 ];
@@ -38,7 +39,7 @@ function frame() {
     <aside class="ob-air">
       <canvas class="ob-wind" aria-hidden="true"></canvas>
       <div class="ob-brand">${MARK}<b>Pneuma</b></div>
-      <figure class="ob-tv" aria-label="Preview of your welcome slide"><div class="ob-slide"><img class="ob-slide-logo" alt="" hidden><span class="ob-slide-kicker">Welcome to</span><b class="ob-slide-title"></b><span class="ob-slide-sub">We’re glad you’re here.</span></div></figure>
+      <figure class="ob-tv" aria-label="Preview of your welcome slide"><div class="ob-slide"><img class="ob-slide-logo" alt="" hidden><span class="ob-slide-kicker">Welcome to</span><b class="ob-slide-title"></b><span class="ob-slide-sub">We’re glad you’re here.</span></div><div class="ob-vs ob-vbig"><iframe src="display.html?still" tabindex="-1"></iframe></div></figure>
       <p class="ob-cap"></p>
     </aside>
     <div class="ob-main" role="main">
@@ -54,6 +55,7 @@ const AIR = {
   email: ['πνεῦμα', () => word('πνεῦμα', "'GFS Didot', Didot, Georgia, serif"), '<b>Scripture on the screen before the pastor finishes the sentence.</b>'],
   code: ['envelope', () => envelope, '<b>Your code is on its way.</b>'],
   slide: ['', () => null, 'Your welcome slide, as it will look on the TV'],
+  verse: ['', () => null, 'A verse, as it will look on the TV'],
 };
 function air(key, make, cap) {
   if (cap != null) $('.ob-cap').innerHTML = cap;
@@ -62,7 +64,8 @@ function air(key, make, cap) {
   wind?.then((w) => { if (wrote === key) w.write(make()); });
 }
 function scene(name) {
-  $('.ob-air').classList.toggle('tv', name === 'slide');
+  $('.ob-air').classList.toggle('tv', name === 'slide' || name === 'verse');
+  $('.ob-air').classList.toggle('verse', name === 'verse');
   if (AIR[name]) { air(...AIR[name]); return; }
   nameInAir(); // the church's name, as it's typed
 }
@@ -361,10 +364,47 @@ export function obLook({ name, logo = '', accent = ACCENTS[0][0], upload, save }
   });
 }
 
-/* ---------------- 4. ready: the projector link and how to start ---------------- */
+/* ---------------- 4. how verses look: one of the templates ---------------- */
+// look: { theme, font, brand } the church has so far; save(id) stores the pick. The little TV shows it full size.
+const VERSE_PICKS = ['classic', 'centre', 'living-water', 'framed', 'side', 'paper'];
+export function obVerse({ look: l, save }) {
+  return new Promise((resolve) => {
+    const p = panel(2, 'verse', `
+      <h1>How should verses look?</h1>
+      <p class="ob-sub">Pick a starting point. Fonts, colours, backgrounds and where everything goes can be changed later in Verse design, with more templates.</p>
+      <form class="ob-form" novalidate>
+        <div class="ob-verses" role="radiogroup" aria-label="Scripture template">${VERSE_PICKS.map((id) => `<button type="button" role="radio" data-t="${id}"><span class="ob-vs"><iframe src="display.html?still" tabindex="-1" aria-hidden="true"></iframe></span>${esc(TEMPLATES.find((t) => t.id === id).name)}</button>`).join('')}</div>
+        <div class="ob-row"><button class="primary ob-go" type="submit"><span>Continue</span></button></div>
+        <p class="ob-msg" role="status"></p>
+      </form>`);
+    let cur = 'classic';
+    const draw = (f, id, still) => {
+      const { bgVideo, ...st } = TEMPLATES.find((t) => t.id === id).style;
+      try { f.contentWindow?.receive?.({ ...SAMPLE, ...l, scripture: still || !bgVideo ? st : { ...st, bgVideo } }); } catch {}
+    };
+    const fitted = (f, id, still) => {
+      new ResizeObserver(() => { f.style.transform = `scale(${f.parentElement.clientWidth / 1600})`; }).observe(f.parentElement);
+      f.addEventListener('load', () => draw(f, id(), still));
+    };
+    const big = $('.ob-vbig iframe');
+    fitted(big, () => cur);
+    const pick = (id) => { cur = id; p.querySelectorAll('[data-t]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.t === id))); draw(big, id); };
+    p.querySelectorAll('[data-t]').forEach((b) => { fitted(b.querySelector('iframe'), () => b.dataset.t, true); b.onclick = () => pick(b.dataset.t); });
+    pick(cur);
+    p.querySelector('form').onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = p.querySelector('.ob-go');
+      busy(btn, true, 'Saving…'); msg('');
+      try { await save(cur); } catch (err) { busy(btn, false, 'Continue'); return fail(err); }
+      resolve(cur);
+    };
+  });
+}
+
+/* ---------------- 5. ready: the projector link and how to start ---------------- */
 export function obReady({ name, projectorUrl }) {
   return new Promise((resolve) => {
-    const p = panel(2, 'slide', `
+    const p = panel(3, 'slide', `
       <h1>${esc(name)} is ready</h1>
       <p class="ob-sub">Three things before the first service.</p>
       <ul class="ob-todo">
