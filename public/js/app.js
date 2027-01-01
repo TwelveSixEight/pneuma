@@ -8,6 +8,7 @@ import { initNews, newsSeen } from './whatsnew.js';
 import { initStudio, LAYOUTS } from './studio.js';
 import { bibleBrowser, assistRef, offering, settle } from './biblepane.js';
 import { ask } from './confirm.js';
+import { flip } from './motion.js';
 import { acct, signOut, switchChurch, projectorLink, newProjectorLink, serverStatus, signedIn, lease, startLease, stopLease, currentRoom, setRoom, addRoom, removeRoom } from './account.js';
 import { obChurch, obLook, obVerse, obReady, obDone, ACCENTS } from './onboard.js';
 import { notify, dismiss, showProblem } from './notify.js';
@@ -1631,6 +1632,7 @@ function renderQueue() {
       if (q.dataset.empty !== '1') { q.innerHTML = EMPTY_QUEUE; q.dataset.empty = '1'; }
     } else {
       q.dataset.empty = '';
+      const glide = flip(q, ':scope > .card'); // the others make room for a new one
       const existing = new Map();
       q.querySelectorAll('.card').forEach((el) => { if (el.dataset.key) existing.set(el.dataset.key, el); });
       // drop nodes from a previous version without keys (or duplicates, keeping the first)
@@ -1667,6 +1669,7 @@ function renderQueue() {
         if (el.parentNode !== q || q.children[i] !== el) q.insertBefore(el, q.children[i] || null);
       });
       for (const el of existing.values()) el.remove();
+      glide();
     }
     q.scrollTop = st;
   }
@@ -2718,8 +2721,10 @@ const isLiveSlide = (s) => !state.blank && state.live?.type === 'slide' && state
 const LAYOUT_ICON = Object.fromEntries(LAYOUTS.map(([v, , ic]) => [v, ic]));
 const slideIcon = (s) => SVC_ICON[s.id] || LAYOUT_ICON[s.layout] || 'screen';
 function renderServiceButtons() {
+  const glide = flip($('svcBtns'), 'button', (b) => b.dataset.id);
   $('svcBtns').innerHTML = service.slides.map((s, i) => `<button data-i="${i}" data-id="${esc(s.id)}" title="${esc(s.title || '')}">${icon(slideIcon(s), 20)}<span>${esc(s.label || 'Untitled')}</span></button>`).join('')
     + `<button data-logo="1" data-id="logo" title="L">${icon('image', 20)}<span>Logo</span></button>`;
+  glide();
   if (isVerseLike(state.live) || !state.live) return;
   if (state.live.type === 'slide') markService(state.live.slide?.id);
 }

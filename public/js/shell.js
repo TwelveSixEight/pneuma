@@ -2,6 +2,7 @@
 import { icon } from './icons.js';
 import './wave.js';
 import './tip.js';
+import { melt } from './motion.js';
 import { setUiPref, uiPref } from './scale.js';
 const root = document.documentElement;
 
@@ -14,11 +15,11 @@ function setLook(p) {
   look.style.setProperty('--at', PREFS.indexOf(p));
   for (const b of look.children) { const on = b.dataset.pref === p; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; }
 }
-const choose = (p, focus) => { setLook(p); try { localStorage.setItem('pneuma-look', p); } catch {} if (focus) look.querySelector(`[data-pref="${p}"]`).focus(); };
+const choose = (p, focus) => { try { localStorage.setItem('pneuma-look', p); } catch {} melt(() => { setLook(p); if (focus) look.querySelector(`[data-pref="${p}"]`).focus(); }); };
 const step = (n) => PREFS[(PREFS.indexOf(pref) + n + 3) % 3];
 look.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) choose(b.dataset.pref === pref && !root.classList.contains('rail-open') ? step(1) : b.dataset.pref, true); });
 look.addEventListener('keydown', (e) => { const n = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (n) { e.preventDefault(); e.stopPropagation(); choose(step(n), true); } });
-night.addEventListener('change', () => { if (pref === 'system') setLook('system'); });
+night.addEventListener('change', () => { if (pref === 'system') melt(() => setLook('system')); });
 setLook(pref);
 
 // the sidebar opens and closes with its own button, and stays how it was left

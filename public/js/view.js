@@ -3,6 +3,7 @@
 import { icon } from './icons.js';
 import { setUiPref, uiPref, uiScale, placePopover } from './scale.js';
 import { go } from './pages.js';
+import { melt } from './motion.js';
 
 const $ = (id) => document.getElementById(id), root = document.documentElement;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -26,12 +27,16 @@ let ownsFull = false;
 function setView(v) {
   if (v === P.view) return;
   if (v === 'zen') P.back = P.view;
-  P.view = v; save(); apply();
-  if (document.body.dataset.view !== 'live') go('live');
-  if (v === 'worship') document.querySelector('[data-dock="songs"]').click();
+  P.view = v; save();
+  const draw = () => {
+    apply();
+    if (document.body.dataset.view !== 'live') go('live');
+    if (v === 'worship') document.querySelector('[data-dock="songs"]').click();
+    setUiPref(uiPref()); dispatchEvent(new Event('resize')); // the top bar and the projector preview measure themselves again
+  };
+  if (v === 'zen') draw(); else melt(draw); // Zen comes up in its own way
   if (v === 'zen' && P.full && !document.fullscreenElement && navigator.userActivation?.isActive) root.requestFullscreen?.().then(() => { ownsFull = true; }).catch(() => {});
   if (v !== 'zen' && ownsFull) { ownsFull = false; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
-  setUiPref(uiPref()); dispatchEvent(new Event('resize')); // the top bar and the projector preview measure themselves again
   wake();
 }
 const leaveZen = () => setView(P.back === 'zen' ? 'all' : P.back);

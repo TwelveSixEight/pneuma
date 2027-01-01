@@ -24,7 +24,7 @@ export function ask(anchor, { title, body = '', ok = 'Delete', cancel = 'Cancel'
       if (done) return;
       done = true; open = null;
       try { pop.hidePopover(); } catch {}
-      pop.remove();
+      setTimeout(() => pop.remove(), 250); // once it has closed
       anchor?.focus?.();
       resolve(v);
     };

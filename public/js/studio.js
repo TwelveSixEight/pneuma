@@ -12,6 +12,7 @@ import { uiScale, placePopover } from './scale.js';
 import { probe } from './media.js';
 import { sliderHTML, setSlider, bindSliders } from './slider.js';
 import { stockBrowser, secs } from './stock.js';
+import { pics } from './motion.js';
 import * as scripture from './scripture.js';
 
 export const LAYOUTS = [
@@ -523,9 +524,9 @@ export function initStudio(d) {
     stock ||= stockBrowser({ icon, esc, hint: 'Click to use it as the background', onPick: async (x) => useMedia(await d.addStock(x)) });
     const mine = (service.media || []).slice().sort((a, b) => (b.added || 0) - (a.added || 0));
     q('mediaPop').innerHTML = mine.length ? `<div class="se-fgroup">Your Media</div><div class="media-grid stock-grid">${mine.slice(0, 30).map((m) => `<div class="mtile" data-mid="${esc(m.id)}" role="button" tabindex="0" title="${esc(m.name)}">
-      <span class="mthumb" style="background-image:url('${esc(String(m.thumb || m.url).replace(/'/g, '%27'))}')">${m.kind === 'video' ? `<b class="mdur">${icon('play', 10)}${m.dur ? secs(m.dur) : ''}</b>` : ''}</span>
+      <span class="mthumb"><img class="pic" src="${esc(m.thumb || m.url)}" alt="" decoding="async" draggable="false">${m.kind === 'video' ? `<b class="mdur">${icon('play', 10)}${m.dur ? secs(m.dur) : ''}</b>` : ''}</span>
       <span class="mname">${esc(m.name.replace(/\.[a-z0-9]{2,4}$/i, ''))}</span></div>`).join('')}</div><div class="se-fgroup">Online library</div>` : '';
-    q('mediaPop').append(stock.el);
+    q('mediaPop').append(stock.el); pics(q('mediaPop'));
     popAt(q('mediaPop'), q('bgLib'));
   };
   function useMedia(m) {

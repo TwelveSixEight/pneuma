@@ -7,6 +7,7 @@
 import { BOOKS, OT_COUNT, bookAliases, chapterCount, verseCount, verseText, refLabel } from './bible.js';
 import { uiScale, placePopover } from './scale.js';
 import { abbreviated } from './lookup.js';
+import { enter } from './motion.js';
 
 let aliases = null;
 const compact = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -168,6 +169,8 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
         : 'Following: each detected verse opens here. Click to stop';
     }
   }
+  const LEVEL = { books: 0, chapters: 1, verses: 2 };
+  let at = null; // where the page was: going deeper or further on comes in from the right, going back from the left
   function render({ keepScroll = false } = {}) {
     const top = view.scrollTop;
     try { chapterCount(0); } catch { view.innerHTML = '<p class="bb-empty">Loading the Bible…</p>'; bar.innerHTML = ''; return; }
@@ -181,7 +184,9 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
     if (st.view === 'books' || filter) {
       const books = BOOKS.map((b, i) => [b, i]).filter(([b, i]) => (filter ? compact(b).startsWith(compact(filter)) || compact(b).includes(compact(filter)) && filter.length > 2
         : (st.t === 'ot' ? i < OT_COUNT : i >= OT_COUNT)));
-      bar.innerHTML = filter ? `<span class="bb-crumb on">Books matching “${esc(filter)}”</span>`
+      const seg = filter ? null : bar.querySelector('.bb-seg');
+      if (seg) for (const b of seg.children) b.classList.toggle('on', b.dataset.to === st.t);
+      else bar.innerHTML = filter ? `<span class="bb-crumb on">Books matching “${esc(filter)}”</span>`
         : `<div class="bb-seg">${crumb('Old Testament', 'ot', st.t === 'ot')}${crumb('New Testament', 'nt', st.t === 'nt')}</div>`;
       view.innerHTML = `<div class="bb-books">${books.map(([b, i]) => `<button type="button" data-book="${i}" class="${i === st.book ? 'cur' : ''} ${live?.book === i ? 'live' : ''}">
         <span>${esc(b)}</span><small>${chapterCount(i)}</small></button>`).join('') || '<p class="bb-empty">No book by that name.</p>'}</div>`;
@@ -205,6 +210,9 @@ export function bibleBrowser({ icon, esc, onPick, hint = () => '', liveRef = () 
         <div class="bb-next">${st.ch < last ? `<button type="button" data-step="1">${esc(BOOKS[st.book])} ${st.ch + 1}${icon('next', 14)}</button>` : ''}</div>`;
     }
     view.scrollTop = keepScroll ? top : 0;
+    const now = filter ? null : [LEVEL[st.view], ...(st.view === 'books' ? [st.t === 'ot' ? 0 : 1, 0] : st.view === 'chapters' ? [st.book, 0] : [st.book, st.ch])];
+    if (now && at && now.join() !== at.join()) { const i = now.findIndex((n, k) => n !== at[k]); enter(view.firstElementChild, { x: now[i] > at[i] ? 30 : -30 }); if (view.children[1]?.matches('ol')) enter(view.children[1], { x: now[i] > at[i] ? 30 : -30 }); }
+    at = now;
   }
 
   function pickSel() {

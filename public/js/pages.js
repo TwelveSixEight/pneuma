@@ -5,6 +5,7 @@
 import { icon, paintIcons } from './icons.js';
 import { uiPref, setUiPref } from './scale.js';
 import { notify } from './notify.js';
+import { enter, swap } from './motion.js';
 import { refreshList, sessionsThisMonth } from './sessions.js';
 import { SAMPLE } from './scripture.js';
 import { acct, billingStatus, checkout, verifyPayment, billingPortal } from './account.js';
@@ -16,17 +17,22 @@ let o = {};
 let churchCat = 'look';
 
 function selectChurchCat(cat) {
-  const page = $('churchPage');
+  const page = $('churchPage'), all = [...page.querySelectorAll('[data-cat]')].map((x) => x.dataset.cat), was = churchCat;
+  const pane = (c) => page.querySelector(`[data-pane-box="${c}"]`);
   churchCat = cat;
   page.querySelectorAll('[data-cat]').forEach((x) => x.classList.toggle('on', x.dataset.cat === cat));
-  page.querySelectorAll('[data-pane-box]').forEach((x) => { x.hidden = x.dataset.paneBox !== cat; });
+  swap(was === cat ? null : pane(was), was === cat ? null : pane(cat), () => page.querySelectorAll('[data-pane-box]').forEach((x) => { x.hidden = x.dataset.paneBox !== cat; }), { x: all.indexOf(cat) > all.indexOf(was) ? 44 : -44 });
 }
 
 export function go(view) {
   if (!VIEWS.includes(view)) view = 'live';
   document.querySelectorAll('.rail-btn').forEach((b) => { b.classList.toggle('on', b.dataset.view === view); b.setAttribute('aria-current', b.dataset.view === view ? 'page' : 'false'); });
-  document.querySelector('main').hidden = view !== 'live';
-  document.querySelectorAll('.page').forEach((p) => { p.hidden = p.dataset.view !== view; });
+  // the page coming in rises from its button's side of the sidebar, as the last one leaves the other way
+  const place = (v) => (v === 'live' ? document.querySelector('main') : document.querySelector(`.page[data-view="${v}"]`)), was = document.body.dataset.view, far = VIEWS.indexOf(view) > VIEWS.indexOf(was);
+  swap(!was || was === view ? null : place(was), was === view ? null : place(view), () => {
+    document.querySelector('main').hidden = view !== 'live';
+    document.querySelectorAll('.page').forEach((p) => { p.hidden = p.dataset.view !== view; });
+  }, { y: was ? (far ? 26 : -26) : 8 });
   document.body.dataset.view = view;
   if (location.hash.slice(1) !== view) history.replaceState(null, '', view === 'live' ? location.pathname + location.search : `#${view}`);
   if (view === 'sessions') refreshList();
@@ -249,8 +255,10 @@ export function initPages(opts) {
   $('setSide').onclick = (e) => {
     const b = e.target.closest('[data-pane]');
     if (!b) return;
-    $('setSide').querySelectorAll('[data-pane]').forEach((x) => x.classList.toggle('on', x === b));
-    document.querySelectorAll('#settingsPage [data-pane-box]').forEach((x) => { x.hidden = x.dataset.paneBox !== b.dataset.pane; });
+    const all = [...$('setSide').querySelectorAll('[data-pane]')], was = all.findIndex((x) => x.classList.contains('on')), now = all.indexOf(b);
+    if (was === now) return;
+    all.forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('#settingsPage [data-pane-box]').forEach((x) => { x.hidden = x.dataset.paneBox !== b.dataset.pane; if (!x.hidden) enter(x, { y: now > was ? 18 : -18 }); });
   };
 
   // interface size: Auto (fits the screen) or 70–100% (js/scale.js)

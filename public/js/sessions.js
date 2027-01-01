@@ -8,6 +8,7 @@ import * as store from './store.js';
 import { icon } from './icons.js';
 import { notify, showProblem } from './notify.js';
 import { ask } from './confirm.js';
+import { enter, flip } from './motion.js';
 import { uiScale, placePopover } from './scale.js';
 import { swapWords } from './reading.js';
 
@@ -334,7 +335,7 @@ function renderRows() {
       ${picking ? '' : `<button type="button" class="ses-more" aria-haspopup="menu" aria-label="Rename, archive or delete ${esc(name)}">${icon('more', 16)}</button>`}</div>`;
   }).join('') || (q ? `<p class="muted pad">Nothing matches “${esc(q)}”.</p>` : '');
   const foot = picking || archive || q || !away ? '' : `<button type="button" class="ses-away">${icon('archive', 15)}<b>Archived</b><time>${away}</time></button>`;
-  if (html + foot !== drawn || !$('sesRows').querySelector('.ses-item')) { drawn = html + foot; $('sesRows').innerHTML = drawn; }
+  if (html + foot !== drawn || !$('sesRows').querySelector('.ses-item')) { const glide = flip($('sesRows'), '.ses-item', (x) => x.dataset.id); drawn = html + foot; $('sesRows').innerHTML = drawn; glide(); }
   renderBar(rows);
 }
 
@@ -449,6 +450,8 @@ function timeline(s, live, words) {
 }
 function filterTimeline(e) {
   const b = e.target.closest('.tl-tabs button'); if (!b) return;
+  const all = [...b.parentElement.children], was = all.findIndex((x) => x.getAttribute('aria-pressed') === 'true'), now = all.indexOf(b);
+  if (was !== now) enter(b.closest('.tl').querySelector('.tl-body'), { x: now > was ? 28 : -28 });
   b.closest('.tl').dataset.f = b.dataset.f;
   for (const x of b.parentElement.children) x.setAttribute('aria-pressed', String(x === b));
 }
@@ -469,6 +472,7 @@ async function openSession(id, again = false) {
   const live = stateOf(id), top = det.scrollTop, end = det.scrollHeight - det.clientHeight - top < 60, f = det.querySelector('.tl')?.dataset.f;
   det.innerHTML = timeline(live === 'rec' ? { ...s, listenedMs: s.listenedMs + Date.now() - micAt, endedAt: Date.now() } : s, live, words);
   det.dataset.state = live;
+  if (!again) enter(det.firstElementChild, { y: 12 });
   det.querySelector('.tl-tabs').onclick = filterTimeline;
   if (again && f) det.querySelector(`.tl-tabs [data-f="${f}"]`).click();
   det.scrollTop = !again ? 0 : live && end ? det.scrollHeight : top;

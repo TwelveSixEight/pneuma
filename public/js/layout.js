@@ -3,6 +3,7 @@
 // Drag the gap between the two columns to resize them, or the gap under Detected to make it taller or shorter;
 // collapse the transcript or Detected from the chevron in its header. Remembered on this computer.
 import { icon } from './icons.js';
+import { grow, swap } from './motion.js';
 
 const KEY = 'pneuma-layout2';
 const DEFAULT = { w: [0.9, 1.4], c: { transcript: false, detected: false }, dock: 'bible', h: 118 };
@@ -80,7 +81,7 @@ for (const id of ['transcript', 'detected']) {
   ph.append(b);
   const set = (on) => { state.c[id] = on; p.classList.toggle('collapsed', on); b.title = on ? 'Expand' : 'Collapse'; };
   set(!!state.c[id]);
-  const toggle = () => { set(!state.c[id]); save(); resized(); };
+  const toggle = () => { grow(p, () => set(!state.c[id])); save(); resized(); };
   b.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
   // a collapsed panel is a thin bar: click anywhere on it to open it again
   p.addEventListener('click', (e) => { if (state.c[id] && !e.target.closest('.collapse')) toggle(); });
@@ -138,8 +139,9 @@ const secs = Object.fromEntries([...document.querySelectorAll('.deck > .sec[data
 const tabs = [...document.querySelectorAll('.dock [data-dock]')];
 function show(id) {
   if (!secs[id]) return;
-  state.dock = id;
-  for (const [k, s] of Object.entries(secs)) s.classList.toggle('on', k === id);
+  const was = state.dock; state.dock = id;
+  // the library coming in slides from its button's side of the dock
+  swap(was === id ? null : secs[was], was === id ? null : secs[id], () => { for (const [k, s] of Object.entries(secs)) s.classList.toggle('on', k === id); }, { x: DOCK.indexOf(id) > DOCK.indexOf(was) ? 44 : -44 });
   for (const t of tabs) { const on = t.dataset.dock === id; t.classList.toggle('on', on); t.setAttribute('aria-selected', on); }
 }
 tabs.forEach((t) => t.addEventListener('click', () => openSec(t.dataset.dock)));

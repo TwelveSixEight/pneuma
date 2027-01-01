@@ -7,6 +7,7 @@
 // from where it was found at first (remote: true) while the church's own copy is saved (src: its id in the library).
 
 import { stockBrowser } from './stock.js';
+import { enter, flip, pics, swap } from './motion.js';
 import { mediaKind, IMAGE_EXT, VIDEO_EXT } from './formats.js';
 
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
@@ -81,6 +82,7 @@ export function initMedia(d) {
 
   /* ---- yours, or the online library ---- */
   let tab = 'mine';
+  const at = { mine: 0, online: 0 };
   const stock = stockBrowser({
     icon, esc, hint: 'Click to put it on screen',
     has: (x) => list().find((m) => m.src === x.id),
@@ -90,11 +92,12 @@ export function initMedia(d) {
   });
   $('mediaOnline').append(stock.el);
   function openTab(t) {
-    tab = t;
+    if (t === tab && $('mediaTabs').querySelector('.on')) return;
+    const was = tab; tab = t;
     for (const b of $('mediaTabs').querySelectorAll('button')) { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-pressed', String(b.dataset.tab === t)); }
-    $('mediaOnline').hidden = t !== 'online';
-    $('mediaGrid').hidden = t === 'online';
-    render();
+    const on = t === 'online', mine = $('mediaGrid'), online = $('mediaOnline');
+    at[was] = sec.scrollTop; // each side keeps its own place
+    swap(on ? mine : online, on ? online : mine, () => { online.hidden = !on; mine.hidden = on; render(); sec.scrollTop = at[t]; }, { x: on ? 44 : -44, scroller: sec });
   }
   $('mediaTabs').onclick = (e) => { const t = e.target.closest('[data-tab]')?.dataset.tab; if (t) openTab(t); };
   async function addStock(x, { show = false } = {}) {
@@ -144,9 +147,10 @@ export function initMedia(d) {
     $('mediaCount').textContent = q ? `${shown.length} of ${all.length}` : all.length ? `${all.length}` : '';
     $('mediaFilter').hidden = all.length < 6 || tab === 'online';
     if (tab === 'online') stock.refresh();
+    const glide = flip($('mediaGrid'), '.mtile', (t) => t.dataset.id), had = new Set([...$('mediaGrid').querySelectorAll('.mtile')].map((t) => t.dataset.id));
     $('mediaGrid').innerHTML = shown.length ? shown.map((m) => `<div class="mtile ${live?.id === m.id ? 'live' : ''}" data-id="${esc(m.id)}" role="button" tabindex="0"
         title="${esc(m.name)} · ${m.kind === 'video' ? `video, ${fmt(m.dur)}` : 'picture'}${m.w ? ` · ${m.w}×${m.h}` : ''}${m.size ? ` · ${sizeOf(m.size)}` : ''}${m.from ? ` · from ${esc(m.from)}` : ''}">
-        <span class="mthumb"${m.thumb || m.kind === 'image' ? ` style="background-image:url('${esc(String(m.thumb || m.url).replace(/'/g, '%27'))}')"` : ''}>
+        <span class="mthumb">${m.thumb || m.kind === 'image' ? `<img class="pic" src="${esc(m.thumb || m.url)}" alt="" decoding="async" draggable="false">` : ''}
           ${m.kind === 'video' ? `<b class="mdur">${icon('play', 10)}${fmt(m.dur)}</b>` : ''}${m.remote && live?.id !== m.id ? `<b class="mlive" title="${d.store.canKeep() && !failed.has(m.id) ? 'Your own copy is being saved' : 'Needs the internet to play'}">${keeping && !failed.has(m.id) ? 'Saving a copy…' : 'Online'}</b>` : ''}
           ${live?.id === m.id ? `<b class="mlive"><i class="mn-dot"></i>On screen</b>
             <button type="button" class="mfill ${live.fit === 'cover' ? 'on' : ''}" data-fill title="${live.fit === 'cover' ? 'Fit the screen (black bars where it doesn’t fit)' : 'Fill the whole screen (the edges may be cut off)'}">${icon('expand', 12)}Fill</button>` : ''}</span>
@@ -158,6 +162,8 @@ export function initMedia(d) {
           <p><b>Your pictures and videos live here</b>Announcements, backgrounds, sermon illustrations and videos. Click one to put it on the TVs.</p>
           <div class="se-acts"><button type="button" class="primary" data-add>${icon('plus', 14)}Add pictures or videos</button><button type="button" data-online>${icon('globe', 14)}Browse the online library</button><button type="button" data-import>${icon('download', 14)}Import from another program</button></div>
           <small>${d.store.canStoreVideo() ? 'Or drag files and folders here.' : 'Or drag pictures here. Videos need a Pneuma account.'}</small></div>`;
+    pics($('mediaGrid')); glide();
+    if (had.size) for (const t of $('mediaGrid').querySelectorAll('.mtile')) if (!had.has(t.dataset.id)) enter(t, { y: 10 });
     renderNow();
   }
   $('mediaSearch').oninput = render;

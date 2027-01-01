@@ -3,6 +3,7 @@
 // tour, js/tour.js), never over a service in progress, and any time from the rail. Add the next update on top, with a
 // new id, and it shows again.
 import { icon } from './icons.js';
+import { enter } from './motion.js';
 import { LOOPS } from './stock.js';
 import { TEMPLATES, SAMPLE } from './scripture.js';
 
@@ -63,7 +64,7 @@ export function initNews(d) {
   };
   function page(n) {
     clearInterval(timer);
-    i = n;
+    const was = i; i = n;
     const p = NEWS.pages[i], last = i === NEWS.pages.length - 1;
     $('.tour-count').textContent = `What’s new · ${i + 1} of ${NEWS.pages.length}`;
     $('h2').textContent = p.title;
@@ -73,6 +74,7 @@ export function initNews(d) {
     $('[data-back]').hidden = !i;
     $('[data-next]').textContent = last ? 'Done' : 'Next';
     SHOW[p.go]();
+    if (was !== n) for (const s of ['.news-show', 'h2', '.news-copy > p', 'ol']) enter($(s), { x: n > was ? 28 : -28 });
     $('[data-next]').focus({ preventScroll: true });
   }
   dlg.addEventListener('click', (e) => {
@@ -85,7 +87,7 @@ export function initNews(d) {
     if (e.key === 'ArrowRight' && i < NEWS.pages.length - 1) page(i + 1);
     if (e.key === 'ArrowLeft' && i) page(i - 1);
   });
-  dlg.addEventListener('close', () => { clearInterval(timer); $('.news-show').innerHTML = ''; newsSeen(); });
+  dlg.addEventListener('close', () => { clearInterval(timer); newsSeen(); setTimeout(() => { if (!dlg.open) $('.news-show').innerHTML = ''; }, 300); }); // emptied once it has closed
   const open = () => { if (!dlg.open) { dlg.showModal(); page(0); } };
   btn().onclick = open;
   btn().classList.toggle('fresh', !seen());
