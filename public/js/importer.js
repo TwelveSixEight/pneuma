@@ -80,7 +80,7 @@ export function initImporter(d) {
       ${found.songs.length ? `<section class="imp-sec">
         <div class="imp-sec-h"><label class="imp-all"><input type="checkbox" data-all="song" checked> Songs</label>
           ${dupes ? `<span class="imp-dupe-opt">${dupes} you already have: <select data-dupes><option value="skip">keep yours</option><option value="replace">replace with these</option></select></span>` : ''}
-          <label class="filter imp-filter">${icon('search', 14)}<input data-q placeholder="Filter" autocomplete="off"></label></div>
+          <label class="filter imp-filter">${icon('search', 15)}<input data-q placeholder="Filter" autocomplete="off"></label></div>
         <div class="imp-list">${found.songs.map((x, i) => `<label class="imp-row" data-name="${esc(key(x.song))}"><input type="checkbox" data-song="${i}" ${have.has(key(x.song)) ? 'data-dupe' : ''} checked>
           <span class="imp-name">${esc(x.song.name)}${have.has(key(x.song)) ? '<em>you have this</em>' : ''}</span>
           <span class="imp-meta">${x.song.parts.length} slides · ${esc(sourceName(x.from))}</span>

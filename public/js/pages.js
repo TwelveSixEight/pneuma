@@ -92,7 +92,7 @@ export function renderChurch() {
       <button type="button" class="cz-slide cz-new" data-a="slides"><span class="cz-thumb">${icon('plus', 20)}</span><b>Edit all or add one</b></button></div></div>
 
     <div data-pane-box="songs" hidden>
-      <div class="cz-bar"><label class="filter">${icon('search', 14)}<input id="czFind" placeholder="Find a song or a line" autocomplete="off" spellcheck="false" value="${esc(find)}"></label><button type="button" data-a="song">${icon('plus', 14)}Add a song</button></div>
+      <div class="cz-bar"><label class="filter">${icon('search', 15)}<input id="czFind" placeholder="Find a song or a line" autocomplete="off" spellcheck="false" value="${esc(find)}"></label><button type="button" data-a="song">${icon('plus', 14)}Add a song</button></div>
       <div class="cz-songs">${songs.map((x) => `<button type="button" data-a="editsong" data-n="${s.songs.indexOf(x)}" title="Edit this song"><b>${esc(x.name)}</b><span>${esc((x.parts[0]?.lines || []).slice(0, 2).join(' / '))}</span><em>${x.parts.length} part${x.parts.length === 1 ? '' : 's'}</em></button>`).join('') || '<p class="muted">No songs yet.</p>'}</div>
     </div>
 

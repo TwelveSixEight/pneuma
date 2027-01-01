@@ -1831,7 +1831,13 @@ const atBottom = () => transcript.scrollHeight - transcript.scrollTop - transcri
 const touched = () => { userUntil = performance.now() + 500; };
 // scrolling up stops following at once, before the next word can pull the view back down
 const readBack = () => { if (transcript.scrollHeight > transcript.clientHeight) setFollow(false); };
-transcript.addEventListener('wheel', (e) => { touched(); if (e.deltaY < 0) readBack(); }, { passive: true });
+// the last flick can go on rolling after "Latest" was tapped: until it has stopped, it isn't them scrolling
+let rolling = 0, rollEnd = 0;
+transcript.addEventListener('wheel', (e) => {
+  const now = e.timeStamp; // when it happened: a busy page can get to it late
+  if (now < rolling) { rolling = Math.min(rollEnd, now + 250); return; }
+  touched(); if (e.deltaY < 0) readBack();
+}, { passive: true });
 transcript.addEventListener('touchmove', touched, { passive: true });
 transcript.addEventListener('keydown', (e) => {
   if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) return;
@@ -1845,7 +1851,15 @@ transcript.addEventListener('scroll', () => {
   touched(); // a flick keeps gliding after the finger lifts
   setFollow(atBottom());
 }, { passive: true });
-latestBtn.addEventListener('click', () => { userUntil = 0; setFollow(true); scrollTranscript(); });
+// at the press, not the release; click is for the keyboard
+function toLatest(e) {
+  userUntil = 0; held = false; rolling = e.timeStamp + 300; rollEnd = rolling + 1200;
+  setFollow(true);
+  transcript.scrollTop = transcript.scrollHeight;
+  scrollTranscript();
+}
+latestBtn.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); toLatest(e); } });
+latestBtn.addEventListener('click', toLatest);
 function scrollTranscript() {
   if (!followTranscript || scrollQueued) return;
   scrollQueued = true;
