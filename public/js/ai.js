@@ -5,10 +5,11 @@
 import { refLabel, verseText, strongsEntry, allStrongs, verseWords } from './bible.js';
 import { searchVerses, spokenTokens, searchMeaningText, meaningOf, searchChapter } from './search.js';
 import { detectReferences, detectStrongs, phon } from './detect.js';
-import { searchByMeaning } from './meaning.js';
+import { searchByMeaning, judgeVerses, verseJudgeProblem } from './meaning.js';
 import { step, request } from './telemetry.js';
 
 export const ENGINES = {
+  local: { label: 'On this computer (free)', kind: 'local' },
   both: { label: 'Jev + Gemini (fastest)', kind: 'both' },
   gemini: { label: 'Gemini 3.5 Flash Lite', model: 'google/gemini-3.5-flash-lite', kind: 'chat' },
   jev: { label: 'Jev 1.14', model: 'typesafe/jev-1.14', kind: 'jev' },
@@ -135,6 +136,53 @@ export async function post(path, body, check = null, { deadline = DEADLINE_MS[pa
     if (err?.name === 'TimeoutError') err = new Error(`no answer in ${deadline / 1000}s`);
     req.end({ 'pneuma.error': String(err.message || err).slice(0, 80) }); throw err;
   }
+}
+
+/* ---------------- On this computer: TinyBERT judges the shortlist (js/meaningworker.js) ---------------- */
+// Each verse is read against his last 12 words, his last 24 and all of them (a quote is short, a paraphrase runs longer);
+// its best fit counts. It costs nothing to ask, so it sees every verse the meaning search offers, not only the sure ones.
+export async function weighVerses(win, cands, hits) {
+  const verses = cands.verses.map(({ key, ref, text }) => ({ key, ref, text }));
+  const have = new Set(verses.map((v) => v.key));
+  for (const h of hits) {
+    const ref = { book: h.book, ch: h.ch, v1: h.v, v2: null }, key = refLabel(ref);
+    if (!have.has(key)) { have.add(key); verses.push({ key, ref, text: verseText(h.book, h.ch, h.v) }); }
+  }
+  // the verse on screen is weighed too: see askLocal
+  const live = win.liveRef;
+  for (let v = live?.v1; live && v <= Math.min(live.v2 || live.v1, live.v1 + 5); v++) {
+    const ref = { book: live.book, ch: live.ch, v1: v, v2: null }, key = refLabel(ref);
+    if (!have.has(key)) { have.add(key); verses.push({ key, ref, text: verseText(live.book, live.ch, v) }); }
+  }
+  const w = win.latest.split(/\s+/);
+  const texts = [...new Set([w.slice(-12).join(' '), w.slice(-24).join(' '), w.join(' ')])];
+  const scores = await judgeVerses(texts, verses.map((v) => v.text));
+  return { verses, texts, scores };
+}
+// The judge's number as the 0-1 the console works in (60% goes up, 45% in the passage he is preaching, 40% is listed).
+// From replaying a whole service (12 Dec 2026, 292 moments): the verse he was on scored mostly 6 to 11; talk on a theme
+// ("the tribe of Levi", "the dwelling place of God") found look-alikes up to 6.1, so 6.2 is 60%.
+// Two verses that fit almost equally: it can't tell which, so the pick waits in the list.
+// The verse on screen stays while his last words still fit it: neighbours share its words ("we have fellowship… the
+// blood of Jesus" with 1 John 1:7 up also fits 1:6 and 1:9), so another must fit clearly better to take its place.
+const JUDGE_SURE = 6.2, JUDGE_SPREAD = 2.2, JUDGE_TIE = 0.5, JUDGE_STAY = 2;
+export function judged(score, next = -Infinity) {
+  const c = 1 / (1 + Math.exp(-(score - JUDGE_SURE) / JUDGE_SPREAD - Math.log(0.6 / 0.4)));
+  return score - next < JUDGE_TIE ? Math.min(c, 0.44) : c;
+}
+async function askLocal(win, cands, hits) {
+  const t = Date.now();
+  const { verses, scores } = await weighVerses(win, cands, hits);
+  if (!scores) {
+    if (verseJudgeProblem()) throw new Error(`this computer can't run the verse judge: ${verseJudgeProblem()}`);
+    return { skipped: true }; // still loading, or nothing to weigh
+  }
+  const ranked = verses.map((v, i) => ({ ref: v.ref, score: Math.max(...scores.map((row) => row[i])) })).sort((a, b) => b.score - a.score);
+  const [top, next] = ranked;
+  const live = win.liveRef, onScreen = (r) => live && r.book === live.book && r.ch === live.ch && r.v1 >= live.v1 && r.v1 <= (live.v2 || live.v1);
+  const now = Math.max(-Infinity, ...verses.flatMap((v, i) => (onScreen(v.ref) ? scores.slice(0, 2).map((row) => row[i]) : []))); // his last 24 words
+  if (now >= JUDGE_SURE - JUDGE_STAY && now >= top.score - JUDGE_STAY) return { ms: Date.now() - t, verse: null, word: null };
+  return { ms: Date.now() - t, verse: { ref: top.ref, confidence: judged(top.score, next?.score) }, word: null };
 }
 
 /* ---------------- Jev: Choice over candidates + companion Noul ---------------- */
@@ -398,6 +446,7 @@ export async function decide(engineKey, win, onScreen, ctx, { fallback = true, n
   t = Date.now();
   const cands = buildCandidates(win, ctx, onScreen, named, { hits, inCh });
   step(check, 'pneuma.search', 'word search + options', t, Date.now(), { 'pneuma.options': cands.verses.length, 'pneuma.strong': cands.strong });
+  if (engine.kind === 'local') return { ...await askLocal(win, cands, [...hits, ...inCh]), engine: engine.label };
   // Jev can only choose among the verses the searches offer. When none fits well it is not asked, except when he is
   // plainly calling for a verse ("there's a verse that Jesus spoke…", "you know that verse?"): then the model that
   // knows the whole Bible is asked, since his words may share nothing with the KJV's ("now all that I know I've told

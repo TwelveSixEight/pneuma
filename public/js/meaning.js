@@ -3,23 +3,39 @@
 // carry on alone.
 import { verseId, verseCount, refOfId } from './bible.js';
 
-let worker = null, ready = false, seq = 0;
+let worker = null, ready = false, judging = false, problem = '', seq = 0;
 const waiting = new Map();
 const memo = new Map(); // the same words are searched twice in a row (interim and final, two checks on one breath)
 
 export function startMeaningSearch() {
   if (worker) return;
   try { worker = new Worker(new URL('./meaningworker.js', import.meta.url), { type: 'module' }); }
-  catch (err) { console.warn('meaning search unavailable:', err.message); return; }
+  catch (err) { console.warn('meaning search unavailable:', err.message); problem = err.message; return; }
   worker.onmessage = ({ data }) => {
     if (data.ready) { ready = true; console.info('Meaning vectors ready'); return; }
-    if (data.failed) { console.warn('meaning search unavailable:', data.failed); worker.terminate(); worker = null; return; }
+    if (data.judge) { judging = true; console.info('Verse judge ready'); return; }
+    if (data.noJudge) { console.warn('verse judge unavailable:', data.noJudge); problem = data.noJudge; return; }
+    if (data.failed) { console.warn('meaning search unavailable:', data.failed); problem = data.failed; worker.terminate(); worker = null; return; }
     const done = waiting.get(data.id);
-    if (done) { waiting.delete(data.id); done(data.hits || []); }
+    if (done) { waiting.delete(data.id); done(data.scores || data.hits || []); }
   };
   worker.onerror = (e) => { console.warn('meaning search worker:', e.message); };
 }
 export const meaningSearchReady = () => ready;
+export const verseJudgeReady = () => judging;
+/** why this computer can't run it ('' while it can, or is still loading) */
+export const verseJudgeProblem = () => problem;
+
+/** How well each verse fits his words, scores[text][verse] (js/meaningworker.js weigh); null when it can't say in 3 s. */
+export function judgeVerses(texts, verses) {
+  if (!judging || !texts.length || !verses.length) return Promise.resolve(null);
+  const id = ++seq;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { waiting.delete(id); resolve(null); }, 3000);
+    waiting.set(id, (scores) => { clearTimeout(timer); resolve(scores.length === texts.length ? scores : null); });
+    worker.postMessage({ id, texts, verses });
+  });
+}
 
 /**
  * Verses nearest in meaning to each of `texts` (what he said, cut a few ways): for each text [anywhere, inChapter],

@@ -945,7 +945,7 @@ const AI_MAX_PARALLEL = 3;
 const AUTO_AT = 0.6;  // AI at least this sure → straight on screen
 const LIST_AT = 0.4;
 const HOME_AT = 0.45; // …or this sure, when the verse is in the chapter being preached or the main text  // at least this sure → waits in the Detected list
-const JEV_CROSS_BOOK_AT = 0.7; // Jev naming a different book is only trusted straight to screen above this
+const CROSS_BOOK_AT = { jev: 0.7, local: 0.75 }; // these naming a different book are only trusted straight to screen above this
 
 // latest = what was just said (search runs on this); context = the sentences before it
 // The listener sends short pieces (fast), but a quote is often split across two of them, so the AI always reads
@@ -1031,7 +1031,7 @@ function setAIStatus(text, isError = false) {
 }
 // Every finished sentence gets checked (never dropped); mid-sentence checks are extras, skipped when busy.
 function scheduleAI(win, { final = false } = {}) {
-  if ($('engine').value === 'off' || !aiOn()) return;
+  if ($('engine').value === 'off' || ($('engine').value !== 'local' && !aiOn())) return; // the one on this computer needs no key
   const job = { win, seq: ++ai.seq, heard: lastHeard || heardMark(null) };
   if (ai.inFlight < AI_MAX_PARALLEL) runAI(job);
   else if (final) { ai.queue.push(job); ai.queue = ai.queue.slice(-3); } // never fall far behind the pastor
@@ -1099,10 +1099,10 @@ function handleAIResult(r, seq, engineKey, win = null, check = null) {
         let c = inPassage && v.confidence >= HOME_AT ? 'high' : tag(v.confidence);
         if (!c) continue;
         let waited = c === 'low' ? `needs ${Math.round((inPassage ? HOME_AT : AUTO_AT) * 100)}%` : '';
-        // Jev only matches words; it can't tell he announced another book, so a borderline cross-book pick waits
+        // Jev and the judge on this computer only match words; they can't tell he announced another book, so a borderline cross-book pick waits
         // in the list — but once it's this sure (quoting-ness × choice already folds both in), trust it like any other.
-        if (engineKey === 'jev' && state.ctx && v.ref.book !== state.ctx.book && v.confidence < JEV_CROSS_BOOK_AT) {
-          if (c === 'high') waited = `another book, needs ${Math.round(JEV_CROSS_BOOK_AT * 100)}%`;
+        if (v.confidence < (CROSS_BOOK_AT[engineKey] || 0) && state.ctx && v.ref.book !== state.ctx.book && v.ref.book !== activeCue()?.book) {
+          if (c === 'high') waited = `another book, needs ${Math.round(CROSS_BOOK_AT[engineKey] * 100)}%`;
           c = 'low';
         }
         if (reading && !insideLive(v.ref)) { if (c === 'high') waited = 'he’s reading the verse on screen'; c = 'low'; } // suggest, don't replace it
@@ -1208,7 +1208,7 @@ function followSermon(text) {
 // shown verses this sermon, newest last (the AI shouldn't keep expecting what's been read)
 const shownLabels = () => [...state.shown.keys()].slice(-12).join(', ');
 async function thinkAhead({ soon = false } = {}) {
-  if (ahead.busy || !aiOn() || $('engine').value === 'off') return;
+  if (ahead.busy || !aiOn() || ['off', 'local'].includes($('engine').value)) return; // it asks the AI online
   const since = Date.now() - ahead.at;
   if (!(since >= AHEAD_MS || (soon && since >= 6000)) || ahead.words - ahead.wordsAt < (soon ? 5 : AHEAD_WORDS)) return;
   ahead.busy = true; ahead.at = Date.now(); ahead.wordsAt = ahead.words;
@@ -3399,13 +3399,15 @@ $('tourBtn').onclick = () => { go('live'); setTimeout(() => startTour(), 250); }
 // friend", John 15:15); the first confident answer goes up. On 14 of Dec 13's moments Jev alone got 12, Gemini 13,
 // each missing one the other had. Applied once to computers that had other choices saved; after that, whatever the
 // operator picks in Settings is remembered.
-const DEFAULT_ENGINE = 'both', DEFAULT_LISTENER = ownListenerWorks() ? 'pneuma' : 'assembly37';
+// Since 1 Jan 2027 the verses are decided on this computer (js/ai.js askLocal: free, ~0.3 s), applied once to every
+// computer; only the word reader (Greek and Hebrew meanings) still asks the AI online.
+const DEFAULT_ENGINE = 'local', DEFAULT_LISTENER = ownListenerWorks() ? 'pneuma' : 'assembly37';
 try {
   const had = localStorage.getItem('pneuma-defaults') || '';
-  if (had !== '2026-12-31') {
-    localStorage.setItem('pneuma-listener4', DEFAULT_LISTENER);
-    if (had !== '2026-12-14') localStorage.setItem('pneuma-engine', DEFAULT_ENGINE); // the AI the operator chose since stays
-    localStorage.setItem('pneuma-defaults', '2026-12-31');
+  if (had !== '2027-01-01') {
+    if (had !== '2026-12-31') localStorage.setItem('pneuma-listener4', DEFAULT_LISTENER); // the listener picked since stays
+    localStorage.setItem('pneuma-engine', DEFAULT_ENGINE);
+    localStorage.setItem('pneuma-defaults', '2027-01-01');
   }
 } catch {}
 // AI engine picker (remembered per computer)
@@ -3421,7 +3423,7 @@ try {
   ai.hasAssembly = st.hasAssembly;
   if (st.projectorUrl) $('openDisplay').title = `Projector link: open ${globalThis.PNEUMA_CHANNEL ? projectorLink() : st.projectorUrl} there`;
 } catch { ai.hasKey = false; }
-if (!ai.hasKey) setAIStatus('AI off: start with start.sh and put your OpenRouter key in .env', true);
+if (!ai.hasKey && $('engine').value !== 'local') setAIStatus('AI off: start with start.sh and put your OpenRouter key in .env', true);
 // listener: what this computer used last, else Pneuma's own (also for one that's gone from the list, or whose key is missing)
 let savedListener = null;
 try { savedListener = localStorage.getItem('pneuma-listener4'); } catch {}

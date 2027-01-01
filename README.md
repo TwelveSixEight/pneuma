@@ -87,7 +87,9 @@ Pick the listener in the console’s quick settings. Keys stay on the server; th
 
 ## AI (quotes, paraphrases, word studies)
 
-Put `OPENROUTER_API_KEY` in `.env`. The model is chosen in quick settings: **Jev 1.14** (the default, fast and cheap; it picks from the search results), **Gemini 3.5 Flash Lite** (better with badly misheard words), **Jev + Gemini** (both, fastest), or **Off** to use the rules only.
+Verses are decided **on this computer** by default: free, no key, about 0.35 s. The word and meaning searches make a shortlist and TinyBERT (4.5 MB, `js/meaningworker.js`) picks from it or says none; `js/ai.js` `askLocal`. Greek and Hebrew word meanings still ask Gemini, only while he is explaining a word.
+
+For those, and for the other engines, put `OPENROUTER_API_KEY` in `.env`. The others in quick settings: **Jev 1.14** (fast and cheap; it picks from the search results), **Gemini 3.5 Flash Lite** (better with badly misheard words), **Jev + Gemini** (both, fastest), or **Off** to use the rules only.
 
 ## Word studies in the verse
 

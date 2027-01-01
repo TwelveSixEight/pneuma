@@ -2,7 +2,8 @@
 // meaning vector, which is compared with every verse's (data/embed/verses.bin, tools/build_embeddings.mjs). It finds
 // a verse he says in his own words even when they share no word with it: "up until this point you have not asked me
 // anything" → John 16:24, "Hitherto have ye asked nothing in my name". Runs on the laptop: no network, no cost.
-import { pipeline, env } from '../vendor/transformers/transformers.min.js';
+// Then a second, tiny model (TinyBERT, 4.5 MB) judges the shortlist: how well does each verse answer to his words?
+import { pipeline, AutoTokenizer, AutoModelForSequenceClassification, env } from '../vendor/transformers/transformers.min.js';
 
 env.allowRemoteModels = false;
 env.allowLocalModels = true;
@@ -16,7 +17,7 @@ env.useCustomCache = true;
 env.customCache = {
   async match(key) {
     const url = String(key?.url || key);
-    if (!meta?.parts || !/\.onnx$/.test(url)) return undefined;
+    if (!meta?.parts || !url.includes(`/${meta.local}/`) || !/\.onnx$/.test(url)) return undefined;
     const parts = await Promise.all(Array.from({ length: meta.parts }, (_, i) => fetch(`${url}.${i}`).then((r) => {
       if (!r.ok) throw new Error(`${url}.${i}: ${r.status}`);
       return r.arrayBuffer();
@@ -70,9 +71,32 @@ function nearest(q, limit, lo, hi) {
   return top.map(([id, s]) => [id, +s.toFixed(4)]);
 }
 
+// The judge: reads his words and a verse together and gives one number, high when he is quoting or retelling that
+// verse, low when he is only talking near it. One pair at a time (~5 ms): batching pads the short ones to the longest.
+const JUDGE = 'ms-marco-TinyBERT-L2-v2';
+let tok, judge;
+async function initJudge() {
+  [tok, judge] = await Promise.all([AutoTokenizer.from_pretrained(JUDGE), AutoModelForSequenceClassification.from_pretrained(JUDGE, { dtype: 'q8' })]);
+  await weigh(['warm up'], ['warm up']);
+}
+/** scores[text][verse] */
+async function weigh(texts, verses) {
+  const all = [];
+  for (const t of texts) {
+    const row = [];
+    for (const v of verses) row.push(+(await judge(tok(t, { text_pair: v, truncation: true, max_length: 160 }))).logits.data[0].toFixed(3));
+    all.push(row);
+  }
+  return all;
+}
+
 const ready = init();
+const judgeReady = ready.then(initJudge); // after the search: it is the one the first words need
 ready.then(() => postMessage({ ready: true }), (err) => postMessage({ failed: String(err?.message || err) }));
-onmessage = async ({ data: { id, texts, scopes } }) => {
-  try { await ready; postMessage({ id, hits: await search(texts, scopes) }); }
+judgeReady.then(() => postMessage({ judge: true }), (err) => postMessage({ noJudge: String(err?.message || err) }));
+onmessage = async ({ data: { id, texts, scopes, verses } }) => {
+  try {
+    if (verses) { await judgeReady; postMessage({ id, scores: await weigh(texts, verses) }); return; }
+    await ready; postMessage({ id, hits: await search(texts, scopes) }); }
   catch (err) { postMessage({ id, error: String(err?.message || err) }); }
 };
