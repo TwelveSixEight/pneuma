@@ -79,17 +79,6 @@ export function searchVerses(text, limit = 12, boost = null) {
   return searchIn(index, text, limit, boost);
 }
 
-/** Only the verses of one chapter, by their KJV words and (once loaded) their meanings: he named "John 16" and is
- *  now saying a verse of it in his own words, which ranks too low against the whole Bible to be offered at all. */
-export function searchChapter(text, book, ch, limit = 3) {
-  if (!index) buildSearchIndex();
-  const scope = { book, ch, only: true };
-  const out = searchIn(index, text, limit, scope);
-  const seen = new Set(out.map((v) => v.v));
-  if (mindex) for (const h of searchIn(mindex, text, limit, scope)) if (!seen.has(h.v)) { seen.add(h.v); out.push({ ...h, byMeaning: true }); }
-  return out.sort((a, b) => b.score - a.score).slice(0, limit);
-}
-
 function searchIn(index, text, limit, boost) {
   // the same words are often searched twice in a row (interim and final, two checks on one breath)
   const memoKey = `${text}|${limit}|${boost ? boost.book + '.' + boost.ch + (boost.only ? '!' : '') : ''}`;

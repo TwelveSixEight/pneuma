@@ -17,6 +17,7 @@ export function normalize(text) {
     // "he did great miracles. Chapter 2, 3, about he changed water into wine": two chapters in a row, listed in
     // passing, not chapter 2 verse 3 of whatever was on screen (Dec 2026: put 2 Timothy 2:3 up)
     .replace(/\bchapters? (\d{1,3}),\s*(\d{1,3})\b(?!\s*[:.]\s*\d)/g, (m, a, b) => (+b === +a + 1 ? `chapter ${a} and ${b}` : m))
+    .replace(/\b(vers(?:e|es|us) \d{1,3})\.\s+(?=\d)/g, '$1 ') // "verse 28. 14, 28": a verse number ends there, it is no chapter
     .replace(/(\d)\s*[:.]\s*(\d)/g, '$1:$2')
     .replace(/(\d)\s*-\s*(\d)/g, '$1 - $2')
     .replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(\w+)/g, '$1 $2')
@@ -189,6 +190,15 @@ export function detectReferences(text, ctx = null) {
       let ref = validate(c.book, c.ch, +m[1], m[2] ? +m[2] : null);
       if (!ref && +m[1] >= 20 && +m[1] <= 99) ref = validate(c.book, c.ch, 10 + Math.floor(+m[1] / 10), null);
       if (ref) found.push({ ref, confidence: ref.v1 === +m[1] ? 'high' : 'medium', heard: m[0], at: m.index });
+    }
+    // "Luke 4:2, verse 28. 14, 28": right after a call he says chapter and verse again without the book, its verse the one
+    // just called, so the chapter was the misheard part. It is Luke 14:28 ("John 3:16, 17, 18" repeats no verse: not this)
+    t = t.replace(VERSE_RE, (s) => ' '.repeat(s.length));
+    for (const m of t.matchAll(/(?<![\d:-] ?)\b(\d{1,3})[ :](\d{1,3})\b(?! ?[:\d-])/g)) {
+      const last = found.filter((f) => !f.passing && f.ref.v1 && f.at < m.index).reduce((a, f) => (!a || f.at > a.at ? f : a), null);
+      if (!last || last.ref.v1 !== +m[2] || last.ref.ch === +m[1] || t.slice(last.at + last.heard.length, m.index).trim()) continue;
+      const ref = validate(last.ref.book, +m[1], +m[2], null);
+      if (ref) found.push({ ref, confidence: 'high', heard: m[0], at: m.index });
     }
     if (ctx && !cueCtx && NEXT_RE.test(t) && ctx.v1) {
       const ref = validate(ctx.book, ctx.ch, (ctx.v2 || ctx.v1) + 1, null);

@@ -1,10 +1,8 @@
 // Finds verses by what they mean (js/meaningworker.js does the work, in the background). Starts loading when the
-// console opens; until it's ready (or if this laptop can't run it) every search answers [] and the word searches
-// carry on alone.
-import { verseId, verseCount, refOfId, verseText } from './bible.js';
-import { meaningOf } from './search.js';
+// console opens; until it's ready (or if this laptop can't run it) every search answers [].
+import { verseId, verseCount, refOfId } from './bible.js';
 
-let worker = null, ready = false, judging = false, problem = '', seq = 0;
+let worker = null, ready = false, problem = '', seq = 0;
 const waiting = new Map();
 const memo = new Map(); // the same words are searched twice in a row (interim and final, two checks on one breath)
 
@@ -14,8 +12,6 @@ export function startMeaningSearch() {
   catch (err) { console.warn('meaning search unavailable:', err.message); problem = err.message; return; }
   worker.onmessage = ({ data }) => {
     if (data.ready) { ready = true; console.info('Meaning vectors ready'); return; }
-    if (data.judge) { judging = true; console.info('Verse judge ready'); return; }
-    if (data.noJudge) { console.warn('verse judge unavailable:', data.noJudge); problem = data.noJudge; return; }
     if (data.failed) { console.warn('meaning search unavailable:', data.failed); problem = data.failed; worker.terminate(); worker = null; return; }
     const done = waiting.get(data.id);
     if (done) { waiting.delete(data.id); done(data.scores || data.hits || []); }
@@ -23,12 +19,9 @@ export function startMeaningSearch() {
   worker.onerror = (e) => { console.warn('meaning search worker:', e.message); };
 }
 export const meaningSearchReady = () => ready;
-export const verseJudgeReady = () => judging;
 /** why this computer can't run it ('' while it can, or is still loading) */
-export const verseJudgeProblem = () => problem;
+export const meaningProblem = () => problem;
 
-/** How well each verse fits his words, scores[text][verse] (js/meaningworker.js weigh); null when it can't say in 3 s. */
-export const judgeVerses = (texts, verses) => (judging ? ask(texts, { verses }, verses.length) : Promise.resolve(null));
 /** How near in meaning each verse is to his words, sims[text][verse], 0-1; ids: verseId()s. Null when it can't say in 3 s. */
 export const meaningOfVerses = (texts, ids) => (ready ? ask(texts, { ids }, ids.length) : Promise.resolve(null));
 function ask(texts, what, n) {
@@ -74,27 +67,15 @@ export function searchByMeaning(texts, { limit = 6, chapter = null, chapterLimit
 
 /**
  * Verses by meaning for words typed in the search bar, best first: [{ book, ch, v }]. `lexical` is what the search of
- * the verses' plain meanings found (js/search.js searchMeaningText). Each of the two searches misses verses the other
- * puts first ("he created us for his pleasure": Revelation 4:11 was 1st in one, nowhere in the other's top 40), so
- * their places are added up and the judge weighs every verse, in the KJV's words and in its plain meaning.
+ * the verses' plain meanings found (js/search.js searchMeaningText): a verse both found comes a little ahead.
  * `still()` says whether those words are still what's typed; null when they aren't or nothing was found.
  */
 export async function searchTyped(text, lexical, { limit = 15, still = () => true } = {}) {
   const [[near] = [[]]] = await searchByMeaning([text], { limit: 20, minWords: 2, typed: true });
   if (!near.length || !still()) return null;
-  const found = new Map();
-  for (const list of [near, lexical]) list.forEach((h, place) => {
-    const key = verseId(h.book, h.ch, h.v), was = found.get(key) || { book: h.book, ch: h.ch, v: h.v, place: 0 };
-    was.place += 1 / (10 + place);
-    found.set(key, was);
-  });
-  const hits = [...found.values()], n = hits.length;
-  const scores = await judgeVerses([text], [...hits.map((h) => verseText(h.book, h.ch, h.v)), ...hits.map((h) => meaningOf(h.book, h.ch, h.v))]);
+  const sims = lexical.length ? await meaningOfVerses([text], lexical.map((h) => verseId(h.book, h.ch, h.v))) : null;
   if (!still()) return null;
-  // three opinions on different scales: each counts by how far a verse stands out in it
-  const spread = (xs) => { const mean = xs.reduce((a, x) => a + x, 0) / n, sd = Math.sqrt(xs.reduce((a, x) => a + (x - mean) ** 2, 0) / n) || 1; return xs.map((x) => (x - mean) / sd); };
-  const place = spread(hits.map((h) => h.place));
-  const kjv = scores ? spread(scores[0].slice(0, n)) : place, plain = scores ? spread(scores[0].slice(n)) : place;
-  return hits.map((h, i) => ({ book: h.book, ch: h.ch, v: h.v, score: place[i] + (kjv[i] + plain[i]) / 2 }))
-    .sort((a, b) => b.score - a.score).slice(0, limit);
+  const found = new Map(near.map((h) => [verseId(h.book, h.ch, h.v), { ...h, score: h.sim }]));
+  lexical.forEach((h, i) => { const sim = sims?.[0][i] ?? 0; found.set(verseId(h.book, h.ch, h.v), { book: h.book, ch: h.ch, v: h.v, score: sim + 0.03 / (1 + i / 3) }); });
+  return [...found.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }

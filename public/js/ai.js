@@ -1,11 +1,12 @@
 // AI step: decides whether the pastor is quoting/paraphrasing a verse or discussing a Hebrew/Greek word.
-// Gemini (default) reads the raw, often misheard transcript and works out what was meant from its own Bible
-// knowledge; local search results are passed along as hints. Jev (optional) can only choose among search results.
+// On this computer (default): the verse whose meaning is nearest his words (js/meaning.js). Gemini reads the raw, often
+// misheard transcript and works out what was meant from its own Bible knowledge, with the nearest verses as hints. Jev
+// can only choose among the nearest verses. No verse is ever looked up by the words it shares with what he said.
 // Every answer is checked against the local KJV/Strong's data before it can reach the screen.
 import { refLabel, verseText, verseId, strongsEntry, allStrongs, verseWords } from './bible.js';
-import { searchVerses, spokenTokens, searchMeaningText, meaningOf, searchChapter } from './search.js';
+import { meaningOf } from './search.js';
 import { detectReferences, detectStrongs, phon } from './detect.js';
-import { searchByMeaning, judgeVerses, meaningOfVerses, verseJudgeProblem } from './meaning.js';
+import { searchByMeaning, meaningOfVerses, meaningProblem } from './meaning.js';
 import { step, request } from './telemetry.js';
 
 export const ENGINES = {
@@ -19,55 +20,24 @@ const FALLBACK = 'gemini';
 // he is pointing at a verse, not just talking: "there's a verse that…", "the Bible says", "Jesus said", "that verse",
 // "the scripture says", "it is written", "can you put it up / project it"
 const ASKS_FOR_VERSE = /\b(?:(?:a|the|that|this|one|another) (?:verse|scripture)s?|(?:bible|scripture|word of god|jesus|paul|it) (?:says?|said|tells us)|it is written|(?:put|project|bring) (?:it|that|the verse) (?:up|on)|project it)\b/i;
-const MIN_SEARCH_SCORE = 8.5; // below this nothing in the KJV really matches what was said
-// meaning-vector similarity (0-1, from replaying the 6 Dec 2026 sermon: see tools/build_embeddings.mjs)
-// bge-small: his ordinary talk's best match is ~0.74 (median), 0.80 one check in ten; at 0.82 and clearly ahead, 8 in 10
-// were a verse that went up within a minute
-const SIM_HINT = 0.76, SIM_SURE = 0.82, SIM_GAP = 0.03, SIM_IN_CHAPTER = 0.7, SIM_NAMED = 0.74;
-const MEANING_HINT_AT = 12;  // meaning-search score worth offering as a choice (ordinary talk stays well under ~20)
+// How near in meaning his words are to a verse (0-1). From replaying eleven services (Dec 2026 and Jan 2027: 355 quotes he
+// didn't name, 904 stretches of talk). A verse he means stays the nearest as he goes on; a chance likeness is gone by the
+// next look. So one look puts a verse up only when it stands well clear, and two looks that agree need less.
+const SURE = 0.85, CLEAR = 0.04;
+const AGAIN = 0.775, WAS = 0.755, AHEAD = 0.02;
+const LIST = 0.79; // nearest two looks running, but not sure: waits in Detected
+const AGAIN_WORDS = 8;    // two looks at least this many words apart (5 put Matthew 7:2 up by chance)
+const HOME = 0.02;        // the chapter he is preaching, or the book he just named, is likelier
+const STAY = 0.02;        // the verse on screen stays while it fits his latest words about as well as any other
 
 const WORD_TRIGGER = /\b(greek|hebrew|aramaic|original|strong'?s|lexicon|the word (?:for|used|here|translated)|transliterat)/i;
 
-/** Search hints from the transcript. `strong` = the KJV clearly matches what was said (Jev needs this). */
-export function buildCandidates(win, ctx, onScreen, named = null, sem = {}) {
-  // a chapter he just named ("In John 16, he says, up to now you have not asked me anything") is where his next
-  // words most likely come from: its verses get the search's home boost, and its best matches are always offered
-  const home = named?.said ? named : ctx;
-  // verses: search only what was just said, so an earlier quote can't crowd out a new one
-  const verses = searchVerses(win.latest, 10, home ? { book: home.book, ch: home.ch } : null)
-    .filter((v) => v.score >= MIN_SEARCH_SCORE * 0.5);
-  let strongVerse = verses.length && verses[0].score >= MIN_SEARCH_SCORE;
-  // …and by meaning: a paraphrase shares few words with the KJV ("Paul delights in reproach" → 2 Corinthians 12:10),
-  // so verses whose meaning and usual paraphrases match go in too. Jev can only choose among these, so this is what
-  // lets it catch paraphrases at its speed.
-  const meant = searchMeaningText(win.latest, 6).filter((h) => h.score >= MEANING_HINT_AT);
-  const seen = new Set(verses.map((v) => `${v.book}.${v.ch}.${v.v}`));
-  const byMeaning = meant.filter((h) => !seen.has(`${h.book}.${h.ch}.${h.v}`));
-  // the word-search hits Jev always had (10 when the KJV clearly matches, else 5), then up to 5 more by meaning
-  const kept = verses.splice(0, strongVerse ? 10 : 5);
-  verses.length = 0;
-  verses.push(...kept, ...byMeaning.slice(0, 5));
-  if (named?.ch) {
-    const have = new Set(verses.map((v) => `${v.book}.${v.ch}.${v.v}`));
-    const inCh = searchChapter(win.latest, named.book, named.ch, 3).filter((h) => h.score >= MIN_SEARCH_SCORE * 0.5);
-    verses.unshift(...inCh.filter((h) => !have.has(`${h.book}.${h.ch}.${h.v}`)));
-    // he named the chapter and his words fit one of its verses: worth asking Jev, even with no strong match elsewhere
-    // (the chapter on screen needs a real match: he talks around it all sermon)
-    const clear = inCh[0] && (!inCh[1] || inCh[0].score >= inCh[1].score * 1.3);
-    if (clear && (named.said || inCh[0].score >= MIN_SEARCH_SCORE)) strongVerse = true;
-  }
-  if (meant[0] && (!meant[1] || meant[0].score >= meant[1].score * 1.5)) strongVerse = true; // one verse clearly fits
-  // …and by meaning vectors (js/meaning.js): his words compared with each verse's meaning, not its words, so a verse
-  // in his own words is found though they share nothing ("up until this point you have not asked me anything" is
-  // John 16:24). The chapter he named comes first; then the closest verses anywhere.
-  const vec = [...(sem.inCh || []).filter((h) => h.sim >= SIM_IN_CHAPTER), ...(sem.hits || []).filter((h) => h.sim >= SIM_HINT)];
-  const have = new Set(verses.map((v) => `${v.book}.${v.ch}.${v.v}`));
-  const fresh = vec.filter((h) => { const k = `${h.book}.${h.ch}.${h.v}`; if (have.has(k)) return false; have.add(k); return true; });
-  verses.unshift(...fresh.slice(0, 4));
-  const [v1, v2] = sem.hits || [];
-  if (v1 && v1.sim >= SIM_SURE && (!v2 || v1.sim - v2.sim >= SIM_GAP)) strongVerse = true; // one verse clearly meant
-  const [c1, c2] = sem.inCh || [];
-  if (named?.said && c1 && c1.sim >= SIM_NAMED && (!c2 || c1.sim - c2.sim >= 0.02)) strongVerse = true;
+/** What Jev may choose from, and Gemini's hints: the verses nearest in meaning (the chapter he named first), and the
+ *  Hebrew/Greek words he may be explaining. `strong` = one of them clearly fits (Jev needs this). */
+export function buildCandidates(win, ctx, named = null, { hits = [], inCh = [] } = {}) {
+  const have = new Set();
+  const verses = [...inCh.slice(0, 3), ...hits].filter((h) => { const k = verseId(h.book, h.ch, h.v); return !have.has(k) && have.add(k); }).slice(0, 10);
+  const strongVerse = hits[0]?.sim >= AGAIN || (named?.said && inCh[0]?.sim >= WAS);
   // words: "Greek" may be in one sentence and the word itself in the next
   const both = `${win.context} ${win.latest}`;
   let words = WORD_TRIGGER.test(win.latest) ? detectStrongs(win.latest, ctx).slice(0, 8)
@@ -138,71 +108,38 @@ export async function post(path, body, check = null, { deadline = DEADLINE_MS[pa
   }
 }
 
-/* ---------------- On this computer: TinyBERT judges the shortlist (js/meaningworker.js) ---------------- */
-// Each verse is read against his last 12 words, his last 24 and all of them (a quote is short, a paraphrase runs longer);
-// its best fit counts. It costs nothing to ask, so it sees every verse the meaning search offers, not only the sure ones.
-export async function weighVerses(win, cands, hits) {
-  const verses = cands.verses.map(({ key, ref, text }) => ({ key, ref, text }));
-  const have = new Set(verses.map((v) => v.key));
-  for (const h of hits) {
-    const ref = { book: h.book, ch: h.ch, v1: h.v, v2: null }, key = refLabel(ref);
-    if (!have.has(key)) { have.add(key); verses.push({ key, ref, text: verseText(h.book, h.ch, h.v) }); }
-  }
-  // the verse on screen is weighed too: see askLocal
-  const live = win.liveRef;
-  for (let v = live?.v1; live && v <= Math.min(live.v2 || live.v1, live.v1 + 5); v++) {
-    const ref = { book: live.book, ch: live.ch, v1: v, v2: null }, key = refLabel(ref);
-    if (!have.has(key)) { have.add(key); verses.push({ key, ref, text: verseText(live.book, live.ch, v) }); }
-  }
-  const w = win.latest.split(/\s+/);
-  const texts = [...new Set([w.slice(-12).join(' '), w.slice(-24).join(' '), w.join(' ')])];
-  const [scores, sims] = await Promise.all([judgeVerses(texts, verses.map((v) => v.text)),
-    meaningOfVerses(texts, verses.map(({ ref }) => verseId(ref.book, ref.ch, ref.v1)))]);
-  return { verses, texts, scores, sims };
+/* ---------------- On this computer: the verse nearest in meaning ---------------- */
+/** `hits`: the nearest verses; `now`: how near the verse on screen is to his latest words; `home`: is this verse where he is
+ *  preaching, or in the book he just named?; `before`: the nearest verse of the looks before, { id, from, was }; `at`: words
+ *  said so far. The one he means, { ref, sim, confidence } (60% and over goes up) or null, and `before` for the next look. */
+export function nearestVerse(hits, { now = 0, onScreen = () => false, home = () => false, before = null, at = 0 } = {}) {
+  const ranked = hits.map((h) => { const ref = { book: h.book, ch: h.ch, v1: h.v, v2: null }; return { ref, sim: h.sim, score: h.sim + (home(ref) ? HOME : 0) }; }).sort((a, b) => b.score - a.score);
+  const top = ranked[0];
+  if (!top) return { verse: null, before: null };
+  const id = verseId(top.ref.book, top.ref.ch, top.ref.v1), same = before?.id === id && at >= before.from;
+  const steady = same ? before : { id, from: at, was: top.score };
+  if (onScreen(top.ref) || now >= top.score - STAY) return { verse: null, before: steady };
+  const next = ranked.find((x) => x !== top && !(x.ref.book === top.ref.book && x.ref.ch === top.ref.ch && Math.abs(x.ref.v1 - top.ref.v1) === 1));
+  const ahead = top.score - (next?.score || 0);
+  const again = same && at - before.from >= AGAIN_WORDS && before.was >= WAS && top.score >= AGAIN && ahead >= AHEAD;
+  const sure = again || (top.score >= SURE && ahead >= CLEAR);
+  if (!sure && !(same && at > before.from && top.score >= LIST && ahead >= AHEAD / 2)) return { verse: null, before: steady };
+  // the console's 0-1: from 60% it goes up, 40 to 44% waits in the list (45% is enough in the chapter he is preaching)
+  return { verse: { ref: top.ref, sim: top.sim, confidence: sure ? Math.min(0.99, 0.7 + Math.max(0, top.score - AGAIN) * 2) : 0.42 }, before: steady };
 }
-// The judge was taught on web searches, so words in common win it over: "dominion over all the things he'd made" put
-// Judges 5:13 ("have dominion over the nobles") up, and "the spirit of man entered man's body" listed Acts 11:12. So
-// the verse must also MEAN what he says: how near its meaning is to his words (js/meaningworker.js near). On a service
-// of 1 Jan 2027, the verse he was on was 0.80 or nearer and mostly the nearest of all; words in common alone gave
-// 0.62 to 0.77. Further away than MEANS it isn't listed at all; short of MEANS_IT it can only be listed. In the
-// chapter he is preaching, or the book he just named, a little further will do.
-export const MEANS = 0.78;
-const MEANS_IT = 0.80, MEANS_HOME = 0.74, NEARNESS = 50;
-/** the one verse his words fit best, by both, or null: { ref, score, sure } (score: the judge's, moved by the meaning) */
-export function pick(verses, scores, sims, home = () => false) {
-  const nearness = verses.map((v, i) => Math.max(...sims.map((row) => row[i])));
-  const ranked = verses.map(({ ref }, i) => {
-    const sim = nearness[i], near = home(ref);
-    return { ref, sim, means: sim >= (near ? MEANS_HOME : MEANS), sure: sim >= (near ? MEANS_HOME : MEANS_IT),
-      score: Math.max(...scores.map((row) => row[i])) + (sim - MEANS_IT) * NEARNESS };
-  }).filter((x) => x.means).sort((a, b) => b.score - a.score);
-  return ranked.length ? { ...ranked[0], next: ranked[1]?.score } : null;
-}
-// The judge's number as the 0-1 the console works in (60% goes up, 45% in the passage he is preaching, 40% is listed).
-// From replaying a whole service (12 Dec 2026, 292 moments): the verse he was on scored mostly 6 to 11; talk on a theme
-// ("the tribe of Levi", "the dwelling place of God") found look-alikes up to 6.1, so 6.2 is 60%.
-// Two verses that fit almost equally: it can't tell which, so the pick waits in the list.
-// The verse on screen stays while his last words still fit it: neighbours share its words ("we have fellowship… the
-// blood of Jesus" with 1 John 1:7 up also fits 1:6 and 1:9), so another must fit clearly better to take its place.
-const JUDGE_SURE = 6.2, JUDGE_SPREAD = 2.2, JUDGE_TIE = 0.5, JUDGE_STAY = 2;
-export function judged(score, next = -Infinity) {
-  const c = 1 / (1 + Math.exp(-(score - JUDGE_SURE) / JUDGE_SPREAD - Math.log(0.6 / 0.4)));
-  return score - next < JUDGE_TIE ? Math.min(c, 0.44) : c;
-}
-async function askLocal(win, cands, hits, home) {
-  const t = Date.now();
-  const { verses, scores, sims } = await weighVerses(win, cands, hits);
-  if (!scores || !sims) {
-    if (verseJudgeProblem()) throw new Error(`this computer can't run the verse judge: ${verseJudgeProblem()}`);
-    return { skipped: true }; // still loading, or nothing to weigh
-  }
-  const top = pick(verses, scores, sims, home);
-  if (!top) return { ms: Date.now() - t, verse: null, word: null };
-  const live = win.liveRef, onScreen = (r) => live && r.book === live.book && r.ch === live.ch && r.v1 >= live.v1 && r.v1 <= (live.v2 || live.v1);
-  const now = Math.max(-Infinity, ...verses.flatMap((v, i) => (onScreen(v.ref) ? scores.slice(0, 2).map((row) => row[i]) : []))); // his last 24 words
-  if (now >= JUDGE_SURE - JUDGE_STAY && now >= top.score - JUDGE_STAY) return { ms: Date.now() - t, verse: null, word: null };
-  const confidence = judged(top.score, top.next);
-  return { ms: Date.now() - t, verse: { ref: top.ref, confidence: top.sure ? confidence : Math.min(confidence, 0.44), sim: top.sim }, word: null };
+let looked = null; // the nearest verse at the last look
+async function askLocal(win, texts, hits, home) {
+  if (meaningProblem()) throw new Error(`this computer can't search by meaning: ${meaningProblem()}`);
+  const live = win.liveRef, onScreen = (r) => !!live && r.book === live.book && r.ch === live.ch && r.v1 >= live.v1 && r.v1 <= (live.v2 || live.v1);
+  const ids = [];
+  for (let v = live?.v1; live && v <= Math.min(live.v2 || live.v1, live.v1 + 30); v++) ids.push(verseId(live.book, live.ch, v));
+  const sims = ids.length ? await meaningOfVerses(texts, ids) : null; // already worked out for the search
+  const now = sims ? Math.max(...sims.flat()) + (home(live) ? HOME : 0) : 0;
+  // the verse that was up until a moment ago is still in these words: it doesn't come back for them
+  const there = hits.filter((h) => !win.left || refLabel({ book: h.book, ch: h.ch, v1: h.v }) !== win.left);
+  const r = nearestVerse(there, { now, onScreen, home, before: looked, at: win.at || 0 });
+  looked = r.before;
+  return { verse: r.verse, word: null };
 }
 
 /* ---------------- Jev: Choice over candidates + companion Noul ---------------- */
@@ -333,7 +270,7 @@ preached to resolve misheard book names and quotes, then decide:
 - confidences 0-1. Be strict: general talk about God, greetings and stories are not verses. A vague mention
   ("a word Paul used in Ephesians") is not enough for a confident answer.
 ${pastorNotes()}
-The KJV search hints, meaning matches and likely verses below may help but may be wrong or irrelevant: they are
+The verses close in meaning and the likely verses below may help but may be wrong or irrelevant: they are
 candidates, not answers. A paraphrase ("Paul delights in reproach") counts as referring to its verse.
 The operator watches the pastor: a verse the operator put up by hand is where the sermon is, and if they replaced the
 system's pick, that pick was wrong; don't send the screen back to it.`;
@@ -342,8 +279,7 @@ Currently on screen: ${onScreen || 'nothing'}
 Next verses: ${win.next || '(none)'}
 Earlier: "${win.context}"
 Just said: "${win.latest}"
-KJV search hints: ${cands.verses.map((v) => v.key).join(', ') || '(none)'}${win.meaningHits ? `
-Verses close in meaning to "Just said": ${win.meaningHits}` : ''}${win.point ? `
+Verses close in meaning to "Just said": ${cands.verses.map((v) => v.key).join(', ') || '(none)'}${win.point ? `
 His point right now (from following the whole sermon): ${win.point}` : ''}${win.ready ? `
 Verses he is likely to bring up (from following the whole sermon): ${win.ready}` : ''}${win.operator ? `
 What the operator did by hand: ${win.operator}` : ''}
@@ -431,28 +367,33 @@ Sermon so far (most recent last):
   return { point: String(j.point || '').slice(0, 120), refs, ms: res.ms };
 }
 
-/** What he said, compared by meaning: once without the references he named ("In John 16, he says, up to now you
- *  have not asked me anything": "John 16" in it pulled 1 John 3:22 ahead of John 16:24), as his last 12 and 24 words
- *  and as all he said after the last reference; the best of each verse counts. [anywhere, in the chapter he named] */
-export async function meaningHits(said, named = null) {
+/** His words as they are searched, without the references he named ("In John 16, he says, up to now you have not asked me
+ *  anything": "John 16" in it pulled 1 John 3:22 ahead of John 16:24): from where his sentence began, and his last 24
+ *  words. Cut in the middle of a sentence, they say something else. */
+export function searchWords(said) {
   let plain = said;
   for (const r of detectReferences(said).sort((a, b) => b.at - a.at)) {
     const heard = r.heard.replace(/ \(in passing\)$/, '');
     if (said.slice(r.at, r.at + heard.length) === heard) plain = `${plain.slice(0, r.at)} | ${plain.slice(r.at + heard.length)}`;
   }
   plain = plain.replace(/\b(?:chapters?|verses?)\s+\d+(?:\s*[:,-]\s*\d+)?|\d+/gi, ' | ');
-  const words = (t) => t.split(/\s+/).filter((w) => /\w/.test(w));
-  const after = words(plain.slice(plain.lastIndexOf('|') + 1));
-  const all = words(plain.replace(/\|/g, ' '));
-  const texts = [all.slice(-12).join(' '), all.slice(-24).join(' ')]; // a quote is short; a paraphrase may run longer
-  if (after.length >= 5 && after.length < 24) texts.push(after.join(' '));
+  const words = [];
+  const begins = new Set([0]); // where a sentence starts, or his words after a reference
+  for (const w of plain.split(/\s+/)) { if (/\w/.test(w)) words.push(w); if (/[.?!…|]$/.test(w)) begins.add(words.length); }
+  const n = words.length, from = Math.max(0, n - 24);
+  let start = from;
+  for (const b of begins) if (b > start && n - b >= 8) start = b;
+  return [...new Set([words.slice(start).join(' '), words.slice(from).join(' ')])].filter((t) => t.split(' ').length >= 5);
+}
+/** The verses nearest in meaning to any of `texts`: [anywhere, in the chapter he named], best first */
+export async function meaningHits(texts, named = null) {
   const best = (lists) => {
     const m = new Map();
-    for (const h of lists.flat()) { const k = `${h.book}.${h.ch}.${h.v}`; if (!m.has(k) || m.get(k).sim < h.sim) m.set(k, h); }
+    for (const h of lists.flat()) { const k = verseId(h.book, h.ch, h.v); if (!m.has(k) || m.get(k).sim < h.sim) m.set(k, h); }
     return [...m.values()].sort((a, b) => b.sim - a.sim);
   };
-  const res = await searchByMeaning(texts, { limit: 6, chapter: named?.ch ? { book: named.book, ch: named.ch } : null });
-  return [best(res.map((r) => r[0])).slice(0, 6), best(res.map((r) => r[1])).slice(0, 3)];
+  const res = await searchByMeaning(texts, { limit: 12, chapter: named?.ch ? { book: named.book, ch: named.ch } : null });
+  return [best(res.map((r) => r[0])).slice(0, 12), best(res.map((r) => r[1])).slice(0, 3)];
 }
 
 /** Runs one AI decision. Falls back to Gemini if Jev is unavailable. */
@@ -461,13 +402,16 @@ export async function decide(engineKey, win, onScreen, ctx, { fallback = true, n
   if (!engine || engine.kind === 'off') return null;
   if (win.latest.split(/\s+/).length < 3) return { skipped: true }; // "amen", "hallelujah"
   let t = Date.now();
-  const [hits, inCh] = await meaningHits(win.latest, named);
+  const texts = searchWords(win.latest);
+  const [hits, inCh] = await meaningHits(texts, named);
   step(check, 'pneuma.meaning', 'meaning search', t, Date.now(), { 'pneuma.top': hits[0] ? refLabel({ book: hits[0].book, ch: hits[0].ch, v1: hits[0].v }) : '', 'pneuma.top_sim': hits[0]?.sim ?? 0, 'pneuma.in_chapter': !!named?.ch });
-  t = Date.now();
-  const cands = buildCandidates(win, ctx, onScreen, named, { hits, inCh });
-  step(check, 'pneuma.search', 'word search + options', t, Date.now(), { 'pneuma.options': cands.verses.length, 'pneuma.strong': cands.strong });
-  if (engine.kind === 'local') return { ...await askLocal(win, cands, [...hits, ...inCh], (r) => (!!ctx && r.book === ctx.book && r.ch === ctx.ch) || (!!cue && r.book === cue.book)), engine: engine.label };
-  // Jev can only choose among the verses the searches offer. When none fits well it is not asked, except when he is
+  if (engine.kind === 'local') {
+    const r = await askLocal(win, texts, [...hits, ...inCh.filter((h) => !hits.some((x) => x.book === h.book && x.ch === h.ch && x.v === h.v))],
+      (x) => (!!ctx && x.book === ctx.book && x.ch === ctx.ch) || (!!cue && x.book === cue.book));
+    return { ...r, ms: Date.now() - t, engine: engine.label };
+  }
+  const cands = buildCandidates(win, ctx, named, { hits, inCh });
+  // Jev can only choose among the verses the search offers. When none fits well it is not asked, except when he is
   // plainly calling for a verse ("there's a verse that Jesus spoke…", "you know that verse?"): then the model that
   // knows the whole Bible is asked, since his words may share nothing with the KJV's ("now all that I know I've told
   // you… you are my friend" is John 15:15, "all things that I have heard of my Father I have made known unto you").

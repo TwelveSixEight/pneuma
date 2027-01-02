@@ -1,0 +1,1 @@
+{"model": "Xenova/bge-small-en-v1.5", "local": "bge-small-en-v1.5", "query": "Represent this sentence for searching relevant passages: ", "pooling": "cls", "parts": 2, "full": 384, "dims": 192, "ideas": 180250, "count": 31102, "stamp": "202701021021"}
